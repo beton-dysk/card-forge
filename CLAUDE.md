@@ -18,4 +18,9 @@ Part of the beton-dysk homelab. `main` deploys to `https://card-forge.${DOMAIN}`
 - Work in a worktree on a `<type>/<scope>-<slug>` branch. Merge only via `lab land`.
 
 ## Development notes
-<!-- Stack, how to run it and its tests, important decisions. Keep it short. -->
+- **Stack:** TypeScript (strict), Vite, vanilla custom elements (`<cf-card>`), zod, yaml, Vitest. Node 22+. Relative imports use `.ts` extensions.
+- **Commands:** `npm run dev` (dev page, includes the private library), `npm test`, `npm run typecheck`, `npm run build` (static `dist/`, served by nginx in the Dockerfile).
+- **Docs:** `docs/design.md` (spec: template/deck format, markup, scaling, fitting, modes, API), `docs/authoring.md` (how to turn a picture of a card into a template; follow it).
+- **Layout:** `src/` engine (`schema`, `loader`, `markup`, `render`, `fit`, `element`; `src/node/` and `src/vite/` are Node-only), `templates/`, `decks/`, `icons/`, `fonts/fonts.yaml` (OFL `@fontsource/*` registry, always with `latin-ext`).
+- **Key decisions:** every length is `calc(var(--mm) * n)` with `--mm` from container query units; text fitting is measured offscreen at 10 px/mm and stored as unitless `--fit`, so line breaks do not depend on render size; `renderCard().ready` resolves with a render report (overflows, missing fields/icons).
+- **Copyright:** never commit third-party card scans or art. They go to the private library `CF_PRIVATE_DIR` (default `./private`, gitignored; server: `/share/Container/stacks/ops/card-forge/data`), which only the dev server reads. Demo content must be original.

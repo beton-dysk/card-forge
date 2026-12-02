@@ -1,0 +1,87 @@
+# Demo template: an original equipment card (frame drawn as SVG, see frame.svg).
+# Geometry in mm relative to the trim top-left, font sizes in pt. See docs/authoring.md.
+name: Demo equipment
+description: Original demo frame with a title, art, type line, rich rules text, flavor text and a cost row.
+
+size: { width: 63, height: 88 }
+bleed: 3
+safe: 3
+radius: 3
+
+fonts:
+  - { family: Oswald, weight: 400 }
+  - { family: Oswald, weight: 600 }
+  - { family: Oswald, weight: 700 }
+  - { family: Source Sans 3, weight: 400 }
+  - { family: Source Sans 3, weight: 400, style: italic }
+  - { family: Source Sans 3, weight: 700 }
+
+vars:
+  accent: "#c4572a"
+  paper: "#efe9dd"
+  ink: "#22252a"
+  badge-text: "#ffffff"
+
+styles:
+  title: { font: Oswald, weight: 600, size: 11, lineHeight: 1.05, color: "#ffffff", transform: uppercase, letterSpacing: 0.02 }
+  type: { font: Oswald, weight: 400, size: 6.5, lineHeight: 1, color: "#d9d4c7", transform: uppercase, letterSpacing: 0.08, align: center }
+  rules: { font: Source Sans 3, weight: 400, size: 8, lineHeight: 1.18, color: "var(--ink)", paragraphSpacing: 0.35 }
+  flavor: { font: Source Sans 3, weight: 400, italic: true, size: 6.5, lineHeight: 1.1, color: "#6b5f4f", align: center }
+  keyword: { font: Source Sans 3, weight: 700, color: "var(--accent)", transform: uppercase, letterSpacing: 0.03 }
+  cost: { font: Oswald, weight: 600, size: 7.5, color: "#ffffff" }
+  armor: { font: Oswald, weight: 700, size: 8.5, color: "#1b1f24" }
+
+layers:
+  - { id: frame, type: image, src: frame.svg, box: [-3, -3, 69, 94], fit: fill }
+  - { id: art, type: art, field: art, box: [5, 15.5, 53, 31.5], fit: cover, optional: true }
+  - id: title
+    type: text
+    field: name
+    style: title
+    box: [6.6, 4.4, 40.6, 9.2]
+    valign: middle
+    fit: { mode: shrink, min: 6.5 }
+    maxLines: 1
+  - { id: kind, type: icon, field: kind, box: [49.8, 6.2, 5.6, 5.6], color: "#ffffff" }
+  - id: type
+    type: text
+    field: type
+    style: type
+    box: [7, 48, 49, 5.4]
+    valign: middle
+    fit: { mode: shrink, min: 5 }
+    maxLines: 1
+  - id: rules
+    type: richtext
+    field: text
+    style: rules
+    box: [7, 56.2, 49, 17.4]
+    valign: middle
+    fit: { mode: shrink, min: 5 }
+  - id: flavor
+    type: text
+    field: flavor
+    style: flavor
+    box: [8, 73.8, 47, 5.2]
+    valign: bottom
+    fit: { mode: shrink, min: 5 }
+    when: flavor
+  - id: cost
+    type: row
+    field: cost
+    box: [6, 80.2, 36, 5]
+    gap: 0.8
+    align: start
+    style: cost
+    color: "var(--accent)"
+    when: cost
+  - id: armor
+    type: badge
+    field: armor
+    icon: shield
+    style: armor
+    box: [51.6, 79.6, 5.6, 5.6]
+    color: "#d9d4c7"
+    when: armor
+
+reference: { src: reference.svg, opacity: 0.5 }

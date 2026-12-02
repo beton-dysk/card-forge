@@ -1,0 +1,3 @@
+# Template-local icon metrics (override icons/icons.yaml for icons in this directory).
+chip:
+  keepColors: true  # keeps the white inner square; the body still follows currentColor

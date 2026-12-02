@@ -1,0 +1,9 @@
+# Shared font registry. Templates refer to these fonts by family name.
+# Only OFL fonts from @fontsource/* packages; every family loads the latin and
+# latin-ext subsets so Polish diacritics (ąćęłńóśźż) render in the chosen face.
+# The build ships each package's OFL license under dist/licenses/.
+families:
+  - family: Oswald
+    package: "@fontsource/oswald"
+  - family: Source Sans 3
+    package: "@fontsource/source-sans-3"

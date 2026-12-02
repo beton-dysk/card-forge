@@ -1,0 +1,407 @@
+/** Renders a card from a loaded template and card data into a scalable DOM element. */
+import { BASE_CSS, cssValue, injectStyle, templateCss } from './css.ts';
+import { checkCard, isPresent, rowEntries } from './fields.ts';
+import { fitSlot } from './fit.ts';
+import { ensureFonts } from './fonts.ts';
+import type { Icon, LoadedTemplate, ResolvedLayer } from './loader.ts';
+import { parseFlow, type FlowItem, type Piece } from './markup.ts';
+import type { CardData } from './schema.ts';
+import { preserveAspectRatioFor, prefixSvgIds, setSvgRootAttributes } from './svg.ts';
+import { mm, modeGeometry, round, type RenderMode } from './units.ts';
+
+export interface RenderOptions {
+  mode?: RenderMode;
+  /** Language for hyphenation (BCP 47); default pl. */
+  lang?: string;
+  /** Resolves art paths written in the deck to URLs. */
+  resolveAsset?: (path: string) => string;
+  /** Opacity of the reference picture in debug mode (0..1). */
+  referenceOpacity?: number;
+}
+
+export interface RenderReport {
+  template: string;
+  card?: string;
+  overflows: { layer: string; field?: string }[];
+  missingFields: string[];
+  unknownFields: string[];
+  missingIcons: string[];
+  warnings: string[];
+}
+
+export interface RenderedCard {
+  element: HTMLElement;
+  /** Resolves after fonts, images and text fitting are done. */
+  ready: Promise<RenderReport>;
+}
+
+let instance = 0;
+
+interface Ctx {
+  doc: Document;
+  template: LoadedTemplate;
+  card: CardData;
+  report: RenderReport;
+  prefix: string;
+  resolveAsset: (path: string) => string;
+}
+
+function iconElement(ctx: Ctx, name: string, cls = 'cf-icon'): HTMLElement {
+  const el = ctx.doc.createElement('span');
+  el.className = cls;
+  el.setAttribute('aria-hidden', 'true');
+  const icon: Icon | undefined = ctx.template.icons.get(name);
+  if (!icon) {
+    if (!ctx.report.missingIcons.includes(name)) ctx.report.missingIcons.push(name);
+    el.classList.add('cf-icon-missing');
+    el.title = `missing icon: ${name}`;
+    return el;
+  }
+  el.dataset.icon = name;
+  if (icon.metrics.scale !== 1) el.style.setProperty('--icon-scale', String(icon.metrics.scale));
+  if (icon.metrics.baseline !== -0.14) el.style.setProperty('--icon-baseline', String(icon.metrics.baseline));
+  el.innerHTML = svgMarkup(ctx, icon.svg);
+  return el;
+}
+
+function svgMarkup(ctx: Ctx, svg: string): string {
+  return /\sid\s*=/.test(svg) ? prefixSvgIds(svg, `${ctx.prefix}-${instance++}-`) : svg;
+}
+
+function markClasses(piece: Piece): string {
+  return piece.marks.map((m) => (m === 'bold' ? 'cf-b' : m === 'italic' ? 'cf-i' : 'cf-kw')).join(' ');
+}
+
+function renderPiece(ctx: Ctx, piece: Piece): Node {
+  let node: Node;
+  if (piece.kind === 'text') node = ctx.doc.createTextNode(piece.text);
+  else {
+    const icon = iconElement(ctx, piece.name);
+    if (piece.kind === 'badge') {
+      const label = ctx.doc.createElement('span');
+      label.className = 'cf-badge-label';
+      label.textContent = piece.label;
+      icon.append(label);
+      icon.classList.add('cf-icon-badge');
+    }
+    node = icon;
+  }
+  if (!piece.marks.length) return node;
+  const span = ctx.doc.createElement('span');
+  span.className = markClasses(piece);
+  span.append(node);
+  return span;
+}
+
+function renderFlowItems(ctx: Ctx, items: FlowItem[], parent: HTMLElement): void {
+  for (const item of items) {
+    if (item.kind === 'break') parent.append(ctx.doc.createElement('br'));
+    else if (item.kind === 'nowrap') {
+      const span = ctx.doc.createElement('span');
+      span.className = 'cf-nowrap';
+      for (const p of item.pieces) span.append(renderPiece(ctx, p));
+      parent.append(span);
+    } else parent.append(renderPiece(ctx, item));
+  }
+}
+
+function positionLayer(el: HTMLElement, layer: ResolvedLayer): void {
+  const [x, y, w, h] = layer.box;
+  el.style.left = mm(x);
+  el.style.top = mm(y);
+  el.style.width = mm(w);
+  el.style.height = mm(h);
+  if (layer.rotate) el.style.transform = `rotate(${round(layer.rotate)}deg)`;
+  if (layer.opacity !== 1) el.style.opacity = String(layer.opacity);
+}
+
+function valueText(value: unknown): string {
+  return value === undefined || value === null ? '' : String(value);
+}
+
+interface FitJob {
+  slot: HTMLElement;
+  layer: ResolvedLayer & { type: 'text' | 'richtext' };
+}
+
+function renderLayer(ctx: Ctx, layer: ResolvedLayer, fitJobs: FitJob[]): HTMLElement | null {
+  const { doc, card, template } = ctx;
+  const el = doc.createElement('div');
+  el.className = `cf-layer cf-${layer.type === 'icon' ? 'icon-layer' : layer.type}`;
+  el.dataset.layer = layer.id;
+  positionLayer(el, layer);
+
+  switch (layer.type) {
+    case 'image': {
+      const img = template.images.get(layer.src)!;
+      if (img.svg) {
+        el.innerHTML = svgMarkup(
+          ctx,
+          setSvgRootAttributes(img.svg, { width: '100%', height: '100%', preserveAspectRatio: preserveAspectRatioFor(layer.fit) }),
+        );
+      } else {
+        const im = doc.createElement('img');
+        im.src = img.url;
+        im.alt = '';
+        im.draggable = false;
+        im.style.objectFit = layer.fit;
+        el.append(im);
+      }
+      return el;
+    }
+    case 'art': {
+      const value = card[layer.field];
+      if (!isPresent(value)) return null;
+      const im = doc.createElement('img');
+      im.src = ctx.resolveAsset(String(value));
+      im.alt = '';
+      im.draggable = false;
+      im.style.objectFit = layer.fit;
+      im.style.objectPosition = `${round(layer.focus[0] * 100, 2)}% ${round(layer.focus[1] * 100, 2)}%`;
+      el.append(im);
+      el.dataset.field = layer.field;
+      return el;
+    }
+    case 'text':
+    case 'richtext': {
+      const value = card[layer.field];
+      if (!isPresent(value)) return null;
+      el.className = `cf-layer cf-text cf-s-${layer.style}`;
+      el.dataset.field = layer.field;
+      el.dataset.kind = layer.type;
+      el.dataset.valign = layer.valign;
+      if (layer.align) el.style.textAlign = layer.align;
+      const inner = doc.createElement('div');
+      inner.className = 'cf-text-inner';
+      if (layer.type === 'text') inner.textContent = valueText(value);
+      else {
+        for (const para of parseFlow(valueText(value)).paragraphs) {
+          const p = doc.createElement('p');
+          renderFlowItems(ctx, para, p);
+          inner.append(p);
+        }
+      }
+      el.append(inner);
+      fitJobs.push({ slot: el, layer });
+      return el;
+    }
+    case 'icon': {
+      const name = layer.name ?? valueText(card[layer.field!]);
+      if (!name) return null;
+      if (layer.color) el.style.color = cssValue(layer.color);
+      const icon = iconElement(ctx, name);
+      el.append(...icon.childNodes);
+      if (icon.classList.contains('cf-icon-missing')) el.classList.add('cf-icon-missing');
+      if (layer.field) el.dataset.field = layer.field;
+      return el;
+    }
+    case 'badge': {
+      const value = card[layer.field];
+      if (!isPresent(value)) return null;
+      const name = layer.icon ?? valueText(card[layer.iconField!]);
+      const icon = iconElement(ctx, name);
+      el.append(...(icon.classList.contains('cf-icon-missing') ? [] : icon.childNodes));
+      if (layer.color) el.style.color = cssValue(layer.color);
+      const v = doc.createElement('span');
+      v.className = `cf-badge-value cf-s-${layer.style}`;
+      v.textContent = valueText(value);
+      el.append(v);
+      el.dataset.field = layer.field;
+      return el;
+    }
+    case 'row': {
+      const entries = rowEntries(card[layer.field], layer);
+      if (!entries.length) return null;
+      const horizontal = layer.direction === 'horizontal';
+      const size = layer.itemSize ?? (horizontal ? layer.box[3] : layer.box[2]);
+      el.style.flexDirection = horizontal ? 'row' : 'column';
+      el.style.gap = mm(layer.gap);
+      el.style.justifyContent = layer.align === 'start' ? 'flex-start' : layer.align === 'end' ? 'flex-end' : 'center';
+      if (layer.color) el.style.color = cssValue(layer.color);
+      for (const entry of entries) {
+        const item = doc.createElement('div');
+        item.className = 'cf-row-item';
+        item.style.width = mm(size);
+        item.style.height = mm(size);
+        const icon = iconElement(ctx, entry.icon ?? '');
+        if (!icon.classList.contains('cf-icon-missing')) item.append(...icon.childNodes);
+        else item.classList.add('cf-icon-missing');
+        if (entry.icon) item.dataset.icon = entry.icon;
+        if (entry.value !== undefined) {
+          const v = doc.createElement('span');
+          v.className = `cf-badge-value${layer.style ? ` cf-s-${layer.style}` : ''}`;
+          v.textContent = entry.value;
+          item.append(v);
+        }
+        el.append(item);
+      }
+      el.dataset.field = layer.field;
+      return el;
+    }
+  }
+}
+
+function guide(doc: Document, cls: string, box?: [number, number, number, number]): HTMLElement {
+  const el = doc.createElement('div');
+  el.className = `cf-guide ${cls}`;
+  if (box) {
+    el.style.left = mm(box[0]);
+    el.style.top = mm(box[1]);
+    el.style.width = mm(box[2]);
+    el.style.height = mm(box[3]);
+  }
+  return el;
+}
+
+/** Builds the debug overlay: reference picture, bleed/trim/safe guides and labelled slot boxes. */
+function debugOverlay(ctx: Ctx, offset: number, slots: Map<string, HTMLElement>): HTMLElement {
+  const { doc, template } = ctx;
+  const { width, height } = template.def.size;
+  const safe = template.def.safe;
+  const overlay = doc.createElement('div');
+  overlay.className = 'cf-debug-layer';
+
+  const area = doc.createElement('div');
+  area.className = 'cf-debug-layer';
+  area.style.inset = 'auto';
+  area.style.left = mm(offset);
+  area.style.top = mm(offset);
+  area.style.width = mm(width);
+  area.style.height = mm(height);
+
+  if (template.reference) {
+    const ref = doc.createElement('div');
+    ref.className = 'cf-reference';
+    const [x, y, w, h] = template.reference.box;
+    Object.assign(ref.style, { left: mm(x), top: mm(y), width: mm(w), height: mm(h) });
+    const img = doc.createElement('img');
+    img.src = template.reference.url;
+    img.alt = '';
+    ref.append(img);
+    area.append(ref);
+  }
+  overlay.append(guide(doc, 'cf-guide-bleed'));
+  area.append(guide(doc, 'cf-guide-trim', [0, 0, width, height]));
+  if (safe > 0) area.append(guide(doc, 'cf-guide-safe', [safe, safe, width - 2 * safe, height - 2 * safe]));
+  for (const layer of template.layers) {
+    if (layer.type === 'image') continue;
+    const box = doc.createElement('div');
+    box.className = 'cf-slot-box';
+    box.dataset.layer = layer.id;
+    positionLayer(box, { ...layer, opacity: 1 });
+    if (!slots.has(layer.id)) box.style.opacity = '0.45';
+    const label = doc.createElement('span');
+    label.textContent = 'field' in layer && layer.field ? `${layer.id} · ${layer.field}` : layer.id;
+    box.append(label);
+    area.append(box);
+  }
+  overlay.append(area);
+  return overlay;
+}
+
+/**
+ * Renders a card. The element can be inserted anywhere and scales with its width;
+ * `ready` resolves after fonts, images and text fitting with a render report.
+ */
+export function renderCard(template: LoadedTemplate, card: CardData, opts: RenderOptions = {}): RenderedCard {
+  const doc = document;
+  const mode = opts.mode ?? 'trim';
+  const lang = opts.lang ?? 'pl';
+  injectStyle('cf-base', BASE_CSS, doc);
+  injectStyle(`template:${template.id}`, templateCss(template.id, template.def), doc);
+
+  const check = checkCard(template.layers, card);
+  const report: RenderReport = {
+    template: template.id,
+    card: typeof card.id === 'string' ? card.id : undefined,
+    overflows: [],
+    missingFields: check.missingFields,
+    unknownFields: check.unknownFields,
+    missingIcons: [],
+    warnings: [...template.warnings, ...check.invalidFields.map((f) => `field ${f.field}: ${f.message}`)],
+  };
+  const ctx: Ctx = {
+    doc,
+    template,
+    card,
+    report,
+    prefix: `cf${(instance++).toString(36)}`,
+    resolveAsset: opts.resolveAsset ?? ((p) => p),
+  };
+
+  const { width, height } = template.def.size;
+  const geo = modeGeometry({ width, height, bleed: template.def.bleed }, mode);
+  const root = doc.createElement('div');
+  root.className = 'cf-card';
+  root.dataset.mode = mode;
+  root.dataset.cfTemplate = template.id;
+  if (report.card) root.dataset.card = report.card;
+  root.lang = lang;
+  const props: Record<string, string> = {
+    '--cf-total-w': String(geo.totalWidth),
+    '--cf-total-h': String(geo.totalHeight),
+    '--cf-w': String(width),
+    '--cf-h': String(height),
+    '--cf-offset': String(geo.offset),
+    '--cf-radius': String(template.def.radius),
+  };
+  for (const [k, v] of Object.entries(card.vars ?? {})) props[`--${k}`] = cssValue(String(v));
+  if (opts.referenceOpacity !== undefined) props['--cf-ref-opacity'] = String(opts.referenceOpacity);
+  for (const [k, v] of Object.entries(props)) root.style.setProperty(k, v);
+  const varStyle = Object.entries(card.vars ?? {})
+    .map(([k, v]) => `--${k}: ${cssValue(String(v))}`)
+    .join('; ');
+
+  const canvas = doc.createElement('div');
+  canvas.className = 'cf-canvas';
+  const trim = doc.createElement('div');
+  trim.className = 'cf-trim';
+  canvas.append(trim);
+  root.append(canvas);
+
+  const fitJobs: FitJob[] = [];
+  const slots = new Map<string, HTMLElement>();
+  for (const layer of template.layers) {
+    if (layer.when !== undefined && !isPresent(card[layer.when])) continue;
+    const el = renderLayer(ctx, layer, fitJobs);
+    if (el) {
+      trim.append(el);
+      slots.set(layer.id, el);
+    }
+  }
+  if (mode === 'debug') canvas.append(debugOverlay(ctx, geo.offset, slots));
+  if (fitJobs.length) root.dataset.fitting = '';
+
+  const ready = (async () => {
+    try {
+      return await finish();
+    } finally {
+      delete root.dataset.fitting;
+    }
+  })();
+
+  async function finish(): Promise<RenderReport> {
+    report.warnings.push(...(await ensureFonts(template.fontFaces, doc)));
+    await Promise.all(
+      [...root.querySelectorAll('img')].map((img) =>
+        img.decode().catch(() => report.warnings.push(`image failed to load: ${img.getAttribute('src')}`)),
+      ),
+    );
+    for (const { slot, layer } of fitJobs) {
+      const style = template.def.styles[layer.style]!;
+      const size = style.size!;
+      const minScale = layer.fit.min !== undefined ? layer.fit.min / size : 0.6;
+      const result = fitSlot(slot, { templateId: template.id, lang, rootStyle: varStyle }, minScale, layer.maxLines, layer.fit.mode === 'shrink');
+      if (result.scale !== 1) slot.style.setProperty('--fit', String(result.scale));
+      if (result.overflow) {
+        slot.dataset.overflow = '';
+        root.querySelector(`.cf-slot-box[data-layer="${layer.id}"]`)?.setAttribute('data-overflow', '');
+        report.overflows.push({ layer: layer.id, field: layer.field });
+        console.warn(`card-forge: ${template.id}/${report.card ?? '?'}: text in "${layer.id}" does not fit`);
+      }
+    }
+    return report;
+  }
+
+  return { element: root, ready };
+}
