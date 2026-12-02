@@ -1,0 +1,25 @@
+name: validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Static checks (compose, labels, policies, shellcheck)
+        run: uv run --script .github/lab/labcheck.py validate --all --ci
+
+      - name: Project tests (lab.toml [test] cmd)
+        run: |
+          cmd=$(python3 -c 'import tomllib; print(tomllib.load(open("lab.toml", "rb")).get("test", {}).get("cmd", ""))')
+          if [ -n "$cmd" ]; then echo "+ $cmd"; bash -c "$cmd"; else echo "no [test] cmd configured"; fi

@@ -1,0 +1,82 @@
+name: preview
+
+# PRs labelled `preview` get a temporary deployment at https://<repo>-pr<N>.osabosa.pl on the QNAP.
+# It is updated on every push and removed when the PR closes or the label is removed.
+
+on:
+  pull_request:
+    types: [labeled, unlabeled, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    # Never run for forks: they must not reach the NAS.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Decide action
+        id: decide
+        env:
+          ACTION: ${{ github.event.action }}
+          STATE: ${{ github.event.pull_request.state }}
+          LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
+          EVENT_LABEL: ${{ github.event.label.name }}
+        run: |
+          has_label=$(printf '%s' "$LABELS" | jq 'index("preview") != null')
+          if [ "$ACTION" = "closed" ] || { [ "$ACTION" = "unlabeled" ] && [ "$EVENT_LABEL" = "preview" ]; }; then
+            echo "hook=remove-preview" >> "$GITHUB_OUTPUT"
+          elif [ "$has_label" = "true" ] && [ "$STATE" = "open" ]; then
+            echo "hook=deploy-preview" >> "$GITHUB_OUTPUT"
+          else
+            echo "hook=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Pack PREVIEW_* secrets (prefix stripped)
+        id: pack
+        if: steps.decide.outputs.hook == 'deploy-preview'
+        env:
+          ALL_SECRETS: ${{ toJson(secrets) }}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import base64, json, os
+          data = json.loads(os.environ["ALL_SECRETS"])
+          prefix = "PREVIEW_"
+          lines = [f"{k[len(prefix):]}={v}" for k, v in data.items() if k.startswith(prefix) and v is not None]
+          print("env_b64=" + base64.b64encode("\n".join(lines).encode()).decode())
+          PY
+
+      - name: Call the QNAP webhook
+        if: steps.decide.outputs.hook != ''
+        env:
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+          HOOK: ${{ steps.decide.outputs.hook }}
+          ENV_B64: ${{ steps.pack.outputs.env_b64 }}
+          NAME: ${{ github.event.repository.name }}
+          SSH_URL: ${{ github.event.repository.ssh_url }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          PAYLOAD=$(jq -n --arg name "$NAME" --arg ssh_url "$SSH_URL" --arg pr "$PR" --arg sha "$SHA" --arg env_b64 "$ENV_B64" \
+            '{repository: {name: $name, ssh_url: $ssh_url}, pull_request: {number: $pr, sha: $sha}, env_b64: $env_b64}')
+          SIG="sha256=$(printf '%s' "$PAYLOAD" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $2}')"
+          curl -fsS -X POST "https://webhook.osabosa.pl/hooks/$HOOK" \
+            -H "Content-Type: application/json" \
+            -H "X-Hub-Signature-256: $SIG" \
+            -d "$PAYLOAD"
+
+      - name: Comment the preview URL
+        if: steps.decide.outputs.hook == 'deploy-preview' && (github.event.action == 'labeled' || github.event.action == 'reopened')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ github.event.repository.name }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body \
+            "Preview: https://${NAME}-pr${PR}.osabosa.pl (ready in ~1-2 min; removed when this PR closes or the \`preview\` label is removed)."

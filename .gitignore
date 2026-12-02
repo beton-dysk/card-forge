@@ -1,0 +1,13 @@
+.env
+.env.local
+node_modules/
+__pycache__/
+.venv/
+dist/
+build/
+
+# lab tooling
+.claude/worktrees/
+.claude/settings.local.json
+.lab/
+graphify-out/

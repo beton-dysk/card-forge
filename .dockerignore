@@ -1,0 +1,18 @@
+# The Dockerfile copies the build context into the web root: keep repository
+# metadata, secrets and tooling out of the published image.
+.git
+.github
+.claude
+.lab
+graphify-out
+.env
+.env.*
+CLAUDE.md
+README.md
+lab.toml
+.gitattributes
+.gitignore
+.dockerignore
+.worktreeinclude
+docker-compose.yml
+Dockerfile

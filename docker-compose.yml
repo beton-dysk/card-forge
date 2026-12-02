@@ -1,0 +1,22 @@
+services:
+  app:
+    build: .
+    container_name: ${APP_NAME}
+    restart: unless-stopped
+    env_file:
+      - .env
+    networks:
+      - infra_network
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.${APP_NAME}.rule=Host(`${APP_NAME}.${DOMAIN}`) || Host(`${APP_NAME}.${TAIL_ID}.ts.net`)"
+      - "traefik.http.routers.${APP_NAME}.entrypoints=web"
+      - "traefik.http.services.${APP_NAME}.loadbalancer.server.port=${APP_PORT:-80}"
+      - "tsdproxy.enable=true"
+      - "tsdproxy.name=${APP_NAME}"
+      - "tsdproxy.target=traefik"
+      - "tsdproxy.container_port=80"
+
+networks:
+  infra_network:
+    external: true

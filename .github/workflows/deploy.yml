@@ -1,0 +1,48 @@
+name: Deploy to QNAP
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pack secrets and variables to Base64
+        id: pack
+        env:
+          ALL_SECRETS: ${{ toJson(secrets) }}
+          ALL_VARS: ${{ toJson(vars) }}
+        run: |
+          python3 -c '
+          import os, json, base64
+          # Blacklist infrastructure/internal keys that must never enter app .env
+          BLOCKED = {"github_token", "WEBHOOK_SECRET"}
+          lines = []
+          for src in [os.environ["ALL_VARS"], os.environ["ALL_SECRETS"]]:
+              data = json.loads(src)
+              for k, v in data.items():
+                  if k not in BLOCKED and v is not None:
+                      lines.append(f"{k}={v}")
+          b64 = base64.b64encode("\n".join(lines).encode()).decode()
+          print(f"env_b64={b64}")
+          ' >> $GITHUB_OUTPUT
+
+      - name: Trigger QNAP Webhook
+        env:
+          WEBHOOK_SECRET: ${{ secrets.WEBHOOK_SECRET }}
+          ENV_B64: ${{ steps.pack.outputs.env_b64 }}
+        run: |
+          PAYLOAD=$(jq -n \
+            --arg ref "${{ github.ref }}" \
+            --arg name "${{ github.event.repository.name }}" \
+            --arg ssh_url "${{ github.event.repository.ssh_url }}" \
+            --arg env_b64 "$ENV_B64" \
+            '{ref: $ref, repository: {name: $name, ssh_url: $ssh_url}, env_b64: $env_b64}')
+
+          SIG="sha256=$(printf '%s' "$PAYLOAD" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $2}')"
+
+          curl -f -X POST "https://webhook.osabosa.pl/hooks/deploy-project" \
+            -H "Content-Type: application/json" \
+            -H "X-Hub-Signature-256: $SIG" \
+            -d "$PAYLOAD"

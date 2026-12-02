@@ -1,0 +1,3 @@
+# Gitignored files copied into new agent worktrees (gitignore syntax).
+.env.local
+graphify-out/

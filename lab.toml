@@ -1,0 +1,24 @@
+# Lab tooling configuration (see docs/agentic-workflow.md in the stacks repository).
+kind = "project"
+app = "{{APP_NAME}}"
+domain = "osabosa.pl"
+tailnet = "taild79f3.ts.net"
+
+# Changes touching these paths always wait for a human review before merging.
+protected = [".github/**", ".claude/**", "CLAUDE.md", "lab.toml", ".gitignore", ".gitattributes"]
+
+[smoke]
+# Paths probed on https://<app>.<domain> after each deploy.
+paths = ["/"]
+
+[preview]
+# PRs labelled `preview` get a temporary copy at https://<app>-pr<N>.<domain>.
+enabled = true
+
+[graph]
+# auto: a graphify code graph is built automatically once the repository is code-heavy.
+mode = "auto"
+
+[test]
+# Test command run by CI and by workers, e.g. "uv run pytest -q" or "npm test". Empty = no tests.
+cmd = ""
