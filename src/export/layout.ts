@@ -1,0 +1,165 @@
+/**
+ * Export layout math: pixel sizes, Tabletop Simulator sheets and print pages.
+ * Pure functions shared by the Node CLI and the browser export page.
+ */
+import { mmToPx, modeGeometry, round, type CardGeometry, type RenderMode } from '../units.ts';
+
+/** Pixel size of a card rendered at `dpi` in a mode (63 mm at 300 DPI = 744 px trim, 815 px with 3 mm bleed). */
+export function pixelSize(geo: CardGeometry, mode: RenderMode, dpi: number): { width: number; height: number } {
+  const { totalWidth, totalHeight } = modeGeometry(geo, mode);
+  return { width: Math.round(mmToPx(totalWidth, dpi)), height: Math.round(mmToPx(totalHeight, dpi)) };
+}
+
+/** A deck expanded by `count`: one entry per physical card, in deck order. */
+export function expandCounts(cards: readonly { id: string; count: number }[]): string[] {
+  return cards.flatMap((c) => Array<string>(c.count).fill(c.id));
+}
+
+/* ------------------------------------------------------------ Tabletop Simulator */
+
+/** Tabletop Simulator deck sheets hold at most 10 x 7 images. */
+export const TTS_MAX_COLUMNS = 10;
+export const TTS_MAX_ROWS = 7;
+
+export interface TtsSheet {
+  columns: number;
+  rows: number;
+  /** Card ids in slot order (row-major). The last slot (columns * rows - 1) holds the back. */
+  cards: string[];
+  /** Pixel size of one slot. */
+  cardWidth: number;
+  cardHeight: number;
+}
+
+export interface TtsOptions {
+  /** Trim size of the card in mm. */
+  size: { width: number; height: number };
+  /** Sheet width cap in px (default 4096). */
+  maxWidth?: number;
+  /** Largest slot width in px, e.g. the trim width at the export DPI (default: no cap). */
+  maxCardWidth?: number;
+}
+
+/**
+ * Splits physical cards into sheets of up to 10 x 7 slots. The last slot of every sheet is
+ * reserved for the hidden-card image (the back), so a full sheet holds 69 cards. Smaller
+ * sheets use as few columns and rows as possible; slot width is the sheet width cap divided
+ * by the columns, never above `maxCardWidth`.
+ */
+export function ttsSheets(cards: readonly string[], opts: TtsOptions): TtsSheet[] {
+  const maxWidth = opts.maxWidth ?? 4096;
+  const perSheet = TTS_MAX_COLUMNS * TTS_MAX_ROWS - 1;
+  const sheets: TtsSheet[] = [];
+  for (let i = 0; i < cards.length; i += perSheet) {
+    const chunk = cards.slice(i, i + perSheet);
+    const slots = chunk.length + 1;
+    const columns = Math.min(TTS_MAX_COLUMNS, slots);
+    const rows = Math.ceil(slots / columns);
+    let cardWidth = Math.floor(maxWidth / columns);
+    if (opts.maxCardWidth !== undefined) cardWidth = Math.min(cardWidth, Math.round(opts.maxCardWidth));
+    if (cardWidth < 1) throw new RangeError(`--max-width ${maxWidth} is too small for ${columns} columns`);
+    const cardHeight = Math.round((cardWidth * opts.size.height) / opts.size.width);
+    sheets.push({ columns, rows, cards: chunk, cardWidth, cardHeight });
+  }
+  return sheets;
+}
+
+/* ------------------------------------------------------------ print pages */
+
+export const PAPER = {
+  A4: { width: 210, height: 297 },
+  Letter: { width: 215.9, height: 279.4 },
+} as const;
+
+export type Paper = keyof typeof PAPER;
+
+/** Crop mark geometry, mm: gap between the grid and a mark, and mark length. */
+export const CROP_MARK = { offset: 1.5, length: 4, stroke: 0.15 } as const;
+
+/** Smallest page margin, mm (printer margin plus room for crop marks). */
+export const MIN_MARGIN = 7;
+
+export interface PrintLayout {
+  paper: { width: number; height: number };
+  /** Cell (one card as placed on the page) size, mm: trim size, or trim + 2 x bleed. */
+  cell: { width: number; height: number };
+  /** Offset of the trim inside a cell, mm (the bleed, or 0). */
+  inset: number;
+  columns: number;
+  rows: number;
+  perPage: number;
+}
+
+export function printLayout(size: { width: number; height: number }, paper: Paper, bleed: number): PrintLayout {
+  const page = PAPER[paper];
+  const cell = { width: round(size.width + 2 * bleed), height: round(size.height + 2 * bleed) };
+  const columns = Math.floor((page.width - 2 * MIN_MARGIN + 1e-9) / cell.width);
+  const rows = Math.floor((page.height - 2 * MIN_MARGIN + 1e-9) / cell.height);
+  if (columns < 1 || rows < 1) throw new RangeError(`a ${cell.width} x ${cell.height} mm card does not fit on ${paper}`);
+  return { paper: { ...page }, cell, inset: bleed, columns, rows, perPage: columns * rows };
+}
+
+export interface PlacedCard {
+  id: string;
+  /** Top-left of the cell on the page, mm. */
+  x: number;
+  y: number;
+}
+
+export interface Line {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface PrintPage {
+  cards: PlacedCard[];
+  /** Crop marks outside the grid, mm. */
+  marks: Line[];
+}
+
+/** Lays cards out page by page in a tight grid centred on the page, with crop marks at every trim line. */
+export function printPages(cards: readonly string[], layout: PrintLayout): PrintPage[] {
+  const { cell, inset, paper } = layout;
+  const pages: PrintPage[] = [];
+  for (let i = 0; i < cards.length; i += layout.perPage) {
+    const chunk = cards.slice(i, i + layout.perPage);
+    // Centre the full grid so every page shares the same positions (duplex-friendly).
+    const gridX = round((paper.width - layout.columns * cell.width) / 2, 3);
+    const gridY = round((paper.height - layout.rows * cell.height) / 2, 3);
+    const placed = chunk.map((id, j) => ({
+      id,
+      x: round(gridX + (j % layout.columns) * cell.width, 3),
+      y: round(gridY + Math.floor(j / layout.columns) * cell.height, 3),
+    }));
+    const usedColumns = Math.min(layout.columns, chunk.length);
+    const usedRows = Math.ceil(chunk.length / layout.columns);
+    const cuts = (start: number, n: number, step: number, trim: number) => {
+      const out = new Set<number>();
+      for (let k = 0; k < n; k++) {
+        out.add(round(start + k * step + inset, 3));
+        out.add(round(start + k * step + inset + trim, 3));
+      }
+      return [...out].sort((a, b) => a - b);
+    };
+    const xs = cuts(gridX, usedColumns, cell.width, cell.width - 2 * inset);
+    const ys = cuts(gridY, usedRows, cell.height, cell.height - 2 * inset);
+    const left = gridX;
+    const right = round(gridX + usedColumns * cell.width, 3);
+    const top = gridY;
+    const bottom = round(gridY + usedRows * cell.height, 3);
+    const { offset, length } = CROP_MARK;
+    const marks: Line[] = [];
+    for (const x of xs) {
+      marks.push({ x1: x, y1: round(top - offset - length, 3), x2: x, y2: round(top - offset, 3) });
+      marks.push({ x1: x, y1: round(bottom + offset, 3), x2: x, y2: round(bottom + offset + length, 3) });
+    }
+    for (const y of ys) {
+      marks.push({ x1: round(left - offset - length, 3), y1: y, x2: round(left - offset, 3), y2: y });
+      marks.push({ x1: round(right + offset, 3), y1: y, x2: round(right + offset + length, 3), y2: y });
+    }
+    pages.push({ cards: placed, marks });
+  }
+  return pages;
+}

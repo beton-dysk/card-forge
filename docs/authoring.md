@@ -67,6 +67,16 @@ private deck on the dev server with `http://localhost:5173/?deck=<id>`.
 9. **Validate.** `npm test` loads every public template and deck. In the browser, the dev
    page shows the render report; `window.cardForge.ready` resolves with all reports.
 
+**Quick previews without a browser window.** `npm run snap` (see [Exporting](#exporting))
+writes PNGs of a card or of the whole deck to `out/<deck>/snap/`. This is the everyday loop
+while authoring, e.g. after each change to the boxes:
+
+    scripts/export-docker.sh snap --deck <id> --card <card> --mode debug
+    scripts/export-docker.sh snap --deck <id>            # contact sheet of all cards
+
+Look at the picture, adjust `template.yaml`, snap again. `problem:` lines list overflowing
+text and missing fields or icons.
+
 ## Writing a deck
 
 ```yaml
@@ -108,11 +118,81 @@ missing required fields, unknown fields, wrong types, missing art and unknown ic
 Icons glue to touching text: `przeciwnika:eye:,` never breaks between the word, the icon
 and the comma. Put a space where a break is allowed.
 
+## Exporting
+
+The exporter renders decks with the same `<cf-card>` component in headless Chromium
+(Playwright). It starts a Vite dev server on `127.0.0.1` (random port, nothing exposed), so
+decks and templates from the private library (`CF_PRIVATE_DIR`) export and snap exactly like
+public ones. Output goes to `out/<deck>/` (gitignored; `--out <dir>` overrides). Output of a
+private deck is private material too: never commit or publish it.
+
+### Where to run it
+
+| Where | How |
+|---|---|
+| Server (terminal container: no Chromium system libraries) | `scripts/export-docker.sh <script> [args]` |
+| Laptop, CI, anywhere Chromium runs | `npm run <script> -- [args]` (once: `npx playwright install --with-deps chromium`) |
+
+`scripts/export-docker.sh` runs the same npm script in the official
+`mcr.microsoft.com/playwright:v<version>-noble` image, where `<version>` is the installed
+`@playwright/test` version. The repository is mounted at its own path, `CF_PRIVATE_DIR`
+(default `./private`) read-only at `/private`. It runs as `1000:100` with `--memory 1g`
+(`CF_DOCKER_MEMORY` overrides) and installs `node_modules` first if they are missing.
+
+    scripts/export-docker.sh export --deck demo --format png
+    npm run export -- --deck demo --format png      # the same, natively
+
+### Formats
+
+`npm run export -- --deck <id> --format png|tts|pdf [options]`
+
+| Format | Output | Options |
+|---|---|---|
+| `png` | `out/<deck>/png/<card>.png` per card, `back.png` when the deck defines `back`, `manifest.json` (sizes, files, counts) | `--dpi` (default 300), `--mode trim\|bleed` (default `bleed`) |
+| `tts` | Tabletop Simulator sheets `out/<deck>/tts/sheet-<n>.png`, `back.png`, `tts.json` (`{sheets: [{file, columns, rows, cards, ids}]}`) | `--max-width` (sheet width cap, default 4096 px), `--dpi` (caps the card width, default 300) |
+| `pdf` | print-and-play `out/<deck>/pdf/<deck>-<paper>[-bleed].pdf` | `--paper A4\|Letter` (default A4), `--bleed` |
+
+- Sizes: 63 mm at 300 DPI is 744 px (trim) and 815 px with a 3 mm bleed (69 mm).
+- `png` and `tts` replace their output directory on every run; `pdf` overwrites its file.
+- `tts`: up to 10 x 7 slots per sheet; cards are repeated by `count`; the last slot of every
+  sheet holds the hidden-card image (the back). In TTS: *Objects → Components → Custom →
+  Deck*, face = the sheet, back = `back.png`, width/height = `columns`/`rows` from
+  `tts.json`, number = `cards`. Without `back` in the deck a plain placeholder back is used.
+- `pdf`: cards at trim size in a tight grid centred on the page, repeated by `count`, crop
+  marks outside the grid at every cut line. Text stays vector (fonts are embedded).
+  `--bleed` places the cards with their bleed (69 x 94 mm) and puts the crop marks at the
+  trim. Print at 100 % ("actual size").
+- `back` in `deck.yaml` is a template id (rendered without card data) or an image path
+  relative to the deck directory (fitted to the card, `cover`).
+
+**Warnings fail the export.** Every card (and the back) is rendered first and its render
+report checked. Overflowing text, missing fields or missing icons stop the export with exit
+code 1 before anything is written, unless you pass `--allow-warnings`. Other warnings (e.g.
+unknown fields) are printed. Exit code 2 means bad arguments.
+
+### Snap
+
+`npm run snap -- --deck <id> [--card <id>|back] [--mode trim|bleed|debug] [--width px]`
+
+Quick preview PNGs in `out/<deck>/snap/`: `<card>-<mode>.png` for one card (default 600 px
+wide) or `contact-<mode>.png`, a labelled contact sheet of the whole deck (default 300 px per
+card). Snap prints problems but never fails.
+
+### End-to-end tests
+
+`npm run test:e2e` (or `scripts/export-docker.sh test:e2e`) renders the demo deck in
+Chromium: no overflow, identical line breaks at 150 and 300 DPI, and screenshot comparisons
+of two demo cards (1 % tolerance). The baselines in `tests/e2e/__screenshots__/` come from
+the Docker image; after an intended visual change, refresh them with
+`scripts/export-docker.sh test:e2e --update-snapshots` and review the new PNGs. These tests
+are not part of `npm test` (CI does not run them).
+
 ## Checklist
 
 - [ ] Picture and any traced material only in `private/`.
 - [ ] Boxes in mm from the trim top-left; frame reaches into the bleed.
 - [ ] Fonts are OFL, from `fonts/fonts.yaml` (or local with `OFL.txt`), with `latin-ext`.
-- [ ] Debug mode: slots line up with the reference; no red boxes.
+- [ ] Debug mode (or `snap --mode debug`): slots line up with the reference; no red boxes.
 - [ ] Cards look the same at 120, 300 and 600 px.
 - [ ] `npm test`, `npm run typecheck`, `npm run build` pass.
+- [ ] `npm run export -- --deck <id> --format pdf` (or the Docker script) runs without warnings.
