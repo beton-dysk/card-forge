@@ -1,6 +1,6 @@
 # Lab tooling configuration (see docs/agentic-workflow.md in the stacks repository).
 kind = "project"
-app = "{{APP_NAME}}"
+app = "card-forge"
 domain = "osabosa.pl"
 tailnet = "taild79f3.ts.net"
 

@@ -1,6 +1,6 @@
-# {{APP_NAME}}
+# card-forge
 
-{{DESCRIPTION}}
+Card template engine: turn a card design into a fillable component, render decks to PNG, TTS sheets and print PDFs
 
 Created from **beton-dysk/nas-app-template**: a static Nginx site wired into the homelab conventions.
 - Traefik + TSDProxy labels, with names scoped by `${APP_NAME}`.

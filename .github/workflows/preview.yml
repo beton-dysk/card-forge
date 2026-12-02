@@ -30,7 +30,8 @@ jobs:
           EVENT_LABEL: ${{ github.event.label.name }}
         run: |
           has_label=$(printf '%s' "$LABELS" | jq 'index("preview") != null')
-          if [ "$ACTION" = "closed" ] || { [ "$ACTION" = "unlabeled" ] && [ "$EVENT_LABEL" = "preview" ]; }; then
+          if { [ "$ACTION" = "closed" ] && [ "$has_label" = "true" ]; } ||
+             { [ "$ACTION" = "unlabeled" ] && [ "$EVENT_LABEL" = "preview" ]; }; then
             echo "hook=remove-preview" >> "$GITHUB_OUTPUT"
           elif [ "$has_label" = "true" ] && [ "$STATE" = "open" ]; then
             echo "hook=deploy-preview" >> "$GITHUB_OUTPUT"

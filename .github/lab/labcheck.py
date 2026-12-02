@@ -30,7 +30,7 @@ from pathlib import Path
 
 import yaml
 
-LABCHECK_VERSION = "1.0.0"
+LABCHECK_VERSION = "1.0.1"
 
 COMPOSE_RE = re.compile(r"(^|/)(docker-)?compose([.-][\w.-]+)?\.ya?ml$")
 ENV_FILE_RE = re.compile(r"(^|/)\.env(\.local)?$")
@@ -52,7 +52,7 @@ DEFAULT_CONFIG: dict = {
     "protected": [],
     "validate": {"waivers": [], "executables": []},
     "risk": {"max_lines": 400},
-    "smoke": {"urls": [], "paths": ["/"]},
+    "smoke": {"urls": [], "paths": ["/"], "settle": 60},
     "preview": {"enabled": False},
     "graph": {"mode": "auto"},
     "test": {"cmd": ""},
@@ -332,6 +332,9 @@ def compose_cli() -> list[str] | None:
 PATH_VAR_RE = re.compile(r"""^\s*-\s*["']?\$\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}[^:\s"']*:""", re.M)
 
 
+DEFAULTED_VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(:?-)?")
+
+
 def placeholder_env(text: str) -> dict[str, str]:
     """Dummy values for ${VAR}s so `compose config` can run without the real .env.
 
@@ -339,8 +342,8 @@ def placeholder_env(text: str) -> dict[str, str]:
     there would be read as an (undefined) named volume.
     """
     path_vars = set(PATH_VAR_RE.findall(text))
-    return {var: ("/tmp/placeholder" if var in path_vars else "placeholder")
-            for var in set(VAR_RE.findall(text))}
+    required = {var for var, default in DEFAULTED_VAR_RE.findall(text) if not default}
+    return {var: ("/tmp/placeholder" if var in path_vars else "placeholder") for var in required}
 
 
 def check_compose_config(root: Path, rel: str, ci: bool) -> list[Finding]:
