@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 315">
+  <!-- Original demo art: signal waves over an antenna. -->
+  <rect width="530" height="315" fill="#14202a"/>
+  <g fill="none" stroke-linecap="round">
+    <path d="M0 200c60-80 120 80 180 0s120-80 180 0 120 80 170 0" stroke="#2f7d6d" stroke-width="10" opacity="0.9"/>
+    <path d="M0 150c60-80 120 80 180 0s120-80 180 0 120 80 170 0" stroke="#3fa58f" stroke-width="7" opacity="0.7"/>
+    <path d="M0 110c60-80 120 80 180 0s120-80 180 0 120 80 170 0" stroke="#7fd1bd" stroke-width="4" opacity="0.5"/>
+  </g>
+  <path d="M265 315 245 230h40z" fill="#d9d4c7"/>
+  <circle cx="265" cy="222" r="12" fill="#ffd27a"/>
+  <g fill="none" stroke="#ffd27a" stroke-width="5" stroke-linecap="round">
+    <path d="M235 192a42 42 0 0 1 60 0"/>
+    <path d="M215 170a70 70 0 0 1 100 0"/>
+  </g>
+</svg>

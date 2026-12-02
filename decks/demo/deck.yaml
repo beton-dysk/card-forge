@@ -1,0 +1,74 @@
+# Demo deck: original content exercising text shrinking, inline icons at line edges,
+# badges, a var override and missing optional fields (art, flavor, cost, armor).
+name: Demo
+template: demo-equipment
+lang: pl
+defaults:
+  type: Wyposażenie
+  kind: gear
+
+cards:
+  - id: kabel
+    count: 2
+    name: Kabel zasilający
+    kind: bolt
+    type: Wyposażenie — narzędzie
+    art: art/coil.svg
+    text: |
+      Na początku swojej tury zyskaj :bolt:.
+
+      Możesz odrzucić tę kartę, aby dobrać 2 karty.
+    flavor: Prąd płynie tam, gdzie go poprowadzisz.
+    cost: [{ icon: wire, value: 2 }]
+
+  - id: wzmacniacz
+    name: Wzmacniacz sygnału
+    kind: chip
+    type: Wyposażenie — moduł
+    art: art/waves.svg
+    text: |
+      **Stały:** każda twoja karta z cechą [[Sieć]] kosztuje o :wire|1: mniej (minimum :wire|1:).
+
+      Gdy zagrywasz kartę z cechą [[Sieć]], możesz wydać :bolt::bolt:, aby skopiować jej efekt. Jeśli to zrobisz, umieść na tej karcie żeton [[Przeciążenie]].
+
+      Gdy na tej karcie leżą trzy żetony [[Przeciążenie]], odrzuć ją i zadaj sobie 2~obrażenia. *Nie da się tego uniknąć.*
+    flavor: Głośniej nie znaczy lepiej. Ale zwykle pomaga.
+    cost: [{ icon: wire, value: 3 }, bolt]
+
+  - id: soczewka
+    name: Soczewka zwiadowcy
+    kind: eye
+    type: Wyposażenie — optyka
+    art: art/lens.svg
+    text: |
+      Wydaj :bolt:: podejrzyj 3 wierzchnie karty talii przeciwnika:eye:, potem odłóż je w dowolnej kolejności (:eye:/:bolt:).
+      Raz na turę, za 2:bolt:, odwróć zakrytą kartę:eye:.
+    cost: [{ icon: wire, value: 1 }, eye]
+
+  - id: tarcza
+    name: Tarcza z blachy
+    kind: shield
+    type: Wyposażenie — pancerz
+    art: art/plate.svg
+    text: |
+      [[Osłona]] :shield|2:: gdy masz otrzymać obrażenia, zmniejsz je o 2.
+      Wydaj :wire|1:, aby przenieść tę kartę na sojusznika.
+    flavor: Brzydka, ciężka i niezawodna.
+    cost: ["wire|2", "bolt"]
+    armor: 3
+
+  - id: zlom
+    name: Złom
+    text: Odrzuć tę kartę, aby zyskać :wire|1:.
+
+  - id: przekaznik
+    name: Przekaźnik kwantowy dalekosiężny
+    kind: bolt
+    type: Wyposażenie — łączność
+    art: art/waves.svg
+    text: |
+      Raz na rundę możesz zamienić miejscami dwie karty :bolt: w grze.
+      Źdźbło, gęśl, jaźń — każdy znak musi się zmieścić.
+    cost: [{ icon: wire, value: 4 }]
+    armor: 1
+    vars: { accent: "#2f7d6d" }

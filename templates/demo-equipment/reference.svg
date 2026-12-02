@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 630 880">
+  <!-- Original layout sketch used as the debug reference picture (trim area, 10 px/mm). -->
+  <rect width="630" height="880" rx="30" fill="#fdfcf7"/>
+  <g fill="none" stroke="#5a6b8c" stroke-width="4">
+    <rect x="40" y="40" width="550" height="100" rx="16"/>
+    <rect x="66" y="44" width="406" height="92" stroke-dasharray="8 6"/>
+    <circle cx="526" cy="90" r="41"/>
+    <rect x="46" y="151" width="538" height="323" rx="8"/>
+    <rect x="50" y="480" width="530" height="54" rx="10"/>
+    <rect x="50" y="550" width="530" height="246" rx="16"/>
+  </g>
+  <g fill="#5a6b8c" font-family="sans-serif" font-size="34">
+    <text x="70" y="104">TITLE</text>
+    <text x="250" y="320">ART</text>
+    <text x="250" y="518" font-size="26">TYPE LINE</text>
+    <text x="80" y="620">Rules text …</text>
+    <text x="80" y="845" font-size="26">cost</text>
+  </g>
+</svg>

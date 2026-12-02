@@ -5,6 +5,10 @@ __pycache__/
 .venv/
 dist/
 build/
+out/
+
+# Private card library (third-party scans and art): never commit it.
+private/
 
 # lab tooling
 .claude/worktrees/

@@ -21,4 +21,4 @@ mode = "auto"
 
 [test]
 # Test command run by CI and by workers, e.g. "uv run pytest -q" or "npm test". Empty = no tests.
-cmd = ""
+cmd = "npm ci && npm test"

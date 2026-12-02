@@ -1,0 +1,9 @@
+# Per-icon metrics (all optional):
+#   scale: size relative to the font size, em (default 1)
+#   baseline: vertical offset from the text baseline, em (default -0.14; negative = lower)
+#   keepColors: keep the SVG's own colours (default false = painted with currentColor)
+wire:
+  scale: 1.15
+  baseline: -0.2
+bolt:
+  scale: 1.05

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 315">
+  <!-- Original demo art: a coil of cable. -->
+  <defs>
+    <radialGradient id="glow" cx="0.5" cy="0.45" r="0.7">
+      <stop offset="0" stop-color="#3b4a57"/>
+      <stop offset="1" stop-color="#11161b"/>
+    </radialGradient>
+  </defs>
+  <rect width="530" height="315" fill="url(#glow)"/>
+  <g fill="none" stroke-linecap="round">
+    <ellipse cx="265" cy="160" rx="150" ry="95" stroke="#7a3a1f" stroke-width="26"/>
+    <ellipse cx="265" cy="160" rx="118" ry="72" stroke="#a24c26" stroke-width="22"/>
+    <ellipse cx="265" cy="160" rx="88" ry="51" stroke="#c4572a" stroke-width="20"/>
+    <ellipse cx="265" cy="160" rx="60" ry="32" stroke="#df7a45" stroke-width="16"/>
+    <path d="M415 160c40 0 50 60 95 70" stroke="#c4572a" stroke-width="22"/>
+  </g>
+  <rect x="490" y="212" width="30" height="34" rx="5" fill="#d9d4c7"/>
+  <path d="M520 220h10M520 238h10" stroke="#d9d4c7" stroke-width="5"/>
+  <g fill="#ffd27a">
+    <circle cx="120" cy="60" r="3"/><circle cx="420" cy="50" r="2"/><circle cx="460" cy="90" r="2.5"/><circle cx="80" cy="250" r="2"/>
+  </g>
+</svg>

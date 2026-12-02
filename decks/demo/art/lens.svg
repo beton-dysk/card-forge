@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 315">
+  <!-- Original demo art: a scout lens. -->
+  <defs>
+    <radialGradient id="lens" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#9fe3ff"/>
+      <stop offset="0.5" stop-color="#2b6f99"/>
+      <stop offset="1" stop-color="#0b2233"/>
+    </radialGradient>
+  </defs>
+  <rect width="530" height="315" fill="#1a1d22"/>
+  <g stroke="#2a3038" stroke-width="2">
+    <path d="M0 40h530M0 100h530M0 160h530M0 220h530M0 280h530"/>
+    <path d="M60 0v315M150 0v315M240 0v315M330 0v315M420 0v315M510 0v315"/>
+  </g>
+  <circle cx="265" cy="158" r="118" fill="#3a4048"/>
+  <circle cx="265" cy="158" r="98" fill="url(#lens)" stroke="#c4572a" stroke-width="8"/>
+  <circle cx="265" cy="158" r="36" fill="#05121b"/>
+  <circle cx="240" cy="132" r="16" fill="#fff" opacity="0.7"/>
+  <path d="M383 158h60l20-20M147 158H87l-20 20" stroke="#c4572a" stroke-width="8" fill="none" stroke-linecap="round"/>
+</svg>
