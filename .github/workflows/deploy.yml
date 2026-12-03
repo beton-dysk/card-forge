@@ -25,8 +25,13 @@ jobs:
                   if k not in BLOCKED and v is not None:
                       lines.append(f"{k}={v}")
           b64 = base64.b64encode("\n".join(lines).encode()).decode()
-          print(f"env_b64={b64}")
-          ' >> $GITHUB_OUTPUT
+          # GitHub masks only exact secret values, not this encoding: register it, or the
+          # env block of the next step prints every secret (public logs on public repos).
+          if b64:
+              print(f"::add-mask::{b64}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"env_b64={b64}\n")
+          '
 
       - name: Trigger QNAP Webhook
         env:
