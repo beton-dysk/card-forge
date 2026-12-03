@@ -196,6 +196,10 @@ Object.assign(el, { template, card: deck.cards[0], mode: 'debug', referenceOpaci
 // attributes: mode, reference-opacity, lang; el.ready -> report; event "cf-ready"
 ```
 
+Apps on other origins use the embeddable bundle `/embed/card-forge.js` instead
+(`loadLibrary()`, `cf.deck(id, style)`, `cf.render(container, { deck, card, style, back })`).
+It loads the bundled and published libraries from the card-forge site; see `docs/embed.md`.
+
 YAML is validated with zod. Errors name the file, the field path and the message, e.g.
 `templates/x/template.yaml: layers[3].box: must be [x, y, width, height] in mm`.
 `validateDeck` checks cards against the fields the template uses (missing, unknown, wrong
@@ -330,7 +334,10 @@ decks; one opens only with `?deck=<id>` on the dev server.
   folder gives an empty list. Files added on the NAS show up within 30 s, without a redeploy.
 - nginx (`docker/nginx.conf`) serves the index and the YAML/SVG/text files with
   `Cache-Control: no-cache`; other files are loaded as `<url>?v=<mtime>`, so they can be
-  cached and still update. Hidden files are not served.
+  cached and still update. Hidden files are not served. Every `/published/` response keeps
+  `Content-Security-Policy: sandbox` and `nosniff`. It also carries
+  `Access-Control-Allow-Origin: *`, so that the embeddable bundle (`docs/embed.md`) can read
+  the library from other origins.
 - At startup the production gallery fetches the index (`loadPublished` in `src/library.ts`;
   404, a network error or a non-JSON answer means no published library, without an error)
   and adds the files to the library with `origin: published`: text files are fetched lazily
