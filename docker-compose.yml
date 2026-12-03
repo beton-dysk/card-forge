@@ -5,6 +5,9 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    volumes:
+      # Runtime published library (decks served publicly but never committed; docs/design.md, section 10).
+      - /share/Container/stacks/ops/${APP_NAME}/data/public:/usr/share/nginx/html/published:ro
     networks:
       - infra_network
     labels:

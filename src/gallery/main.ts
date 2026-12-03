@@ -9,8 +9,10 @@
  * A deck with styles gets a style switcher on both deck views; the style is kept in the
  * route (`#/deck/<id>?style=<style>`). `?deck=<id>&style=<style>` links are rewritten to it.
  *
- * The home page lists only committed decks. On the dev server a deck from the private
- * library still opens by URL (`#/deck/<id>`), because the library there includes it.
+ * The home page lists committed decks and the decks of the runtime published library
+ * (`/published/`, fetched at startup; see src/browser-library.ts), the latter with a small
+ * badge. On the dev server a deck from the private library still opens by URL
+ * (`#/deck/<id>`), because the library there includes it, but it is never listed.
  * UI strings are Polish (the users' language).
  */
 import { stringify } from 'yaml';
@@ -27,9 +29,9 @@ import {
   type RenderMode,
   type RenderReport,
 } from '../index.ts';
-import { includesPrivate, library } from '../browser-library.ts';
+import { includesPrivate, library, publishedReady } from '../browser-library.ts';
 import { textLines } from '../debug.ts';
-import { buildDeckIndex } from './deck-index.ts';
+import { buildDeckIndex, mergeDeckIndexes, publishedDeckIndex, type DeckIndexEntry } from './deck-index.ts';
 import { parseLocation, routeHref, type Route } from './router.ts';
 import './gallery.css';
 
@@ -44,9 +46,25 @@ declare global {
   }
 }
 
-const deckIndex = buildDeckIndex(
+const publicDeckIndex = buildDeckIndex(
   import.meta.glob<string>('/decks/*/deck.yaml', { query: '?raw', import: 'default', eager: true }),
 );
+
+let deckIndexPromise: Promise<DeckIndexEntry[]> | null = null;
+
+/** Committed and published decks (committed ones win on a duplicate id). */
+function deckIndex(): Promise<DeckIndexEntry[]> {
+  deckIndexPromise ??= publishedReady
+    .then(() => publishedDeckIndex(library))
+    .then(
+      (published) => mergeDeckIndexes(publicDeckIndex, published),
+      (err: unknown) => {
+        console.warn('published decks unavailable', err);
+        return publicDeckIndex;
+      },
+    );
+  return deckIndexPromise;
+}
 
 const MODES: { mode: RenderMode; label: string }[] = [
   { mode: 'trim', label: 'Przycięcie' },
@@ -158,18 +176,25 @@ function header(...crumbs: Child[]): HTMLElement {
   );
 }
 
-function homeView(): Promise<RenderReport[]> {
+async function homeView(gen: number): Promise<RenderReport[]> {
+  const decks = await deckIndex();
+  if (gen !== generation) return [];
   app.append(header());
   const intro = h('p', { class: 'lead' }, 'Talie kart wygenerowane z szablonów. Wybierz talię, aby obejrzeć karty.');
   const list = h('ul', { class: 'decks' });
-  for (const d of deckIndex) {
+  for (const d of decks) {
     list.append(
       h(
         'li',
         {},
         link(
           { view: 'deck', deck: d.id },
-          h('span', { class: 'deck-name' }, d.name),
+          h(
+            'span',
+            { class: 'deck-name' },
+            d.name,
+            d.origin === 'published' && h('span', { class: 'badge', title: 'Talia opublikowana na serwerze (spoza repozytorium)' }, 'opublikowana'),
+          ),
           h(
             'span',
             { class: 'deck-meta' },
@@ -183,8 +208,8 @@ function homeView(): Promise<RenderReport[]> {
       ),
     );
   }
-  app.append(h('main', { class: 'page' }, h('h1', {}, 'Talie'), intro, deckIndex.length ? list : h('p', {}, 'Brak talii.')));
-  return Promise.resolve([]);
+  app.append(h('main', { class: 'page' }, h('h1', {}, 'Talie'), intro, decks.length ? list : h('p', {}, 'Brak talii.')));
+  return [];
 }
 
 function problemList(problems: Problem[], file: string): HTMLElement | null {
@@ -265,7 +290,12 @@ async function deckView(id: string, style: string | undefined, gen: number): Pro
       'main',
       { class: 'page' },
       h('h1', {}, title),
-      h('p', { class: 'lead' }, `Szablon ${template.def.name ?? template.id} · ${cardsLabel(deck.cards.length)}`),
+      h(
+        'p',
+        { class: 'lead' },
+        `Szablon ${template.def.name ?? template.id} · ${cardsLabel(deck.cards.length)}`,
+        deck.origin === 'published' && h('span', { class: 'badge' }, 'opublikowana'),
+      ),
       problemList(bundle.problems, `${deck.dir}/deck.yaml`),
       h(
         'div',
@@ -447,9 +477,12 @@ async function render(): Promise<RenderReport[]> {
   app.replaceChildren();
   document.title = 'card-forge';
   try {
+    // The published library must be merged before a deck loads (its decks open by URL too).
+    await publishedReady;
+    if (gen !== generation) return [];
     const reports =
       route.view === 'home'
-        ? await homeView()
+        ? await homeView(gen)
         : route.view === 'deck'
           ? await deckView(route.deck, route.style, gen)
           : await cardView(route.deck, route.card, route.style, gen);

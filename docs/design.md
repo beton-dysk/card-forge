@@ -296,20 +296,59 @@ styles; the style is part of the route, `#/deck/<id>?style=<style>`, and a
 `?deck=<id>&style=<style>` link opens the same page. The exporter takes `--style <id>|all`
 and writes to `out/<deck>/<style>/<format>/` (see docs/authoring.md).
 
-## 10. Copyright and the private library
+## 10. Copyright and the three libraries
 
-Never commit third-party card scans or art. Such material lives in a private library
-outside git with the same layout (`templates/`, `decks/`, `icons/`), in the directory given
-by `CF_PRIVATE_DIR` (default `./private`, gitignored; on the server
-`/share/Container/stacks/ops/card-forge/data`).
+Never commit third-party card scans or art. The loader sees one merged library made of up to
+three sources with the same layout (`templates/<id>/`, `decks/<id>/`, `icons/`, `fonts/`):
 
-- The dev server loads it (`includesPrivate`); private files win over public ones with the same path.
-- `vite build` never reads it, and `.dockerignore` keeps it out of the image build context.
-- The gallery (dev page) lists only public decks; a private deck opens only with `?deck=<id>` on the dev server.
-- Demo content is original.
+| Library | Where | Who sees it | What goes there |
+|---|---|---|---|
+| public (`origin: public`) | the repository | everyone; bundled into the build | original templates, decks, icons, art (demo content) |
+| published (`origin: published`) | the NAS folder `/share/Container/stacks/ops/card-forge/data/public`, never in git | everyone who opens the production site | decks the owner wants on the site but not in the public repository (e.g. art that may be shown but not redistributed as source) |
+| private (`origin: private`) | `CF_PRIVATE_DIR` (default `./private`, gitignored; on the server `/share/Container/stacks/ops/card-forge/data`) | only the dev server and the exporter | third-party scans, traced frames, reference pictures, work in progress |
+
+Precedence on a path conflict: private > public > published. A published file never replaces
+a committed one, so a published deck or template must use an id that is not committed
+(`decks/demo/deck.yaml` in the published folder is ignored). On the server the published
+folder sits inside the private one (`data/public`); the private library only reads its
+`templates/`, `decks/`, `icons/` and `fonts/`, so the two do not mix.
+
+**Private.** The dev server loads it (`includesPrivate`). `vite build` never reads it, and
+`.dockerignore` keeps it out of the image build context. The gallery never lists private
+decks; one opens only with `?deck=<id>` on the dev server.
+
+**Published.** Served publicly but never committed; it is loaded at runtime, not built:
+
+- `docker-compose.yml` bind-mounts `/share/Container/stacks/ops/${APP_NAME}/data/public`
+  read-only at `/usr/share/nginx/html/published` (previews, `card-forge-prN`, get their own,
+  normally empty, folder).
+- A browser cannot list a directory, so `docker/published-index.sh` (run by the nginx
+  entrypoint from `/docker-entrypoint.d/`) writes `/published/index.json` at start and every
+  30 s (`CF_PUBLISHED_REFRESH`): `{"generated": <epoch>, "files": [{"path", "size", "mtime"}]}`
+  with the regular files under `templates/`, `decks/`, `icons/` and `fonts/`; hidden files,
+  symlinks and names with control characters or backslashes are skipped. A missing or empty
+  folder gives an empty list. Files added on the NAS show up within 30 s, without a redeploy.
+- nginx (`docker/nginx.conf`) serves the index and the YAML/SVG/text files with
+  `Cache-Control: no-cache`; other files are loaded as `<url>?v=<mtime>`, so they can be
+  cached and still update. Hidden files are not served.
+- At startup the production gallery fetches the index (`loadPublished` in `src/library.ts`;
+  404, a network error or a non-JSON answer means no published library, without an error)
+  and adds the files to the library with `origin: published`: text files are fetched lazily
+  (once), images and fonts are used by URL. Then the home page lists the published decks
+  with a small „opublikowana” badge, and `?deck=<id>&style=<style>`, styles, backs and
+  `varsBy` work exactly as for committed decks.
+- The dev server does not fetch `/published/`; set `CF_PUBLISHED_DIR` to a local copy to see
+  published decks there and in `npm run export` / `snap` (also through
+  `scripts/export-docker.sh`). `vite build` never reads it.
+
+Demo content in the repository is original.
 
 ## 11. Fonts
 
 OFL fonts from `@fontsource/*` packages, registered in `fonts/fonts.yaml`, always with the
-`latin-ext` subset. The build only bundles the faces the templates declare and copies each
-package's license to `dist/licenses/`.
+`latin-ext` subset. The build bundles every face (weight x style) of every registered family
+in the registered subsets (latin and latin-ext), so templates of the published library can
+use any registry font, not only the faces the committed templates declare; keep the registry
+to a few families. Browsers download only the faces a rendered template uses. Each package's
+license is copied to `dist/licenses/`. A local `src` font of a template (also of a published
+one) is loaded by URL.
