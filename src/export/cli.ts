@@ -409,6 +409,7 @@ async function main(argv: string[]): Promise<number> {
       throw err instanceof RangeError ? new UsageError(err.message) : err;
     }
     if (first.origin === 'private') console.log(`deck ${first.id} comes from the private library; ${rel(out)} must not be committed or published`);
+    if (first.origin === 'published') console.log(`deck ${first.id} comes from the published library; ${rel(out)} must not be committed`);
     // Every style passes the preflight before anything is written.
     if (check) {
       for (const style of styles) await check(page, await openDeck(page, values.deck, style));

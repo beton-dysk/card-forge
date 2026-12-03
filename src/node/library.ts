@@ -3,13 +3,10 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Library, type LibraryFile, type Origin, type FontFaceSource } from '../library.ts';
+import { LIBRARY_DIRS, Library, TEXT_EXT, type LibraryFile, type Origin, type FontFaceSource } from '../library.ts';
 import { registryFaces } from './fonts.ts';
 
-/** Top-level directories a library root may contribute. */
-export const LIBRARY_DIRS = ['templates', 'decks', 'icons', 'fonts'] as const;
-
-const TEXT_EXT = /\.(ya?ml|svg|txt|md)$/i;
+export { LIBRARY_DIRS };
 
 export interface ScannedFile {
   /** Logical path, e.g. templates/demo-equipment/template.yaml. */
@@ -23,6 +20,11 @@ export interface ScannedFile {
 /** The private library directory: $CF_PRIVATE_DIR or ./private. */
 export function privateDir(root: string, env: Record<string, string | undefined> = process.env): string {
   return resolve(root, env.CF_PRIVATE_DIR || 'private');
+}
+
+/** A local copy of the published library: $CF_PUBLISHED_DIR, or null when unset. */
+export function publishedDir(root: string, env: Record<string, string | undefined> = process.env): string | null {
+  return env.CF_PUBLISHED_DIR ? resolve(root, env.CF_PUBLISHED_DIR) : null;
 }
 
 function walk(dir: string, out: string[]): void {
@@ -54,6 +56,8 @@ export interface NodeLibraryOptions {
   /** Include the private library (default: false). */
   includePrivate?: boolean;
   privateDir?: string;
+  /** A local copy of the published library to include (origin "published"). */
+  publishedDir?: string;
 }
 
 export function createNodeLibrary(opts: NodeLibraryOptions): Library {
@@ -62,6 +66,10 @@ export function createNodeLibrary(opts: NodeLibraryOptions): Library {
   if (opts.includePrivate) {
     const priv = opts.privateDir ? resolve(root, opts.privateDir) : privateDir(root);
     if (existsSync(priv)) scanned.push(...scanLibrary(priv, 'private'));
+  }
+  if (opts.publishedDir) {
+    const pub = resolve(root, opts.publishedDir);
+    if (existsSync(pub)) scanned.push(...scanLibrary(pub, 'published'));
   }
   const files: LibraryFile[] = scanned.map((f) => ({
     path: f.path,

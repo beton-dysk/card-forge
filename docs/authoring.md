@@ -10,10 +10,49 @@ follows when the user hands over a picture of a card. The format itself is speci
 |---|---|
 | Original templates, icons, decks, art | `templates/`, `icons/`, `decks/` in the repository |
 | Third-party scans, traced frames, art, reference pictures of published cards | the private library: `$CF_PRIVATE_DIR` (default `./private`, gitignored; on the server `/share/Container/stacks/ops/card-forge/data`), same layout (`private/templates/<id>/`, `private/decks/<id>/`, `private/icons/`) |
+| Finished decks to show on the production site without committing them | the published library: `/share/Container/stacks/ops/card-forge/data/public` on the NAS (see [Publishing a deck](#publishing-a-deck)) |
 
 Never commit a picture of somebody else's card, not even as `reference`. When in doubt,
 put it in `private/`. The build and the gallery never include the private library; open a
 private deck on the dev server with `http://localhost:5173/?deck=<id>`.
+
+## Publishing a deck
+
+The published library is a folder on the NAS that the production site serves as is and
+lists in the gallery (design.md, section 10). Its content is public on the site but never
+committed. Publish only what may be shown publicly; reference pictures and traced scans stay
+private.
+
+1. Check the deck locally first (debug mode, `npm run export -- --deck <id> --style all`
+   runs without warnings).
+2. Copy into `/share/Container/stacks/ops/card-forge/data/public`, keeping the layout:
+   - `templates/<id>/` of every template the deck uses (front, style and back templates),
+     without `reference.*` and other working files; delete the `reference:` key from the
+     copied `template.yaml` too (a missing reference picture is a load error),
+   - `decks/<id>/`: only `deck.yaml` and the art it uses (e.g. `art/`, back images),
+   - icons from a shared `icons/` the templates use that are not committed.
+
+   For example, from the private library on the server:
+
+       priv=/share/Container/stacks/ops/card-forge/data
+       pub=$priv/public
+       mkdir -p "$pub/templates" "$pub/decks/<deck>"
+       cp -r "$priv/templates/<template>" "$pub/templates/"
+       rm -f "$pub/templates/<template>"/reference.*
+       # ...and remove the `reference:` key from "$pub/templates/<template>/template.yaml".
+       cp "$priv/decks/<deck>/deck.yaml" "$pub/decks/<deck>/"
+       cp -r "$priv/decks/<deck>/art" "$pub/decks/<deck>/"
+       chown -R 1000:100 "$pub"
+
+3. Within 30 s the deck appears on `https://card-forge.osabosa.pl/` with an „opublikowana”
+   badge; `?deck=<deck>&style=<style>` links work. No redeploy is needed, and removing the
+   files unpublishes the deck the same way.
+
+Rules: ids must not collide with committed templates or decks (committed files win); fonts
+must come from `fonts/fonts.yaml` (every registry face is available) or be local OFL fonts
+inside the template folder; files and folders starting with `.` are ignored. To see the
+published library on the dev server or in the exporter, point `CF_PUBLISHED_DIR` at a copy
+of it.
 
 ## From a picture to a template
 
@@ -262,7 +301,7 @@ are not part of `npm test` (CI does not run them).
 
 ## Checklist
 
-- [ ] Picture and any traced material only in `private/`.
+- [ ] Picture and any traced material only in `private/` (never in the published folder).
 - [ ] Boxes in mm from the trim top-left; frame reaches into the bleed.
 - [ ] Fonts are OFL, from `fonts/fonts.yaml` (or local with `OFL.txt`), with `latin-ext`.
 - [ ] Debug mode (or `snap --mode debug`): slots line up with the reference; no red boxes.

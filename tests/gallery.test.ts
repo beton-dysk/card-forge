@@ -58,7 +58,7 @@ describe('deck index', () => {
       '/elsewhere/deck.yaml': 'template: t\ncards: []\n',
     });
     expect(index.map((d) => d.id)).toEqual(['b', 'bad', 'demo']);
-    expect(index[0]).toEqual({ id: 'b', name: 'Alfa', template: 't', cards: 2, copies: 4 });
+    expect(index[0]).toEqual({ id: 'b', name: 'Alfa', origin: 'public', template: 't', cards: 2, copies: 4 });
     expect(index[1]!.error).toMatch(/decks\/bad\/deck\.yaml/);
     expect(index[2]).toMatchObject({ id: 'demo', name: 'Demo', template: 'demo-equipment', cards: 6, copies: 7 });
     expect(index[2]).not.toHaveProperty('styles');
@@ -72,6 +72,7 @@ describe('deck index', () => {
     expect(entry).toEqual({
       id: 'k',
       name: 'k',
+      origin: 'public',
       template: 'x-anime',
       styles: [
         { id: 'basic', label: 'Podstawowy' },

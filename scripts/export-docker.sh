@@ -7,16 +7,18 @@
 #   scripts/export-docker.sh test:e2e
 #
 # The image tag matches the installed @playwright/test version. The repository is mounted
-# at its own path, CF_PRIVATE_DIR (default ./private) read-only at /private. The container
-# runs as 1000:100 with limited memory; output lands in out/ of the repository.
+# at its own path, CF_PRIVATE_DIR (default ./private) read-only at /private and, when set,
+# CF_PUBLISHED_DIR read-only at /published. The container runs as 1000:100 with limited
+# memory; output lands in out/ of the repository.
 #
-# Environment: CF_PRIVATE_DIR, CF_DOCKER_MEMORY (default 1g), CF_PLAYWRIGHT_IMAGE (override).
+# Environment: CF_PRIVATE_DIR, CF_PUBLISHED_DIR, CF_DOCKER_MEMORY (default 1g),
+# CF_PLAYWRIGHT_IMAGE (override).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ $# -lt 1 || "$1" == "-h" || "$1" == "--help" ]]; then
-  sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 2
 fi
 script="$1"
@@ -53,6 +55,13 @@ args=(
 )
 if [[ -d "$private" ]]; then
   args+=(-v "$private:/private:ro" -e CF_PRIVATE_DIR=/private)
+fi
+published="${CF_PUBLISHED_DIR:-}"
+if [[ -n "$published" ]]; then
+  [[ "$published" = /* ]] || published="$root/$published"
+  if [[ -d "$published" ]]; then
+    args+=(-v "$published:/published:ro" -e CF_PUBLISHED_DIR=/published)
+  fi
 fi
 [[ -t 0 && -t 1 ]] && args+=(-t)
 

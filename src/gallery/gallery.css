@@ -38,6 +38,11 @@ h2 { margin: 1.25rem 0 0.5rem; font-size: 1rem; }
 .decks a:hover { border-color: var(--accent); text-decoration: none; }
 .deck-name { font-weight: 600; font-size: 1.1rem; }
 .deck-meta { color: var(--muted); font-size: 0.9rem; }
+.badge {
+  margin-left: 0.5rem; padding: 0.05rem 0.4rem; vertical-align: 0.15em;
+  font-size: 0.7rem; font-weight: 500; letter-spacing: 0.02em; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 0.3rem; white-space: nowrap;
+}
 
 .controls { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem; }
 .controls .grow { flex: 1 1 14rem; }
