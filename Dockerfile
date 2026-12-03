@@ -6,6 +6,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+# Gallery (dist/) plus the embeddable module dist/embed/card-forge.js (docs/embed.md).
 RUN npm run build
 
 # The runtime published library is bind-mounted read-only at /usr/share/nginx/html/published
