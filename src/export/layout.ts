@@ -224,10 +224,21 @@ export function backKeys(uses: readonly BackUse[]): string[] {
     if (!list.includes(u.signature)) list.push(u.signature);
     signatures.set(b, list);
   }
+  // Distinct backs get distinct keys, even when a numbered key equals another back's name (`x-1`).
+  const keyOf = new Map<string, string>();
+  const taken = new Set<string>();
   return uses.map((u) => {
     const b = base(u.spec);
-    const list = signatures.get(b)!;
-    return list.length === 1 ? b : `${b}-${list.indexOf(u.signature) + 1}`;
+    const id = `${b}\n${u.signature}`;
+    let key = keyOf.get(id);
+    if (key === undefined) {
+      const list = signatures.get(b)!;
+      key = list.length === 1 ? b : `${b}-${list.indexOf(u.signature) + 1}`;
+      for (let n = 2; taken.has(key); n++) key = `${list.length === 1 ? b : `${b}-${list.indexOf(u.signature) + 1}`}-${n}`;
+      taken.add(key);
+      keyOf.set(id, key);
+    }
+    return key;
   });
 }
 

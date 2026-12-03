@@ -134,6 +134,15 @@ describe('back keys', () => {
     ).toEqual(['guild', 'age-back-1', 'age-back-2', 'age-back-1', 'placeholder']);
     // Two images with the same file name in different directories stay apart.
     expect(backKeys([{ spec: 'a/x.png', signature: '1' }, { spec: 'b/x.png', signature: '2' }])).toEqual(['x-1', 'x-2']);
+    // A back literally named like a numbered key still gets its own key.
+    expect(
+      backKeys([
+        { spec: 'a/x.png', signature: '1' },
+        { spec: 'b/x.png', signature: '2' },
+        { spec: 'x-1.png', signature: '3' },
+        { spec: 'a/x.png', signature: '1' },
+      ]),
+    ).toEqual(['x-1', 'x-2', 'x-1-2', 'x-1']);
   });
 
   it('uses back.png for a single back, else back-<key>.png', () => {
