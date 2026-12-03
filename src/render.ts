@@ -1,11 +1,11 @@
 /** Renders a card from a loaded template and card data into a scalable DOM element. */
 import { BASE_CSS, cssValue, injectStyle, templateCss } from './css.ts';
-import { checkCard, isPresent, rowEntries } from './fields.ts';
+import { checkCard, isPresent, presetVars, resolveSrc, rowEntries, rowPlateBox } from './fields.ts';
 import { fitSlot } from './fit.ts';
 import { ensureFonts } from './fonts.ts';
 import type { Icon, LoadedTemplate, ResolvedLayer } from './loader.ts';
 import { parseFlow, type FlowItem, type Piece } from './markup.ts';
-import type { CardData } from './schema.ts';
+import { srcPlaceholders, type CardData } from './schema.ts';
 import { preserveAspectRatioFor, prefixSvgIds, setSvgRootAttributes } from './svg.ts';
 import { mm, modeGeometry, round, type RenderMode } from './units.ts';
 
@@ -17,6 +17,11 @@ export interface RenderOptions {
   resolveAsset?: (path: string) => string;
   /** Opacity of the reference picture in debug mode (0..1). */
   referenceOpacity?: number;
+  /**
+   * Render the template as the back of `card`: fields the template does not use are not
+   * reported, and the card's own `vars` (meant for its front) are not applied.
+   */
+  back?: boolean;
 }
 
 export interface RenderReport {
@@ -133,7 +138,19 @@ function renderLayer(ctx: Ctx, layer: ResolvedLayer, fitJobs: FitJob[]): HTMLEle
 
   switch (layer.type) {
     case 'image': {
-      const img = template.images.get(layer.src)!;
+      let src = layer.src;
+      if (srcPlaceholders(src).length) {
+        const resolved = resolveSrc(src, card);
+        // Missing or invalid placeholder fields are reported by checkCard.
+        if (resolved.missing.length) return null;
+        src = resolved.src;
+        if (!template.images.has(src)) {
+          ctx.report.warnings.push(`image not found: ${template.dir}/${src} (layer ${layer.id})`);
+          return null;
+        }
+        el.dataset.src = src;
+      }
+      const img = template.images.get(src)!;
       if (img.svg) {
         el.innerHTML = svgMarkup(
           ctx,
@@ -218,6 +235,17 @@ function renderLayer(ctx: Ctx, layer: ResolvedLayer, fitJobs: FitJob[]): HTMLEle
       el.style.gap = mm(layer.gap);
       el.style.justifyContent = layer.align === 'start' ? 'flex-start' : layer.align === 'end' ? 'flex-end' : 'center';
       if (layer.color) el.style.color = cssValue(layer.color);
+      const plateBox = rowPlateBox(layer, entries.length);
+      if (plateBox && layer.plate) {
+        // Absolutely positioned, so it stays out of the flex layout; items paint above it.
+        const plate = doc.createElement('div');
+        plate.className = 'cf-row-plate';
+        const [x, y, w, h] = plateBox;
+        Object.assign(plate.style, { left: mm(x), top: mm(y), width: mm(w), height: mm(h), background: cssValue(layer.plate.color) });
+        if (layer.plate.radius) plate.style.borderRadius = mm(layer.plate.radius);
+        if (layer.plate.stroke) plate.style.border = `${mm(layer.plate.strokeWidth ?? 0.25)} solid ${cssValue(layer.plate.stroke)}`;
+        el.append(plate);
+      }
       for (const entry of entries) {
         const item = doc.createElement('div');
         item.className = 'cf-row-item';
@@ -310,7 +338,8 @@ export function renderCard(template: LoadedTemplate, card: CardData, opts: Rende
   injectStyle('cf-base', BASE_CSS, doc);
   injectStyle(`template:${template.id}`, templateCss(template.id, template.def), doc);
 
-  const check = checkCard(template.layers, card);
+  const check = checkCard(template.layers, card, { varsBy: template.def.varsBy, ignoreUnknown: opts.back });
+  const presets = presetVars(template.def.varsBy, card);
   const report: RenderReport = {
     template: template.id,
     card: typeof card.id === 'string' ? card.id : undefined,
@@ -318,8 +347,10 @@ export function renderCard(template: LoadedTemplate, card: CardData, opts: Rende
     missingFields: check.missingFields,
     unknownFields: check.unknownFields,
     missingIcons: [],
-    warnings: [...template.warnings, ...check.invalidFields.map((f) => `field ${f.field}: ${f.message}`)],
+    warnings: [...template.warnings, ...check.invalidFields.map((f) => `field ${f.field}: ${f.message}`), ...presets.warnings],
   };
+  // Precedence: template vars (template CSS) < varsBy presets < card vars (inline on the root).
+  const vars: Record<string, string> = { ...presets.vars, ...(opts.back ? {} : (card.vars ?? {})) };
   const ctx: Ctx = {
     doc,
     template,
@@ -345,10 +376,10 @@ export function renderCard(template: LoadedTemplate, card: CardData, opts: Rende
     '--cf-offset': String(geo.offset),
     '--cf-radius': String(template.def.radius),
   };
-  for (const [k, v] of Object.entries(card.vars ?? {})) props[`--${k}`] = cssValue(String(v));
+  for (const [k, v] of Object.entries(vars)) props[`--${k}`] = cssValue(String(v));
   if (opts.referenceOpacity !== undefined) props['--cf-ref-opacity'] = String(opts.referenceOpacity);
   for (const [k, v] of Object.entries(props)) root.style.setProperty(k, v);
-  const varStyle = Object.entries(card.vars ?? {})
+  const varStyle = Object.entries(vars)
     .map(([k, v]) => `--${k}: ${cssValue(String(v))}`)
     .join('; ');
 

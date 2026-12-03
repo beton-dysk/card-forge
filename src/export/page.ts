@@ -8,10 +8,29 @@
 import { library } from '../browser-library.ts';
 import { textLines } from '../debug.ts';
 import { defineCfCard, type CfCardElement } from '../element.ts';
-import { joinPath } from '../library.ts';
-import { loadDeck, loadTemplate, validateDeck, type LoadedCard, type LoadedDeck, type LoadedTemplate } from '../loader.ts';
+import { templateFields } from '../fields.ts';
+import {
+  loadBackTemplates,
+  loadDeck,
+  loadTemplate,
+  resolveBack,
+  validateDeck,
+  type LoadedCard,
+  type LoadedDeck,
+  type LoadedTemplate,
+} from '../loader.ts';
 import type { RenderMode } from '../units.ts';
-import { BACK, type CellReport, type CfExportApi, type DeckInfo, type GridSpec, type PrintSpec } from './protocol.ts';
+import { backFileStem, backKeys } from './layout.ts';
+import {
+  BACK_PREFIX,
+  isBackCell,
+  type CellReport,
+  type CfExportApi,
+  type DeckBack,
+  type DeckInfo,
+  type GridSpec,
+  type PrintSpec,
+} from './protocol.ts';
 
 declare global {
   interface Window {
@@ -46,11 +65,15 @@ document.head.append(style);
 
 const stage = document.querySelector<HTMLElement>('#stage')!;
 
+/** How to draw one distinct back; a template back is rendered with the data of `card`. */
+type BackEntry = { kind: 'template'; template: LoadedTemplate; card: LoadedCard } | { kind: 'image'; url: string } | { kind: 'placeholder' };
+
 interface Current {
   deck: LoadedDeck;
   template: LoadedTemplate;
   cards: Map<string, LoadedCard>;
-  back: { kind: 'template'; template: LoadedTemplate } | { kind: 'image'; url: string } | null;
+  /** Back key -> back. */
+  backs: Map<string, BackEntry>;
 }
 
 let current: Current | null = null;
@@ -63,15 +86,32 @@ function need(): Current {
 async function open(deckId: string, style?: string): Promise<DeckInfo> {
   const deck = await loadDeck(library, deckId, { style });
   const template = await loadTemplate(library, deck.template);
-  const problems = validateDeck(library, deck, template).map((p) => `${deck.dir}/deck.yaml: ${p.path}: ${p.message}`);
-  let back: Current['back'] = null;
-  const spec = deck.back;
-  if (spec) {
-    if (library.has(`templates/${spec}/template.yaml`)) back = { kind: 'template', template: await loadTemplate(library, spec) };
-    else if (library.has(joinPath(deck.dir, spec))) back = { kind: 'image', url: deck.resolveAsset(spec) };
-    else problems.push(`${deck.dir}/deck.yaml: back: "${spec}" is neither a template id nor an image in ${deck.dir}/`);
-  }
-  current = { deck, template, cards: new Map(deck.cards.map((c) => [c.id, c])), back };
+  const backTemplates = await loadBackTemplates(library, deck);
+  const problems = validateDeck(library, deck, template, backTemplates).map((p) => `${deck.dir}/deck.yaml: ${p.path}: ${p.message}`);
+
+  // Each card's back; a back template's signature includes the card values it uses.
+  const uses = deck.cards.map((card): { spec: string | null; signature: string; entry: BackEntry } => {
+    const spec = deck.backOf(card) ?? null;
+    const ref = spec === null ? null : resolveBack(library, deck, spec);
+    // An unknown back is reported by validateDeck; it is drawn as the placeholder.
+    if (!ref) return { spec: null, signature: 'placeholder', entry: { kind: 'placeholder' } };
+    if (ref.kind === 'image') return { spec, signature: `image:${ref.url}`, entry: { kind: 'image', url: ref.url } };
+    const t = backTemplates.get(ref.id)!;
+    const values = [...templateFields(t.layers, t.def.varsBy).keys()].sort().map((f) => [f, card[f] ?? null]);
+    return { spec, signature: `template:${ref.id}:${JSON.stringify(values)}`, entry: { kind: 'template', template: t, card } };
+  });
+  const keys = backKeys(uses);
+  const distinct = new Set(keys).size;
+  const backs = new Map<string, BackEntry>();
+  const infoBacks: DeckBack[] = [];
+  uses.forEach((u, i) => {
+    const key = keys[i]!;
+    if (backs.has(key)) return;
+    backs.set(key, u.entry);
+    infoBacks.push({ key, name: backFileStem(key, distinct), kind: u.entry.kind, spec: u.spec });
+  });
+
+  current = { deck, template, cards: new Map(deck.cards.map((c) => [c.id, c])), backs };
   return {
     id: deck.id,
     name: deck.def.name ?? deck.id,
@@ -82,31 +122,33 @@ async function open(deckId: string, style?: string): Promise<DeckInfo> {
     lang: deck.lang,
     size: { ...template.def.size },
     bleed: template.def.bleed,
-    cards: deck.cards.map((c) => ({ id: c.id, count: c.count })),
-    back: back?.kind ?? null,
+    cards: deck.cards.map((c, i) => ({ id: c.id, count: c.count, back: keys[i]! })),
+    backs: infoBacks,
     problems,
   };
 }
 
-/** Creates the content of one cell (a <cf-card>, the back image or the placeholder back) and its readiness. */
+/** Creates the content of one cell (a <cf-card>, a back image or the placeholder back) and its readiness. */
 function cellContent(cell: string, mode: RenderMode): { node: HTMLElement; ready: Promise<CellReport> } {
-  const { deck, template, cards, back } = need();
-  if (cell === BACK && back?.kind !== 'template') {
-    if (back?.kind === 'image') {
-      const img = document.createElement('img');
-      img.className = 'cfx-back-image';
-      img.src = back.url;
-      img.alt = '';
-      return {
-        node: img,
-        ready: img
-          .decode()
-          .then(() => ({ cell, report: null }))
-          .catch(() => {
-            throw new Error(`back image failed to load: ${back.url}`);
-          }),
-      };
-    }
+  const { deck, template, cards, backs } = need();
+  const back = isBackCell(cell) ? backs.get(cell.slice(BACK_PREFIX.length)) : undefined;
+  if (isBackCell(cell) && !back) throw new Error(`deck ${deck.id} has no back "${cell.slice(BACK_PREFIX.length)}"`);
+  if (back?.kind === 'image') {
+    const img = document.createElement('img');
+    img.className = 'cfx-back-image';
+    img.src = back.url;
+    img.alt = '';
+    return {
+      node: img,
+      ready: img
+        .decode()
+        .then(() => ({ cell, report: null }))
+        .catch(() => {
+          throw new Error(`back image failed to load: ${back.url}`);
+        }),
+    };
+  }
+  if (back?.kind === 'placeholder') {
     const plain = document.createElement('div');
     plain.className = 'cfx-back-plain';
     plain.textContent = deck.def.name ?? deck.id;
@@ -116,9 +158,10 @@ function cellContent(cell: string, mode: RenderMode): { node: HTMLElement; ready
   el.mode = mode;
   el.lang = deck.lang;
   el.resolveAsset = deck.resolveAsset;
-  if (cell === BACK && back?.kind === 'template') {
+  if (back?.kind === 'template') {
     el.template = back.template;
-    el.card = { id: 'back', count: 1, vars: {} } as LoadedCard;
+    el.card = back.card;
+    el.back = true;
   } else {
     const card = cards.get(cell);
     if (!card) throw new Error(`deck ${deck.id} has no card "${cell}"`);
@@ -155,7 +198,7 @@ async function grid(spec: GridSpec): Promise<{ width: number; height: number; re
     if (spec.labels) {
       const label = document.createElement('div');
       label.className = 'cfx-label';
-      label.textContent = cell === BACK ? 'back' : (cell ?? '');
+      label.textContent = cell === null ? '' : isBackCell(cell) ? backName(cell) : cell;
       wrap.append(label);
     }
     root.append(wrap);
@@ -227,6 +270,11 @@ function slotLines(): Record<string, string[]>[] {
     for (const slot of card.querySelectorAll<HTMLElement>('.cf-text[data-layer]')) out[slot.dataset.layer!] = textLines(slot);
     return out;
   });
+}
+
+/** File stem of a back cell (`back`, `back-<key>`). */
+function backName(cell: string): string {
+  return need().backs.size === 1 ? 'back' : `back-${cell.slice(BACK_PREFIX.length)}`;
 }
 
 function nextFrame(): Promise<void> {

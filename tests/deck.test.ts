@@ -133,6 +133,8 @@ cards:
     'decks/d/art/basic/a.png': '',
     'decks/d/art/anime/a.png': '',
     'decks/d/back-basic.png': '',
+    'decks/d/back-anime.png': '',
+    'decks/d/back-noir.png': '',
   };
 
   it('loads the default style and substitutes {style} in asset paths and back', async () => {

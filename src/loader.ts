@@ -1,12 +1,14 @@
 /** Loads and validates templates and decks from a Library. */
 import { CardForgeError, type Problem } from './errors.ts';
-import { checkCard } from './fields.ts';
+import { checkCard, isPresent, resolveSrc } from './fields.ts';
 import { dirname, joinPath, type FontFaceSource, type Library, type Origin } from './library.ts';
 import {
   DeckSchema,
   STYLE_PLACEHOLDER,
   IconsFileSchema,
   IconMetricsSchema,
+  SRC_PLACEHOLDER_RE,
+  srcPlaceholders,
   TemplateSchema,
   type Box,
   type CardData,
@@ -44,7 +46,10 @@ export interface LoadedTemplate {
   /** Layers with ids filled in (`<type>-<index>` when not given). */
   layers: ResolvedLayer[];
   icons: IconSet;
-  /** Image layer sources (as written in the template) -> resolved image. */
+  /**
+   * Image layer sources -> resolved image. Keys are `src` as written, or for a `src` with
+   * `{field}` placeholders, every matching file's `src` with the values filled in.
+   */
   images: ReadonlyMap<string, TemplateImage>;
   reference?: { url: string; box: Box; opacity: number };
   fontFaces: FontFaceSource[];
@@ -53,6 +58,41 @@ export interface LoadedTemplate {
 }
 
 const DEFAULT_METRICS: IconMetrics = IconMetricsSchema.parse({});
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Library files matching an image `src` with `{field}` placeholders (each placeholder is one
+ * path segment part without `/`; a repeated placeholder must match the same text), with the
+ * `src` they correspond to.
+ */
+function placeholderMatches(lib: Library, dir: string, src: string): { src: string; path: string }[] {
+  const pattern = joinPath(dir, src);
+  const order: string[] = [];
+  let re = '^';
+  let last = 0;
+  for (const m of pattern.matchAll(SRC_PLACEHOLDER_RE)) {
+    re += escapeRe(pattern.slice(last, m.index));
+    const at = order.indexOf(m[1]!);
+    if (at < 0) {
+      order.push(m[1]!);
+      re += '([^/]+)';
+    } else re += `\\${at + 1}`;
+    last = m.index + m[0].length;
+  }
+  re += `${escapeRe(pattern.slice(last))}$`;
+  const regex = new RegExp(re);
+  const literal = pattern.slice(0, pattern.search(SRC_PLACEHOLDER_RE));
+  const prefix = literal.slice(0, literal.lastIndexOf('/') + 1);
+  const out: { src: string; path: string }[] = [];
+  for (const path of lib.paths(prefix)) {
+    const m = regex.exec(path);
+    if (!m) continue;
+    const values = new Map(order.map((name, i) => [name, m[i + 1]!]));
+    out.push({ src: src.replace(SRC_PLACEHOLDER_RE, (_, name: string) => values.get(name)!), path });
+  }
+  return out;
+}
 
 /** Loads every icon in `dir` (icons/*.svg plus optional icons.yaml metrics). */
 export async function loadIcons(lib: Library, dir: string): Promise<Map<string, Icon>> {
@@ -106,19 +146,23 @@ export async function loadTemplate(lib: Library, id: string): Promise<LoadedTemp
   const icons = new Map(await globalIcons(lib));
   for (const [name, icon] of await loadIcons(lib, `${dir}/icons`)) icons.set(name, icon);
 
-  // Static images.
+  // Images: static sources must exist; sources with {field} placeholders load every matching file.
   const images = new Map<string, TemplateImage>();
+  const addImage = async (src: string, path: string, inline: boolean | undefined) => {
+    if (images.has(src)) return;
+    const isSvg = path.endsWith('.svg');
+    images.set(src, { url: lib.url(path), svg: (inline ?? isSvg) && isSvg ? sanitizeSvg(await lib.text(path)) : undefined });
+  };
   for (const [i, layer] of def.layers.entries()) {
     if (layer.type !== 'image') continue;
-    const path = joinPath(dir, layer.src);
-    if (!lib.has(path)) {
-      problems.push({ path: `layers[${i}].src`, message: `image not found: ${path}` });
+    if (layer.inline && !layer.src.endsWith('.svg')) problems.push({ path: `layers[${i}].inline`, message: 'only SVG images can be inlined' });
+    if (!srcPlaceholders(layer.src).length) {
+      const path = joinPath(dir, layer.src);
+      if (!lib.has(path)) problems.push({ path: `layers[${i}].src`, message: `image not found: ${path}` });
+      else await addImage(layer.src, path, layer.inline);
       continue;
     }
-    const isSvg = path.endsWith('.svg');
-    const inline = layer.inline ?? isSvg;
-    if (inline && !isSvg) problems.push({ path: `layers[${i}].inline`, message: 'only SVG images can be inlined' });
-    images.set(layer.src, { url: lib.url(path), svg: inline && isSvg ? sanitizeSvg(await lib.text(path)) : undefined });
+    for (const { src, path } of placeholderMatches(lib, dir, layer.src)) await addImage(src, path, layer.inline);
   }
   for (const [i, layer] of def.layers.entries()) {
     if ((layer.type === 'icon' && layer.name) || layer.type === 'badge' || layer.type === 'row') {
@@ -208,8 +252,10 @@ export interface LoadedDeck {
   styles: DeckStyle[];
   /** Template id of the active style (the deck's `template` for a deck without styles). */
   template: string;
-  /** `back` with `{style}` replaced. */
+  /** The deck's back (`defaults.back`, else `back`) with `{style}` replaced. */
   back: string | undefined;
+  /** A card's back (its own `back`, else the deck's) with `{style}` replaced. */
+  backOf: (card: CardData) => string | undefined;
   /** Replaces `{style}` in a path written in the deck with the active style id (no-op without styles). */
   assetPath: (path: string) => string;
   /** Resolves a path written in the deck (e.g. art/foo.png or art/{style}/foo.png) to a URL. */
@@ -217,6 +263,18 @@ export interface LoadedDeck {
 }
 
 const isUrl = (path: string) => /^(?:[a-z]+:|\/\/)/i.test(path);
+
+const nonEmpty = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+
+/** The deck-wide back as written: `defaults.back`, else `back`. */
+function deckBack(def: DeckDef): string | undefined {
+  return nonEmpty(def.defaults.back) ?? nonEmpty(def.back);
+}
+
+/** A card's back as written (card `back`, which includes `defaults.back`, else the deck `back`). */
+function cardBackSpec(def: DeckDef, card: CardData): string | undefined {
+  return nonEmpty(card.back) ?? nonEmpty(def.back);
+}
 
 /** The styles of a deck definition, in file order. */
 export function deckStyles(def: DeckDef): DeckStyle[] {
@@ -246,7 +304,8 @@ export async function loadDeck(lib: Library, id: string, opts: LoadDeckOptions =
     style: null,
     styles: deckStyles(def),
     template: def.template ?? '',
-    back: def.back,
+    back: deckBack(def),
+    backOf: (card) => cardBackSpec(def, card),
     assetPath: (p) => p,
     resolveAsset: (p) => p,
   };
@@ -282,10 +341,43 @@ export function withStyle(lib: Library, deck: LoadedDeck, style?: string): Loade
     ...deck,
     style: active?.id ?? null,
     template: active?.template ?? deck.def.template!,
-    back: deck.def.back === undefined ? undefined : assetPath(deck.def.back),
+    back: mapOpt(deckBack(deck.def), assetPath),
+    backOf: (card) => mapOpt(cardBackSpec(deck.def, card), assetPath),
     assetPath,
     resolveAsset,
   };
+}
+
+const mapOpt = <T, U>(v: T | undefined, f: (v: T) => U): U | undefined => (v === undefined ? undefined : f(v));
+
+/** What a back (deck, `defaults` or card `back`, `{style}` already replaced) refers to. */
+export type BackRef = { kind: 'template'; id: string } | { kind: 'image'; path: string; url: string };
+
+/**
+ * Resolves a back: a template id when `templates/<back>/template.yaml` exists, else an
+ * image path relative to the deck directory (or a URL). Null when it is neither.
+ */
+export function resolveBack(lib: Library, deck: Pick<LoadedDeck, 'dir'>, back: string): BackRef | null {
+  if (lib.has(`templates/${back}/template.yaml`)) return { kind: 'template', id: back };
+  if (isUrl(back)) return { kind: 'image', path: back, url: back };
+  const path = joinPath(deck.dir, back);
+  return lib.has(path) ? { kind: 'image', path, url: lib.url(path) } : null;
+}
+
+/** Loads every back template the deck's cards use, in every style, keyed by template id. */
+export async function loadBackTemplates(lib: Library, deck: LoadedDeck): Promise<Map<string, LoadedTemplate>> {
+  const ids = new Set<string>();
+  const variants = deck.styles.length ? deck.styles.map((s) => withStyle(lib, deck, s.id)) : [deck];
+  for (const d of variants) {
+    for (const card of d.cards) {
+      const back = d.backOf(card);
+      const ref = back === undefined ? null : resolveBack(lib, d, back);
+      if (ref?.kind === 'template') ids.add(ref.id);
+    }
+  }
+  const out = new Map<string, LoadedTemplate>();
+  for (const id of [...ids].sort()) out.set(id, await loadTemplate(lib, id));
+  return out;
 }
 
 /** Loads the template of every style of a deck, keyed by style id (each template once). */
@@ -303,43 +395,114 @@ export async function loadStyleTemplates(lib: Library, deck: LoadedDeck): Promis
   return out;
 }
 
+/** Problems of one card against one template (front, or a back with `back: true`), unprefixed. */
+function cardProblems(
+  lib: Library,
+  deck: LoadedDeck,
+  template: LoadedTemplate,
+  card: LoadedCard,
+  back: boolean,
+): { field: string; message: string }[] {
+  const out: { field: string; message: string }[] = [];
+  const push = (field: string, message: string) => out.push({ field, message: back ? `${message} (back template ${template.id})` : message });
+  const check = checkCard(template.layers, card, { varsBy: template.def.varsBy, ignoreUnknown: back });
+  for (const f of check.missingFields) push(f, 'missing required field');
+  for (const f of check.unknownFields) push(f, `unknown field (template ${template.id} does not use it)`);
+  for (const f of check.invalidFields) push(f.field, f.message);
+  for (const name of check.iconsUsed) {
+    if (!template.icons.has(name)) push('', `unknown icon "${name}"`);
+  }
+  for (const layer of template.layers) {
+    if (layer.type === 'art') {
+      const value = card[layer.field];
+      if (typeof value !== 'string' || !value) continue;
+      const path = deck.assetPath(value);
+      if (!isUrl(path) && !lib.has(joinPath(deck.dir, path))) push(layer.field, `art not found: ${joinPath(deck.dir, path)}`);
+    } else if (layer.type === 'image') {
+      const fields = srcPlaceholders(layer.src);
+      if (!fields.length || (layer.when !== undefined && !isPresent(card[layer.when]))) continue;
+      const { src, missing } = resolveSrc(layer.src, card);
+      if (missing.length || template.images.has(src)) continue;
+      push(fields[0]!, `image not found: ${joinPath(template.dir, src)}`);
+    }
+  }
+  if (!back) {
+    for (const name of Object.keys(card.vars)) {
+      if (!(name in template.def.vars)) push(`vars.${name}`, `template ${template.id} has no var "${name}"`);
+    }
+  }
+  return out;
+}
+
+/** `varsBy` presets that set vars the template does not declare in `vars`. */
+function presetProblems(template: LoadedTemplate): Problem[] {
+  const out: Problem[] = [];
+  for (const [field, presets] of Object.entries(template.def.varsBy)) {
+    for (const [value, vars] of Object.entries(presets)) {
+      for (const name of Object.keys(vars)) {
+        if (!(name in template.def.vars)) {
+          out.push({ path: `varsBy.${field}.${value}.${name}`, message: `template ${template.id} has no var "${name}" (declare it in vars)` });
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /**
- * Problems of a deck's cards against its template (missing/unknown/invalid fields, art, icons).
- * Pass one template to check the deck's active style, or a map of style id -> template (see
- * loadStyleTemplates) to check every style. Problem paths of a deck with styles start with
- * `[<style>] `.
+ * Problems of a deck's cards against its template (missing/unknown/invalid fields, art,
+ * images, icons, vars, `varsBy` presets). Pass one template to check the deck's active
+ * style, or a map of style id -> template (see loadStyleTemplates) to check every style.
+ * Problem paths of a deck with styles start with `[<style>] `.
+ *
+ * With `backs` (see loadBackTemplates), every card's back is checked too: it must be a
+ * template id or an image, and a back template's required fields must be in the card.
  */
-export function validateDeck(lib: Library, deck: LoadedDeck, template: LoadedTemplate | ReadonlyMap<string, LoadedTemplate>): Problem[] {
+export function validateDeck(
+  lib: Library,
+  deck: LoadedDeck,
+  template: LoadedTemplate | ReadonlyMap<string, LoadedTemplate>,
+  backs?: ReadonlyMap<string, LoadedTemplate>,
+): Problem[] {
   if (!('layers' in template)) {
     if (!deck.styles.length) return [{ path: 'styles', message: 'got templates per style, but the deck has no styles' }];
     return deck.styles.flatMap((s): Problem[] => {
       const t = template.get(s.id);
       if (!t) return [{ path: `[${s.id}] template`, message: `template "${s.template}" of style "${s.id}" was not loaded` }];
-      return validateDeck(lib, withStyle(lib, deck, s.id), t);
+      return validateDeck(lib, withStyle(lib, deck, s.id), t, backs);
     });
   }
   const problems: Problem[] = [];
   const prefix = deck.style === null ? '' : `[${deck.style}] `;
-  const push = (path: string, message: string) => problems.push({ path: prefix + path, message });
+  const push = (path: string, message: string) => {
+    if (!problems.some((p) => p.path === prefix + path && p.message === message)) problems.push({ path: prefix + path, message });
+  };
+  for (const p of presetProblems(template)) push(p.path, p.message);
+  const checkedBacks = new Set<string>();
   deck.cards.forEach((card, i) => {
     const at = (field: string) => `cards[${i}]${field ? `.${field}` : ''} (${card.id})`;
-    const check = checkCard(template.layers, card);
-    for (const f of check.missingFields) push(at(f), 'missing required field');
-    for (const f of check.unknownFields) push(at(f), `unknown field (template ${template.id} does not use it)`);
-    for (const f of check.invalidFields) push(at(f.field), f.message);
-    for (const name of check.iconsUsed) {
-      if (!template.icons.has(name)) push(at(''), `unknown icon "${name}"`);
+    for (const p of cardProblems(lib, deck, template, card, false)) push(at(p.field), p.message);
+    if (!backs) return;
+    const back = deck.backOf(card);
+    if (back === undefined) return;
+    const own = nonEmpty(deck.def.cards[i]?.back) !== undefined;
+    const where = own ? at('back') : nonEmpty(deck.def.defaults.back) !== undefined ? 'defaults.back' : 'back';
+    const ref = resolveBack(lib, deck, back);
+    if (!ref) {
+      push(where, `"${back}" is neither a template id nor an image in ${deck.dir}/`);
+      return;
     }
-    for (const layer of template.layers) {
-      if (layer.type !== 'art') continue;
-      const value = card[layer.field];
-      if (typeof value !== 'string' || !value) continue;
-      const path = deck.assetPath(value);
-      if (!isUrl(path) && !lib.has(joinPath(deck.dir, path))) push(at(layer.field), `art not found: ${joinPath(deck.dir, path)}`);
+    if (ref.kind !== 'template') return;
+    const t = backs.get(ref.id);
+    if (!t) {
+      push(where, `back template "${ref.id}" was not loaded`);
+      return;
     }
-    for (const name of Object.keys(card.vars)) {
-      if (!(name in template.def.vars)) push(at(`vars.${name}`), `template ${template.id} has no var "${name}"`);
+    if (!checkedBacks.has(t.id)) {
+      checkedBacks.add(t.id);
+      for (const p of presetProblems(t)) push(`back(${t.id}).${p.path}`, p.message);
     }
+    for (const p of cardProblems(lib, deck, t, card, true)) push(at(p.field), p.message);
   });
   if (deck.template !== template.id) {
     push('template', `deck uses template "${deck.template}", validated against "${template.id}"`);
@@ -355,7 +518,8 @@ export async function loadDeckWithTemplate(
 ): Promise<{ deck: LoadedDeck; template: LoadedTemplate }> {
   const deck = await loadDeck(lib, id, opts);
   const template = await loadTemplate(lib, deck.template);
-  const problems = validateDeck(lib, deck, deck.styles.length ? await loadStyleTemplates(lib, deck) : template);
+  const backs = await loadBackTemplates(lib, deck);
+  const problems = validateDeck(lib, deck, deck.styles.length ? await loadStyleTemplates(lib, deck) : template, backs);
   if (problems.length) throw new CardForgeError(`${deck.dir}/deck.yaml`, problems);
   return { deck, template };
 }

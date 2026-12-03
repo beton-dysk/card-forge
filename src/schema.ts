@@ -10,7 +10,7 @@ const ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const ICON_RE = /^[a-z][a-z0-9_-]*$/;
 
 /** Card keys with a fixed meaning; templates cannot use them as data fields. */
-export const RESERVED_CARD_KEYS = ['id', 'count', 'vars'] as const;
+export const RESERVED_CARD_KEYS = ['id', 'count', 'vars', 'back'] as const;
 
 const fieldName = z
   .string()
@@ -83,11 +83,24 @@ const textLike = {
   maxLines: z.number().int().positive().optional(),
 };
 
+/** `{field}` placeholders in an image layer `src`, replaced with card values. */
+export const SRC_PLACEHOLDER_RE = /\{([A-Za-z_][A-Za-z0-9_-]*)\}/g;
+
+/** Field names used as `{field}` placeholders in an image `src`, in order, without duplicates. */
+export function srcPlaceholders(src: string): string[] {
+  return [...new Set([...src.matchAll(SRC_PLACEHOLDER_RE)].map((m) => m[1]!))];
+}
+
 export const ImageLayerSchema = z.strictObject({
   ...layerBase,
   type: z.literal('image'),
-  /** Relative to the template directory. */
-  src: z.string().min(1),
+  /** Relative to the template directory; `{field}` placeholders are replaced with card values. */
+  src: z
+    .string()
+    .min(1)
+    .refine((s) => srcPlaceholders(s).every((f) => !(RESERVED_CARD_KEYS as readonly string[]).includes(f)), {
+      message: `placeholders cannot use reserved keys (${RESERVED_CARD_KEYS.join(', ')})`,
+    }),
   fit: FitModeSchema.default('cover'),
   /** Inline SVG files into the DOM so they can use the card's CSS vars (default true for .svg). */
   inline: z.boolean().optional(),
@@ -134,6 +147,17 @@ export const BadgeLayerSchema = z
     message: 'badge layer needs exactly one of `icon` or `iconField`',
   });
 
+/** Background drawn behind the items of a row, sized to the items present. Lengths in mm. */
+export const RowPlateSchema = z.strictObject({
+  color: z.string().min(1),
+  radius: z.number().min(0).default(0),
+  /** Space between the items and the plate edge. */
+  padding: z.number().min(0).default(0),
+  stroke: z.string().min(1).optional(),
+  /** Stroke width (default 0.25 mm when `stroke` is given). */
+  strokeWidth: z.number().min(0).optional(),
+});
+
 export const RowLayerSchema = z.strictObject({
   ...layerBase,
   type: z.literal('row'),
@@ -149,6 +173,7 @@ export const RowLayerSchema = z.strictObject({
   /** Text style of badge values. */
   style: z.string().min(1).optional(),
   color: z.string().optional(),
+  plate: RowPlateSchema.optional(),
 });
 
 export const LAYER_TYPES = ['image', 'text', 'richtext', 'art', 'icon', 'badge', 'row'] as const;
@@ -192,6 +217,8 @@ export const TemplateSchema = z
     fonts: z.array(FontSpecSchema).default([]),
     styles: z.record(z.string().regex(ID_RE, 'must be a style name'), TextStyleSchema).default({}),
     vars: z.record(varName, varValue).default({}),
+    /** Var presets chosen by a card field value: field -> value -> vars. */
+    varsBy: z.record(fieldName, z.record(z.string(), z.record(varName, varValue))).default({}),
     layers: z.array(LayerSchema).min(1, 'a template needs at least one layer'),
     reference: ReferenceSchema.optional(),
   })
@@ -248,6 +275,7 @@ export type Box = z.output<typeof BoxSchema>;
 export type TextLayer = z.output<typeof TextLayerSchema>;
 export type RichTextLayer = z.output<typeof RichTextLayerSchema>;
 export type RowLayer = z.output<typeof RowLayerSchema>;
+export type RowPlate = z.output<typeof RowPlateSchema>;
 export type BadgeLayer = z.output<typeof BadgeLayerSchema>;
 export type IconLayer = z.output<typeof IconLayerSchema>;
 export type ArtLayer = z.output<typeof ArtLayerSchema>;
@@ -267,6 +295,8 @@ export const CardSchema = z.looseObject({
   id: z.string().regex(ID_RE, 'must start with a letter (letters, digits, _ or -)'),
   count: z.number().int().min(0).default(1),
   vars: z.record(varName, varValue).optional(),
+  /** This card's back (overrides the deck `back`): a template id or an image path. */
+  back: z.string().min(1).optional(),
 });
 
 /** Placeholder in asset paths (card data and `back`) replaced with the active style id. */
@@ -292,7 +322,7 @@ export const DeckSchema = z
     lang: z.string().default('pl'),
     /** Field values (and vars) applied to every card. */
     defaults: z.record(z.string(), z.unknown()).default({}),
-    /** Card back: a template id or an image path relative to the deck directory. */
+    /** Card back: a template id or an image path relative to the deck directory (cards and `defaults` may override it). */
     back: z.string().optional(),
     cards: z.array(CardSchema).min(1, 'a deck needs at least one card'),
   })
@@ -311,6 +341,9 @@ export const DeckSchema = z
       if (d.defaultStyle !== undefined && ids.length && !ids.includes(d.defaultStyle)) {
         ctx.addIssue({ code: 'custom', path: ['defaultStyle'], message: `unknown style "${d.defaultStyle}" (styles: ${ids.join(', ')})` });
       }
+    }
+    if (d.defaults.back !== undefined && (typeof d.defaults.back !== 'string' || !d.defaults.back)) {
+      ctx.addIssue({ code: 'custom', path: ['defaults', 'back'], message: 'must be a template id or an image path' });
     }
     const seen = new Map<string, number>();
     d.cards.forEach((c, i) => {

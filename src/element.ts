@@ -14,6 +14,7 @@ export class CfCardElement extends HTMLElement {
   #mode: RenderMode = 'trim';
   #referenceOpacity: number | undefined;
   #resolveAsset: ((path: string) => string) | undefined;
+  #back = false;
   #rendered: RenderedCard | null = null;
   #scheduled = false;
   #pending: { promise: Promise<RenderReport | null>; resolve: (r: RenderReport | null) => void } | null = null;
@@ -67,6 +68,16 @@ export class CfCardElement extends HTMLElement {
     this.#schedule();
   }
 
+  /** Render the template as the back of the card (see RenderOptions.back). */
+  get back(): boolean {
+    return this.#back;
+  }
+  set back(value: boolean) {
+    if (value === this.#back) return;
+    this.#back = value;
+    this.#schedule();
+  }
+
   /** Resolves with the render report once the current render is ready (null without template or card). */
   get ready(): Promise<RenderReport | null> {
     if (this.#pending) return this.#pending.promise;
@@ -117,6 +128,7 @@ export class CfCardElement extends HTMLElement {
       lang: this.lang || undefined,
       resolveAsset: this.#resolveAsset,
       referenceOpacity: this.#referenceOpacity,
+      back: this.#back,
     });
     this.#rendered = rendered;
     this.replaceChildren(rendered.element);

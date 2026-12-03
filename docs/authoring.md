@@ -60,6 +60,16 @@ private deck on the dev server with `http://localhost:5173/?deck=<id>`.
      work and can live in `templates/`. Prefer this for anything that will be published or
      printed in quantity. Keep the reference picture private either way.
 
+   Colours that depend on a card field (e.g. the card's category) go into `varsBy` instead
+   of per-card `vars`: declare the vars in `vars`, then
+   `varsBy: { category: { military: { accent: "#b33" }, science: { accent: "#3a3" } } }`.
+   Template vars < `varsBy` presets < card `vars`. A frame per category can also be picked by
+   file name: `src: frames/{category}.svg` loads `frames/military.svg` for a military card.
+
+   For a cost column or an effect strip on a coloured band, give the `row` layer a `plate`:
+   `plate: { color: "var(--band)", radius: 1.5, padding: 0.8 }` (mm). The plate covers only
+   the items the card has, so it grows with the cost; `direction: vertical` works the same.
+
 8. **Icons.** Draw icons as 24×24 SVGs filled with `currentColor` (monochrome) into
    `icons/` or `templates/<id>/icons/`. Use `icons.yaml` to tune `scale` and `baseline`
    so inline icons sit on the text baseline, and `keepColors: true` for multicolour icons.
@@ -101,6 +111,21 @@ cards:
 
 Field names come from the template's layers. `validateDeck` (and the dev page) reports
 missing required fields, unknown fields, wrong types, missing art and unknown icons.
+
+### Backs
+
+```yaml
+back: back.png                  # deck back: an image in decks/<id>/ or a template id
+defaults: { back: age-back }    # optional: overrides the deck back for every card
+cards:
+  - { id: koszary, name: Koszary, age: I }                    # back: age-back
+  - { id: gildia, name: Gildia, age: III, back: art/guild.png } # its own back
+```
+
+A back template sees the card's fields, so `templates/age-back` can print the card's `age`
+and colour itself with `varsBy: { age: { I: ..., II: ... } }`. Fields the back does not use
+are ignored; a field it requires and the card lacks is an error. Card `vars` do not apply to
+the back. `{style}` works in every `back`.
 
 ### Styles
 
@@ -173,9 +198,9 @@ private deck is private material too: never commit or publish it.
 
 | Format | Output | Options |
 |---|---|---|
-| `png` | `out/<deck>/png/<card>.png` per card, `back.png` when the deck defines `back`, `manifest.json` (sizes, files, counts) | `--dpi` (default 300), `--mode trim\|bleed` (default `bleed`) |
-| `tts` | Tabletop Simulator sheets `out/<deck>/tts/sheet-<n>.png`, `back.png`, `tts.json` (`{sheets: [{file, columns, rows, cards, ids}]}`) | `--max-width` (sheet width cap, default 4096 px), `--dpi` (caps the card width, default 300) |
-| `pdf` | print-and-play `out/<deck>/pdf/<deck>-<paper>[-bleed].pdf` | `--paper A4\|Letter` (default A4), `--bleed` |
+| `png` | `out/<deck>/png/<card>.png` per card, the backs (see below), `manifest.json` (sizes, files, counts, each card's back file) | `--dpi` (default 300), `--mode trim\|bleed` (default `bleed`) |
+| `tts` | Tabletop Simulator sheets `out/<deck>/tts/sheet-<n>.png`, one back image per sheet set, `tts.json` (`{sheets: [{file, back, columns, rows, cards, ids}]}`) | `--max-width` (sheet width cap, default 4096 px), `--dpi` (caps the card width, default 300) |
+| `pdf` | print-and-play `out/<deck>/pdf/<deck>-<paper>[-bleed][-duplex].pdf` | `--paper A4\|Letter` (default A4), `--bleed`, `--backs` (duplex back pages) |
 
 - Sizes: 63 mm at 300 DPI is 744 px (trim) and 815 px with a 3 mm bleed (69 mm).
 - `png` and `tts` replace their output directory on every run; `pdf` overwrites its file.
@@ -187,8 +212,22 @@ private deck is private material too: never commit or publish it.
   marks outside the grid at every cut line. Text stays vector (fonts are embedded).
   `--bleed` places the cards with their bleed (69 x 94 mm) and puts the crop marks at the
   trim. Print at 100 % ("actual size").
-- `back` in `deck.yaml` is a template id (rendered without card data) or an image path
-  relative to the deck directory (fitted to the card, `cover`).
+- `back` (deck, `defaults` or card) is a template id (rendered with the card's data) or an
+  image path relative to the deck directory (fitted to the card, `cover`). Cards whose backs
+  render identically share one back: an image is one back, a back template is one back per
+  distinct set of values of the fields it uses (one per `age`, say).
+- Back files: with a single back, `back.png` (as before); with several, `back-<key>.png`,
+  where the key is the template id or image name, numbered when one template gives several
+  backs (`back-age-back-1.png`, `back-age-back-2.png`, `back-guild.png`). `manifest.json`
+  maps every card to its back file (`cards[].back`) and lists `backs`. `png` writes no file
+  for cards without any back.
+- `tts`: cards are grouped by back; each group gets its own sheets, whose hidden slot shows
+  that back, and `tts.json` names the back of every sheet (`sheets[].back`). Import each
+  group as its own TTS deck.
+- `pdf --backs`: every front page is followed by its back page, with each card's back placed
+  where its front lands when the sheet is flipped on the **long edge** (mirrored left to
+  right, crop marks too). Print duplex, "flip on long edge", at 100 %. Cards without a back
+  get the plain placeholder back.
 
 **Decks with styles.** `--style <id>` exports one style, `--style all` every style (all of
 them pass the preflight before anything is written); the default is the deck's default
@@ -198,18 +237,19 @@ style. Output then goes one level deeper, `out/<deck>/<style>/<format>/` (e.g.
 `--style all` is accepted for them, a style id is an error (exit code 2). The same applies
 to `snap` (`out/<deck>/<style>/snap/`).
 
-**Warnings fail the export.** Every card (and the back) is rendered first and its render
+**Warnings fail the export.** Every card (and every back) is rendered first and its render
 report checked. Overflowing text, missing fields or missing icons stop the export with exit
 code 1 before anything is written, unless you pass `--allow-warnings`. Other warnings (e.g.
 unknown fields) are printed. Exit code 2 means bad arguments.
 
 ### Snap
 
-`npm run snap -- --deck <id> [--style <id>|all] [--card <id>|back] [--mode trim|bleed|debug] [--width px]`
+`npm run snap -- --deck <id> [--style <id>|all] [--card <id>|back|back-<key>] [--mode trim|bleed|debug] [--width px]`
 
 Quick preview PNGs in `out/<deck>/snap/`: `<card>-<mode>.png` for one card (default 600 px
-wide) or `contact-<mode>.png`, a labelled contact sheet of the whole deck (default 300 px per
-card). Snap prints problems but never fails.
+wide; `back` is the only or first back, `back-<key>` one of several) or
+`contact-<mode>.png`, a labelled contact sheet of the whole deck with its backs (default
+300 px per card). Snap prints problems but never fails.
 
 ### End-to-end tests
 
