@@ -1,11 +1,12 @@
 /**
  * Export CLI (Node): renders decks with <cf-card> in headless Chromium.
  *
- *   npm run export -- --deck <id> --format png|tts|pdf [options]
- *   npm run snap -- --deck <id> [--card <id>] [--mode trim|bleed|debug] [--width px]
+ *   npm run export -- --deck <id> --format png|tts|pdf [--style <id>|all] [options]
+ *   npm run snap -- --deck <id> [--style <id>|all] [--card <id>] [--mode trim|bleed|debug] [--width px]
  *
  * A Vite dev server (with the private library, CF_PRIVATE_DIR) serves src/export/page.html
- * on 127.0.0.1; Playwright drives it through window.cfExport. Output goes to out/<deck>/.
+ * on 127.0.0.1; Playwright drives it through window.cfExport. Output goes to out/<deck>/
+ * (out/<deck>/<style>/ for a deck with styles).
  * See docs/authoring.md ("Exporting").
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ import { parseArgs } from 'node:util';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from 'vite';
 import { modeGeometry, type RenderMode } from '../units.ts';
-import { CROP_MARK, expandCounts, PAPER, pixelSize, printLayout, printPages, ttsSheets, type Paper } from './layout.ts';
+import { CROP_MARK, expandCounts, exportStyles, formatDir, PAPER, pixelSize, printLayout, printPages, ttsSheets, type Paper } from './layout.ts';
 import { BACK, type CellReport, type DeckInfo, type GridSpec, type PrintSpec } from './protocol.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
@@ -26,9 +27,9 @@ class ExportFailed extends Error {}
 /* ------------------------------------------------------------------ args */
 
 const USAGE = `usage:
-  npm run export -- --deck <id> --format png|tts|pdf [--dpi 300] [--mode trim|bleed]
+  npm run export -- --deck <id> --format png|tts|pdf [--style <id>|all] [--dpi 300] [--mode trim|bleed]
                     [--max-width 4096] [--paper A4|Letter] [--bleed] [--allow-warnings] [--out dir]
-  npm run snap   -- --deck <id> [--card <id>|back] [--mode trim|bleed|debug] [--width px] [--out dir]`;
+  npm run snap   -- --deck <id> [--style <id>|all] [--card <id>|back] [--mode trim|bleed|debug] [--width px] [--out dir]`;
 
 function num(value: string | undefined, name: string, fallback: number, min: number, max: number): number {
   if (value === undefined) return fallback;
@@ -92,7 +93,8 @@ async function stopSession(s: Session): Promise<void> {
   await s.server.close();
 }
 
-const openDeck = (page: Page, id: string) => page.evaluate((deck) => window.cfExport.open(deck), id);
+const openDeck = (page: Page, id: string, style: string | null = null) =>
+  page.evaluate(([deck, s]) => window.cfExport.open(deck, s ?? undefined), [id, style] as const);
 
 /** Renders a grid and saves it as a PNG of exactly the grid's size. */
 async function shoot(page: Page, spec: GridSpec, file: string): Promise<CellReport[]> {
@@ -145,12 +147,15 @@ async function preflight(page: Page, info: DeckInfo, allowWarnings: boolean): Pr
     cellHeight: Math.round((width * geo.totalHeight) / geo.totalWidth),
     mode: 'trim',
   } satisfies GridSpec);
-  for (const w of warningsOf(info, reports)) console.warn(`warning: ${w}`);
+  // validateDeck problems already name the style; render problems get it here.
+  const tag = info.style === null ? '' : `[${info.style}] `;
+  for (const w of warningsOf(info, reports)) console.warn(`warning: ${w.startsWith('decks/') ? w : tag + w}`);
   const problems = problemsOf(reports);
   if (!problems.length) return;
-  for (const p of problems) console.error(`${allowWarnings ? 'warning' : 'error'}: ${p}`);
+  for (const p of problems) console.error(`${allowWarnings ? 'warning' : 'error'}: ${tag}${p}`);
   if (!allowWarnings) {
-    throw new ExportFailed(`${problems.length} problem(s) in deck ${info.id}; fix them or pass --allow-warnings`);
+    const deck = info.style === null ? `deck ${info.id}` : `deck ${info.id} (style ${info.style})`;
+    throw new ExportFailed(`${problems.length} problem(s) in ${deck}; fix them or pass --allow-warnings`);
   }
 }
 
@@ -170,7 +175,7 @@ const rel = (file: string) => relative(process.cwd(), file) || '.';
 
 async function exportPng(page: Page, info: DeckInfo, out: string, dpi: number, mode: 'trim' | 'bleed'): Promise<void> {
   if (info.back && info.cards.some((c) => c.id === 'back')) throw new UsageError('card id "back" collides with back.png');
-  const dir = join(out, 'png');
+  const dir = formatDir(out, info.style, 'png');
   freshDir(dir);
   const size = pixelSize({ ...info.size, bleed: info.bleed }, mode, dpi);
   const base = { columns: 1, cellWidth: size.width, cellHeight: size.height, mode } as const;
@@ -180,6 +185,7 @@ async function exportPng(page: Page, info: DeckInfo, out: string, dpi: number, m
   if (info.back) await shoot(page, { ...base, cells: [BACK] }, join(dir, 'back.png'));
   writeJson(join(dir, 'manifest.json'), {
     deck: info.id,
+    ...(info.style === null ? {} : { style: info.style }),
     template: info.template,
     format: 'png',
     mode,
@@ -194,7 +200,7 @@ async function exportPng(page: Page, info: DeckInfo, out: string, dpi: number, m
 }
 
 async function exportTts(page: Page, info: DeckInfo, out: string, dpi: number, maxWidth: number): Promise<void> {
-  const dir = join(out, 'tts');
+  const dir = formatDir(out, info.style, 'tts');
   freshDir(dir);
   const geo = { ...info.size, bleed: info.bleed };
   const trim = pixelSize(geo, 'trim', dpi);
@@ -221,25 +227,25 @@ async function exportTts(page: Page, info: DeckInfo, out: string, dpi: number, m
     });
   }
   await shoot(page, { cells: [BACK], columns: 1, cellWidth: trim.width, cellHeight: trim.height, mode: 'trim', square: true }, join(dir, 'back.png'));
-  writeJson(join(dir, 'tts.json'), { deck: info.id, back: 'back.png', hiddenSlot: 'last', sheets: written });
+  writeJson(join(dir, 'tts.json'), { deck: info.id, ...(info.style === null ? {} : { style: info.style }), back: 'back.png', hiddenSlot: 'last', sheets: written });
   const total = written.reduce((n, s) => n + s.cards, 0);
   console.log(`${rel(dir)}: ${written.length} sheet(s), ${total} cards, ${sheets[0]?.cardWidth ?? 0} px per card${info.back ? '' : ' (no back defined: placeholder back)'}`);
 }
 
 async function exportPdf(page: Page, info: DeckInfo, out: string, paper: Paper, bleed: boolean): Promise<void> {
-  const dir = join(out, 'pdf');
+  const dir = formatDir(out, info.style, 'pdf');
   mkdirSync(dir, { recursive: true });
   const layout = printLayout(info.size, paper, bleed ? info.bleed : 0);
   const pages = printPages(expandCounts(info.cards), layout);
   const spec: PrintSpec = { paper: layout.paper, cell: layout.cell, mode: bleed ? 'bleed' : 'trim', pages, markStroke: CROP_MARK.stroke };
   await page.evaluate((s) => window.cfExport.print(s), spec);
-  const file = join(dir, `${info.id}-${paper}${bleed ? '-bleed' : ''}.pdf`);
+  const file = join(dir, `${info.id}${info.style === null ? '' : `-${info.style}`}-${paper}${bleed ? '-bleed' : ''}.pdf`);
   await page.pdf({ path: file, preferCSSPageSize: true, printBackground: true });
   console.log(`${rel(file)}: ${pages.length} page(s), ${layout.columns} x ${layout.rows} cards per page${bleed ? ' with bleed' : ''}`);
 }
 
 async function snap(page: Page, info: DeckInfo, out: string, card: string | undefined, mode: RenderMode, width: number | undefined): Promise<void> {
-  const dir = join(out, 'snap');
+  const dir = formatDir(out, info.style, 'snap');
   mkdirSync(dir, { recursive: true });
   const geo = modeGeometry({ ...info.size, bleed: info.bleed }, mode);
   const cellWidth = Math.round(width ?? (card ? 600 : 300));
@@ -275,6 +281,7 @@ async function main(argv: string[]): Promise<number> {
     strict: true,
     options: {
       deck: { type: 'string' },
+      style: { type: 'string' },
       format: { type: 'string' },
       dpi: { type: 'string' },
       mode: { type: 'string' },
@@ -296,6 +303,7 @@ async function main(argv: string[]): Promise<number> {
   const out = resolve(values.out ?? join('out', values.deck));
 
   // Validate options before starting the browser.
+  let check: ((page: Page, info: DeckInfo) => Promise<void>) | null = null;
   let run: (page: Page, info: DeckInfo) => Promise<void>;
   if (command === 'snap') {
     const mode = oneOf(values.mode, 'mode', ['trim', 'bleed', 'debug'] as const, 'trim');
@@ -321,17 +329,26 @@ async function main(argv: string[]): Promise<number> {
               const paper = oneOf(values.paper, 'paper', Object.keys(PAPER) as Paper[], 'A4');
               return (page: Page, info: DeckInfo) => exportPdf(page, info, out, paper, values.bleed);
             })();
-    run = async (page, info) => {
-      await preflight(page, info, allow);
-      await exporter(page, info);
-    };
+    check = (page, info) => preflight(page, info, allow);
+    run = exporter;
   }
 
   const session = await startSession();
   try {
-    const info = await openDeck(session.page, values.deck);
-    if (info.origin === 'private') console.log(`deck ${info.id} comes from the private library; ${rel(out)} must not be committed or published`);
-    await run(session.page, info);
+    const { page } = session;
+    const first = await openDeck(page, values.deck);
+    let styles: (string | null)[];
+    try {
+      styles = exportStyles(values.style, first);
+    } catch (err) {
+      throw err instanceof RangeError ? new UsageError(err.message) : err;
+    }
+    if (first.origin === 'private') console.log(`deck ${first.id} comes from the private library; ${rel(out)} must not be committed or published`);
+    // Every style passes the preflight before anything is written.
+    if (check) {
+      for (const style of styles) await check(page, await openDeck(page, values.deck, style));
+    }
+    for (const style of styles) await run(page, await openDeck(page, values.deck, style));
   } finally {
     await stopSession(session);
   }

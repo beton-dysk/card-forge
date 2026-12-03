@@ -60,12 +60,12 @@ function need(): Current {
   return current;
 }
 
-async function open(deckId: string): Promise<DeckInfo> {
-  const deck = await loadDeck(library, deckId);
-  const template = await loadTemplate(library, deck.def.template);
+async function open(deckId: string, style?: string): Promise<DeckInfo> {
+  const deck = await loadDeck(library, deckId, { style });
+  const template = await loadTemplate(library, deck.template);
   const problems = validateDeck(library, deck, template).map((p) => `${deck.dir}/deck.yaml: ${p.path}: ${p.message}`);
   let back: Current['back'] = null;
-  const spec = deck.def.back;
+  const spec = deck.back;
   if (spec) {
     if (library.has(`templates/${spec}/template.yaml`)) back = { kind: 'template', template: await loadTemplate(library, spec) };
     else if (library.has(joinPath(deck.dir, spec))) back = { kind: 'image', url: deck.resolveAsset(spec) };
@@ -76,6 +76,8 @@ async function open(deckId: string): Promise<DeckInfo> {
     id: deck.id,
     name: deck.def.name ?? deck.id,
     template: template.id,
+    style: deck.style,
+    styles: deck.styles.map((s) => ({ id: s.id, label: s.label })),
     origin: deck.origin,
     lang: deck.lang,
     size: { ...template.def.size },

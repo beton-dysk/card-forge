@@ -269,11 +269,25 @@ export const CardSchema = z.looseObject({
   vars: z.record(varName, varValue).optional(),
 });
 
+/** Placeholder in asset paths (card data and `back`) replaced with the active style id. */
+export const STYLE_PLACEHOLDER = '{style}';
+
+export const DeckStyleSchema = z.strictObject({
+  /** Template id for this style (default: the deck's top-level `template`). */
+  template: z.string().min(1).optional(),
+  /** Name shown in the style switcher (default: the style id). */
+  label: z.string().min(1).optional(),
+});
+
 export const DeckSchema = z
   .strictObject({
     name: z.string().optional(),
-    /** Template id (templates/<id>). */
-    template: z.string().min(1),
+    /** Template id (templates/<id>). Optional with `styles`, where it is the fallback template. */
+    template: z.string().min(1).optional(),
+    /** Visual styles of the deck, each with its own template; the first key is the default. */
+    styles: z.record(z.string().regex(ID_RE, 'must be a style id (letters, digits, _ or -, starting with a letter)'), DeckStyleSchema).optional(),
+    /** Style used when none is selected (default: the first key of `styles`). */
+    defaultStyle: z.string().optional(),
     /** BCP 47 language for hyphenation. */
     lang: z.string().default('pl'),
     /** Field values (and vars) applied to every card. */
@@ -283,6 +297,21 @@ export const DeckSchema = z
     cards: z.array(CardSchema).min(1, 'a deck needs at least one card'),
   })
   .superRefine((d, ctx) => {
+    if (d.styles === undefined) {
+      if (d.template === undefined) ctx.addIssue({ code: 'custom', path: ['template'], message: 'a deck needs `template` (or `styles`)' });
+      if (d.defaultStyle !== undefined) ctx.addIssue({ code: 'custom', path: ['defaultStyle'], message: 'needs `styles`' });
+    } else {
+      const ids = Object.keys(d.styles);
+      if (!ids.length) ctx.addIssue({ code: 'custom', path: ['styles'], message: 'needs at least one style' });
+      for (const [id, style] of Object.entries(d.styles)) {
+        if (style.template === undefined && d.template === undefined) {
+          ctx.addIssue({ code: 'custom', path: ['styles', id, 'template'], message: 'needs a template (or a top-level `template` as the fallback)' });
+        }
+      }
+      if (d.defaultStyle !== undefined && ids.length && !ids.includes(d.defaultStyle)) {
+        ctx.addIssue({ code: 'custom', path: ['defaultStyle'], message: `unknown style "${d.defaultStyle}" (styles: ${ids.join(', ')})` });
+      }
+    }
     const seen = new Map<string, number>();
     d.cards.forEach((c, i) => {
       if (seen.has(c.id)) ctx.addIssue({ code: 'custom', path: ['cards', i, 'id'], message: `duplicate card id "${c.id}" (also cards[${seen.get(c.id)}])` });

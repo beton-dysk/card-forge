@@ -6,6 +6,9 @@
  * - `#/deck/<id>/<card>`: one large card, mode toggle, reference opacity, render report,
  *   the card's YAML and prev/next navigation.
  *
+ * A deck with styles gets a style switcher on both deck views; the style is kept in the
+ * route (`#/deck/<id>?style=<style>`). `?deck=<id>&style=<style>` links are rewritten to it.
+ *
  * The home page lists only committed decks. On the dev server a deck from the private
  * library still opens by URL (`#/deck/<id>`), because the library there includes it.
  * UI strings are Polish (the users' language).
@@ -27,7 +30,7 @@ import {
 import { includesPrivate, library } from '../browser-library.ts';
 import { textLines } from '../debug.ts';
 import { buildDeckIndex } from './deck-index.ts';
-import { parseRoute, routeHref, type Route } from './router.ts';
+import { parseLocation, routeHref, type Route } from './router.ts';
 import './gallery.css';
 
 declare global {
@@ -112,16 +115,18 @@ interface DeckBundle {
 
 const bundles = new Map<string, Promise<DeckBundle>>();
 
-function loadBundle(id: string): Promise<DeckBundle> {
-  let p = bundles.get(id);
+/** Loads a deck in a style (default style when not given) with its template and problems. */
+function loadBundle(id: string, style: string | undefined): Promise<DeckBundle> {
+  const key = `${id}\n${style ?? ''}`;
+  let p = bundles.get(key);
   if (!p) {
     p = (async () => {
-      const deck = await loadDeck(library, id);
-      const template = await loadTemplate(library, deck.def.template);
+      const deck = await loadDeck(library, id, { style });
+      const template = await loadTemplate(library, deck.template);
       return { deck, template, problems: validateDeck(library, deck, template) };
     })();
-    p.catch(() => bundles.delete(id));
-    bundles.set(id, p);
+    p.catch(() => bundles.delete(key));
+    bundles.set(key, p);
   }
   return p;
 }
@@ -168,7 +173,11 @@ function homeView(): Promise<RenderReport[]> {
           h(
             'span',
             { class: 'deck-meta' },
-            d.error ? 'błąd w pliku talii' : `${cardsLabel(d.cards)}${d.copies !== d.cards ? ` · ${copiesLabel(d.copies)}` : ''} · szablon ${d.template}`,
+            d.error
+              ? 'błąd w pliku talii'
+              : `${cardsLabel(d.cards)}${d.copies !== d.cards ? ` · ${copiesLabel(d.copies)}` : ''} · ${
+                  d.styles ? `style: ${d.styles.map((s) => s.label).join(', ')}` : `szablon ${d.template}`
+                }`,
           ),
         ),
       ),
@@ -191,8 +200,22 @@ function cardText(card: Record<string, unknown>): string {
     .toLocaleLowerCase('pl');
 }
 
-async function deckView(id: string, gen: number): Promise<RenderReport[]> {
-  const bundle = await loadBundle(id);
+/** Segmented buttons that switch the deck's style (null for a deck without styles). */
+function styleSwitcher(deck: LoadedDeck, to: (style: string) => Route): HTMLElement | null {
+  if (!deck.styles.length) return null;
+  const buttons = deck.styles.map((s) => {
+    const b = h('button', { type: 'button', textContent: s.label, title: s.id });
+    b.setAttribute('aria-pressed', String(s.id === deck.style));
+    b.addEventListener('click', () => {
+      if (s.id !== deck.style) location.hash = routeHref(to(s.id));
+    });
+    return b;
+  });
+  return h('div', { class: 'toggle', role: 'group', ariaLabel: 'Styl' }, ...buttons);
+}
+
+async function deckView(id: string, style: string | undefined, gen: number): Promise<RenderReport[]> {
+  const bundle = await loadBundle(id, style);
   if (gen !== generation) return [];
   const { deck, template } = bundle;
   const title = deck.def.name ?? deck.id;
@@ -215,7 +238,7 @@ async function deckView(id: string, gen: number): Promise<RenderReport[]> {
     const fig = h(
       'figure',
       {},
-      link({ view: 'card', deck: deck.id, card: card.id }, el),
+      link({ view: 'card', deck: deck.id, card: card.id, style }, el),
       h('figcaption', {}, card.id, card.count !== 1 && h('span', { class: 'mult' }, ` ×${card.count}`)),
     );
     el.ready.then((r) => fig.classList.toggle('has-problems', hasProblems(r)));
@@ -247,6 +270,7 @@ async function deckView(id: string, gen: number): Promise<RenderReport[]> {
       h(
         'div',
         { class: 'controls' },
+        styleSwitcher(deck, (s) => ({ view: 'deck', deck: deck.id, style: s })),
         h('label', { class: 'grow' }, filter),
         h('label', {}, 'Rozmiar ', size),
         count,
@@ -291,13 +315,13 @@ function reportView(report: RenderReport | null, problems: Problem[], template: 
   );
 }
 
-async function cardView(deckId: string, cardId: string, gen: number): Promise<RenderReport[]> {
-  const bundle = await loadBundle(deckId);
+async function cardView(deckId: string, cardId: string, style: string | undefined, gen: number): Promise<RenderReport[]> {
+  const bundle = await loadBundle(deckId, style);
   if (gen !== generation) return [];
   const { deck, template } = bundle;
   const index = deck.cards.findIndex((c) => c.id === cardId);
   const deckTitle = deck.def.name ?? deck.id;
-  const crumbs = [link({ view: 'deck', deck: deck.id }, deckTitle), h('span', {}, cardId)];
+  const crumbs = [link({ view: 'deck', deck: deck.id, style }, deckTitle), h('span', {}, cardId)];
   if (index < 0) {
     app.append(header(...crumbs), h('main', { class: 'page' }, h('p', { class: 'error' }, `Nie ma karty „${cardId}” w talii ${deckTitle}.`)));
     return [];
@@ -305,7 +329,8 @@ async function cardView(deckId: string, cardId: string, gen: number): Promise<Re
   const card = deck.cards[index]!;
   const raw = deck.def.cards[index]!;
   const file = `${deck.dir}/deck.yaml`;
-  const cardProblems = bundle.problems.filter((p) => p.path.startsWith(`cards[${index}]`));
+  // Paths look like `cards[3].name (id)`, with a `[<style>] ` prefix for a deck with styles.
+  const cardProblems = bundle.problems.filter((p) => p.path.replace(/^\[[^\]]*\] /, '').startsWith(`cards[${index}]`));
 
   let mode = (store.get('mode') as RenderMode | null) ?? 'trim';
   if (!MODES.some((m) => m.mode === mode)) mode = 'trim';
@@ -354,14 +379,14 @@ async function cardView(deckId: string, cardId: string, gen: number): Promise<Re
   const nav = h(
     'nav',
     { class: 'pager' },
-    prev ? link({ view: 'card', deck: deck.id, card: prev.id }, `← ${prev.id}`) : h('span', {}),
+    prev ? link({ view: 'card', deck: deck.id, card: prev.id, style }, `← ${prev.id}`) : h('span', {}),
     h('span', { class: 'muted' }, `${index + 1} / ${deck.cards.length}`),
-    next ? link({ view: 'card', deck: deck.id, card: next.id }, `${next.id} →`) : h('span', {}),
+    next ? link({ view: 'card', deck: deck.id, card: next.id, style }, `${next.id} →`) : h('span', {}),
   );
   keyHandler = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.altKey || e.ctrlKey || e.metaKey) return;
     const to = e.key === 'ArrowLeft' ? prev : e.key === 'ArrowRight' ? next : null;
-    if (to) location.hash = routeHref({ view: 'card', deck: deck.id, card: to.id });
+    if (to) location.hash = routeHref({ view: 'card', deck: deck.id, card: to.id, style });
   };
 
   app.append(
@@ -372,7 +397,13 @@ async function cardView(deckId: string, cardId: string, gen: number): Promise<Re
       h(
         'div',
         { class: 'stage' },
-        h('div', { class: 'controls' }, h('div', { class: 'toggle', role: 'group', ariaLabel: 'Tryb' }, ...modeButtons.map((m) => m.b)), opacityLabel),
+        h(
+          'div',
+          { class: 'controls' },
+          styleSwitcher(deck, (s) => ({ view: 'card', deck: deck.id, card: card.id, style: s })),
+          h('div', { class: 'toggle', role: 'group', ariaLabel: 'Tryb' }, ...modeButtons.map((m) => m.b)),
+          opacityLabel,
+        ),
         h('div', { class: 'big' }, el),
         nav,
       ),
@@ -380,7 +411,13 @@ async function cardView(deckId: string, cardId: string, gen: number): Promise<Re
         'aside',
         { class: 'side' },
         h('h1', {}, typeof card.name === 'string' ? card.name : card.id),
-        h('p', { class: 'muted' }, `${card.id}${card.count !== 1 ? ` · ×${card.count}` : ''} · szablon ${template.def.name ?? template.id}`),
+        h(
+          'p',
+          { class: 'muted' },
+          `${card.id}${card.count !== 1 ? ` · ×${card.count}` : ''} · szablon ${template.def.name ?? template.id}${
+            deck.style === null ? '' : ` · styl ${deck.styles.find((s) => s.id === deck.style)?.label ?? deck.style}`
+          }`,
+        ),
         reportBox,
         h('section', {}, h('h2', {}, 'YAML karty'), h('pre', { class: 'yaml' }, stringify(raw).trimEnd())),
       ),
@@ -400,14 +437,22 @@ let generation = 0;
 
 async function render(): Promise<RenderReport[]> {
   const gen = ++generation;
-  const route = parseRoute(location.hash);
+  const { route, fromQuery } = parseLocation(location.search, location.hash);
+  if (fromQuery) {
+    // `?deck=<id>&style=<style>` link: switch to the hash route, which the views keep up to date.
+    history.replaceState(null, '', `${location.pathname}${routeHref(route)}`);
+  }
   keyHandler = null;
   delete document.body.dataset.ready;
   app.replaceChildren();
   document.title = 'card-forge';
   try {
     const reports =
-      route.view === 'home' ? await homeView() : route.view === 'deck' ? await deckView(route.deck, gen) : await cardView(route.deck, route.card, gen);
+      route.view === 'home'
+        ? await homeView()
+        : route.view === 'deck'
+          ? await deckView(route.deck, route.style, gen)
+          : await cardView(route.deck, route.card, route.style, gen);
     if (gen === generation) {
       const h1 = app.querySelector('h1')?.textContent;
       if (h1 && route.view !== 'home') document.title = `${h1} · card-forge`;

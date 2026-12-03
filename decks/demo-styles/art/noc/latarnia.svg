@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 315">
+  <!-- Original demo art: a lamp post at night. -->
+  <rect width="530" height="315" fill="#11161b"/>
+  <circle cx="430" cy="70" r="30" fill="#d9d4c7"/>
+  <rect y="250" width="530" height="65" fill="#22303a"/>
+  <path d="M265 80l-120 170h240z" fill="#ffd27a" opacity="0.25"/>
+  <rect x="255" y="90" width="20" height="170" fill="#3b4a57"/>
+  <path d="M235 90h60l-12-36h-36z" fill="#3b4a57"/>
+  <rect x="247" y="60" width="36" height="28" fill="#ffd27a"/>
+</svg>

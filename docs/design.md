@@ -149,7 +149,7 @@ import { renderCard, defineCfCard, loadTemplate, loadDeck, validateDeck } from '
 import { library } from './src/browser-library.ts';
 
 const deck = await loadDeck(library, 'demo');
-const template = await loadTemplate(library, deck.def.template);
+const template = await loadTemplate(library, deck.template);
 const { element, ready } = renderCard(template, deck.cards[0], { mode: 'trim', lang: deck.lang, resolveAsset: deck.resolveAsset });
 container.append(element);
 const report = await ready;
@@ -163,7 +163,7 @@ Object.assign(el, { template, card: deck.cards[0], mode: 'debug', referenceOpaci
 YAML is validated with zod. Errors name the file, the field path and the message, e.g.
 `templates/x/template.yaml: layers[3].box: must be [x, y, width, height] in mm`.
 `validateDeck` checks cards against the fields the template uses (missing, unknown, wrong
-type), missing art, unknown icons and unknown vars.
+type), missing art, unknown icons and unknown vars. For decks with styles see §9.
 
 ## 9. Decks
 
@@ -179,6 +179,55 @@ cards:
 ```
 
 Art lives in `decks/<id>/art/`. Card ids are unique; `count` defaults to 1.
+
+### Styles
+
+A deck can be rendered in several visual styles, each with its own template and art:
+
+```yaml
+styles:                       # first key = default style
+  basic: { template: x-basic, label: Podstawowy }
+  neotokyo: { template: x-neotokyo, label: NeoTokyo }
+  anime: { template: x-anime, label: Anime }
+defaultStyle: neotokyo        # optional, default: the first key
+back: back-{style}.png        # template id or image path, {style} allowed
+cards:
+  - { id: kebab, name: Kebab, art: "art/{style}/kebab.png" }
+```
+
+- Style ids follow the card id rule (start with a letter; letters, digits, `_`, `-`).
+  `label` (default: the id) is shown in the style switcher.
+- With `styles`, the top-level `template` is optional; when present it is the fallback for
+  styles without their own `template`. A deck needs `template`, `styles`, or both.
+- `{style}` in asset paths (card values passed to `resolveAsset`, i.e. art, and `back`) is
+  replaced with the active style id. A path that has no file after the replacement is
+  reported as missing art, like any other. Decks without `styles` never replace `{style}`.
+- The cards (fields, counts, vars) are shared by all styles; only the template, the art and
+  the back change.
+
+Loader API:
+
+```ts
+const deck = await loadDeck(library, 'kebab', { style: 'anime' }); // default: defaultStyle
+deck.style;      // 'anime' (null for a deck without styles)
+deck.styles;     // [{ id, label, template }] in file order ([] without styles)
+deck.template;   // template id of the active style
+deck.back;       // back with {style} replaced
+deck.resolveAsset('art/{style}/kebab.png'); // URL of decks/kebab/art/anime/kebab.png
+const other = withStyle(library, deck, 'basic'); // same deck, another style
+
+validateDeck(library, deck, template);                                  // active style
+validateDeck(library, deck, await loadStyleTemplates(library, deck));   // every style
+```
+
+An unknown style, or any style asked of a deck without styles, throws. For a deck with
+styles, validation problems start with the style: `[anime] cards[2].art (kebab): art not
+found: decks/kebab/art/anime/kebab.png`. `loadDeckWithTemplate` checks every style.
+
+The gallery shows a style switcher (the labels) on the deck and card pages of a deck with
+styles; the style is part of the route, `#/deck/<id>?style=<style>`, and a
+`?deck=<id>&style=<style>` link opens the same page. The exporter takes `--style <id>|all`
+and writes to `out/<deck>/<style>/<format>/` (see docs/authoring.md).
 
 ## 10. Copyright and the private library
 

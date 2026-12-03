@@ -102,6 +102,31 @@ cards:
 Field names come from the template's layers. `validateDeck` (and the dev page) reports
 missing required fields, unknown fields, wrong types, missing art and unknown icons.
 
+### Styles
+
+To render the same cards in several looks (e.g. a plain version and an illustrated one),
+give the deck `styles` instead of (or next to) `template`:
+
+```yaml
+styles:
+  basic: { template: x-basic, label: Podstawowy }   # the first style is the default
+  anime: { template: x-anime, label: Anime }
+defaultStyle: basic          # optional
+back: back-{style}.png       # optional; {style} becomes the style id
+cards:
+  - id: kebab
+    name: Kebab
+    art: art/{style}/kebab.png   # decks/<id>/art/basic/kebab.png, .../anime/kebab.png
+```
+
+- Each style's template must accept the same card fields; validation runs for every style
+  and names it: `[anime] cards[0].art (kebab): art not found: ...`.
+- A top-level `template` is the fallback for styles that do not name their own.
+- Every style needs its art file; a missing one is reported like any missing art.
+- In the dev page, switch styles with the buttons above the cards. The style stays in the
+  URL (`#/deck/<id>?style=anime`; `?deck=<id>&style=anime` works too).
+- `decks/demo-styles/` is a small example (two styles, same template, different art).
+
 ### Rich text cheat sheet
 
 | Write | Get |
@@ -144,7 +169,7 @@ private deck is private material too: never commit or publish it.
 
 ### Formats
 
-`npm run export -- --deck <id> --format png|tts|pdf [options]`
+`npm run export -- --deck <id> --format png|tts|pdf [--style <id>|all] [options]`
 
 | Format | Output | Options |
 |---|---|---|
@@ -165,6 +190,14 @@ private deck is private material too: never commit or publish it.
 - `back` in `deck.yaml` is a template id (rendered without card data) or an image path
   relative to the deck directory (fitted to the card, `cover`).
 
+**Decks with styles.** `--style <id>` exports one style, `--style all` every style (all of
+them pass the preflight before anything is written); the default is the deck's default
+style. Output then goes one level deeper, `out/<deck>/<style>/<format>/` (e.g.
+`out/kebab/anime/png/`), the PDF is named `<deck>-<style>-<paper>[-bleed].pdf`, and
+`manifest.json` / `tts.json` record the `style`. Decks without styles keep the paths above;
+`--style all` is accepted for them, a style id is an error (exit code 2). The same applies
+to `snap` (`out/<deck>/<style>/snap/`).
+
 **Warnings fail the export.** Every card (and the back) is rendered first and its render
 report checked. Overflowing text, missing fields or missing icons stop the export with exit
 code 1 before anything is written, unless you pass `--allow-warnings`. Other warnings (e.g.
@@ -172,7 +205,7 @@ unknown fields) are printed. Exit code 2 means bad arguments.
 
 ### Snap
 
-`npm run snap -- --deck <id> [--card <id>|back] [--mode trim|bleed|debug] [--width px]`
+`npm run snap -- --deck <id> [--style <id>|all] [--card <id>|back] [--mode trim|bleed|debug] [--width px]`
 
 Quick preview PNGs in `out/<deck>/snap/`: `<card>-<mode>.png` for one card (default 600 px
 wide) or `contact-<mode>.png`, a labelled contact sheet of the whole deck (default 300 px per
@@ -195,4 +228,4 @@ are not part of `npm test` (CI does not run them).
 - [ ] Debug mode (or `snap --mode debug`): slots line up with the reference; no red boxes.
 - [ ] Cards look the same at 120, 300 and 600 px.
 - [ ] `npm test`, `npm run typecheck`, `npm run build` pass.
-- [ ] `npm run export -- --deck <id> --format pdf` (or the Docker script) runs without warnings.
+- [ ] `npm run export -- --deck <id> --format pdf --style all` (or the Docker script) runs without warnings.
