@@ -10,7 +10,12 @@ export const BACK = '@back';
 export interface DeckInfo {
   id: string;
   name: string;
+  /** Template id of the active style. */
   template: string;
+  /** Active style id; null for a deck without styles. */
+  style: string | null;
+  /** The deck's styles in file order (empty without styles). */
+  styles: { id: string; label: string }[];
   origin: Origin;
   lang: string;
   size: { width: number; height: number };
@@ -62,7 +67,8 @@ export interface PrintSpec {
 }
 
 export interface CfExportApi {
-  open(deckId: string): Promise<DeckInfo>;
+  /** Opens a deck in a style (default: the deck's default style). */
+  open(deckId: string, style?: string): Promise<DeckInfo>;
   grid(spec: GridSpec): Promise<GridResult>;
   print(spec: PrintSpec): Promise<CellReport[]>;
   /** Rendered lines of every text slot of every cell on the stage (tests). */

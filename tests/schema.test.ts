@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CardForgeError, formatPath } from '../src/errors.ts';
 import { Library } from '../src/library.ts';
 import { loadTemplate } from '../src/loader.ts';
-import { TemplateSchema } from '../src/schema.ts';
+import { DeckSchema, TemplateSchema } from '../src/schema.ts';
 import { parseYamlWith } from '../src/yaml.ts';
 
 const FILE = 'templates/t/template.yaml';
@@ -129,5 +129,52 @@ describe('loadTemplate', () => {
 
   it('names known templates when one is missing', async () => {
     await expect(loadTemplate(lib({ [FILE]: MINIMAL }), 'x')).rejects.toThrow(/template "x" not found \(known: t\)/);
+  });
+});
+
+describe('deck schema: styles', () => {
+  const DECK = 'decks/d/deck.yaml';
+  const CARDS = 'cards:\n  - { id: a }\n';
+  const problems = (yaml: string) => {
+    try {
+      parseYamlWith(DECK, yaml, DeckSchema);
+    } catch (e) {
+      if (e instanceof CardForgeError) return e.problems;
+      throw e;
+    }
+    return [];
+  };
+
+  it('accepts styles with or without a top-level template', () => {
+    const d = parseYamlWith(
+      DECK,
+      `styles:\n  basic: { template: x-basic, label: Podstawowy }\n  neotokyo: { template: x-neotokyo }\ndefaultStyle: neotokyo\n${CARDS}`,
+      DeckSchema,
+    );
+    expect(Object.keys(d.styles!)).toEqual(['basic', 'neotokyo']);
+    expect(d.styles!.basic).toEqual({ template: 'x-basic', label: 'Podstawowy' });
+    expect(d.template).toBeUndefined();
+    expect(problems(`template: t\nstyles:\n  basic: { label: B }\n  anime: { template: x-anime }\n${CARDS}`)).toEqual([]);
+  });
+
+  it('keeps decks without styles unchanged', () => {
+    const d = parseYamlWith(DECK, `template: t\n${CARDS}`, DeckSchema);
+    expect(d.template).toBe('t');
+    expect(d.styles).toBeUndefined();
+    expect(d.defaultStyle).toBeUndefined();
+  });
+
+  it('reports missing templates, bad style ids and an unknown defaultStyle', () => {
+    expect(problems(CARDS)).toEqual([{ path: 'template', message: 'a deck needs `template` (or `styles`)' }]);
+    expect(problems(`styles:\n  basic: { label: B }\n${CARDS}`)).toEqual([
+      { path: 'styles.basic.template', message: 'needs a template (or a top-level `template` as the fallback)' },
+    ]);
+    expect(problems(`template: t\nstyles: {}\n${CARDS}`)).toEqual([{ path: 'styles', message: 'needs at least one style' }]);
+    expect(problems(`styles:\n  a: { template: t }\ndefaultStyle: b\n${CARDS}`)).toEqual([
+      { path: 'defaultStyle', message: 'unknown style "b" (styles: a)' },
+    ]);
+    expect(problems(`template: t\ndefaultStyle: a\n${CARDS}`)).toEqual([{ path: 'defaultStyle', message: 'needs `styles`' }]);
+    expect(problems(`styles:\n  1st: { template: t }\n${CARDS}`).map((p) => p.path)).toEqual(['styles["1st"]']);
+    expect(problems(`styles:\n  a: { template: t, colour: red }\n${CARDS}`).map((p) => p.path)).toEqual(['styles.a']);
   });
 });

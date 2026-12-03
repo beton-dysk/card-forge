@@ -1,0 +1,25 @@
+# Demo of deck styles: the same cards in two styles with their own art
+# (art/{style}/...). Both styles use the demo template here; real decks usually give
+# each style its own template. Original content.
+name: Demo stylów
+template: demo-equipment
+styles:
+  dzien: { label: Dzień }
+  noc: { template: demo-equipment, label: Noc }
+lang: pl
+defaults:
+  type: Wyposażenie — oświetlenie
+  kind: eye
+
+cards:
+  - id: latarnia
+    name: Latarnia
+    art: art/{style}/latarnia.svg
+    text: Wydaj :bolt:, aby podejrzeć wierzchnią kartę talii.
+    cost: [{ icon: wire, value: 1 }]
+
+  - id: lampion
+    name: Lampion
+    art: art/{style}/lampion.svg
+    text: Na początku swojej tury zyskaj :bolt:.
+    flavor: Mały, ale widać go z daleka.

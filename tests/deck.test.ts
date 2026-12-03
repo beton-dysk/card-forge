@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { CardForgeError } from '../src/errors.ts';
 import { checkCard, rowEntries } from '../src/fields.ts';
 import { Library } from '../src/library.ts';
-import { loadDeck, loadDeckWithTemplate, loadTemplate, validateDeck } from '../src/loader.ts';
+import { loadDeck, loadDeckWithTemplate, loadStyleTemplates, loadTemplate, validateDeck, withStyle } from '../src/loader.ts';
 import { createNodeLibrary, privateDir } from '../src/node/library.ts';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -108,6 +108,103 @@ cards:
   });
 });
 
+describe('deck styles', () => {
+  // A second template without a `text` slot, so a card's `text` is an unknown field there.
+  const PLAIN = `
+fonts: [{ family: Oswald }]
+styles:
+  body: { font: Oswald, size: 8 }
+layers:
+  - { id: title, type: text, field: name, style: body, box: [5, 5, 50, 10] }
+  - { id: art, type: art, field: art, box: [0, 0, 10, 10], optional: true }
+`;
+  const STYLED = `
+template: t
+styles:
+  basic: { label: Podstawowy }
+  anime: { template: plain, label: Anime }
+  noir: {}
+back: back-{style}.png
+cards:
+  - { id: a, name: A, text: x, art: "art/{style}/a.png" }
+`;
+  const files = {
+    'templates/plain/template.yaml': PLAIN,
+    'decks/d/art/basic/a.png': '',
+    'decks/d/art/anime/a.png': '',
+    'decks/d/back-basic.png': '',
+  };
+
+  it('loads the default style and substitutes {style} in asset paths and back', async () => {
+    const deck = await loadDeck(lib(STYLED, files), 'd');
+    expect(deck.style).toBe('basic');
+    expect(deck.template).toBe('t');
+    expect(deck.styles).toEqual([
+      { id: 'basic', label: 'Podstawowy', template: 't' },
+      { id: 'anime', label: 'Anime', template: 'plain' },
+      { id: 'noir', label: 'noir', template: 't' },
+    ]);
+    expect(deck.cards[0]!.art).toBe('art/{style}/a.png');
+    expect(deck.assetPath('art/{style}/a.png')).toBe('art/basic/a.png');
+    expect(deck.resolveAsset('art/{style}/a.png')).toBe('/decks/d/art/basic/a.png');
+    expect(deck.resolveAsset('https://example.org/{style}.png')).toBe('https://example.org/basic.png');
+    expect(deck.back).toBe('back-basic.png');
+  });
+
+  it('selects a style explicitly or through defaultStyle', async () => {
+    const anime = await loadDeck(lib(STYLED, files), 'd', { style: 'anime' });
+    expect([anime.style, anime.template, anime.back]).toEqual(['anime', 'plain', 'back-anime.png']);
+    expect(anime.resolveAsset('art/{style}/a.png')).toBe('/decks/d/art/anime/a.png');
+    // A path without a file after substitution stays as written (rendered as missing art).
+    expect((await loadDeck(lib(STYLED, files), 'd', { style: 'noir' })).resolveAsset('art/{style}/a.png')).toBe('art/noir/a.png');
+    expect(withStyle(lib(STYLED, files), anime, 'basic').template).toBe('t');
+
+    const byDefault = await loadDeck(lib(`${STYLED}defaultStyle: noir\n`, files), 'd');
+    expect(byDefault.style).toBe('noir');
+  });
+
+  it('rejects unknown styles and styles of decks without styles', async () => {
+    await expect(loadDeck(lib(STYLED, files), 'd', { style: 'nope' })).rejects.toThrow(
+      'decks/d/deck.yaml: styles: unknown style "nope" (styles: basic, anime, noir)',
+    );
+    await expect(loadDeck(lib('template: t\ncards:\n  - { id: a, name: A, text: x }\n'), 'd', { style: 'basic' })).rejects.toThrow(
+      'deck "d" has no styles',
+    );
+  });
+
+  it('validates every style against its own template and names the style', async () => {
+    const l = lib(STYLED, files);
+    const deck = await loadDeck(l, 'd');
+    const templates = await loadStyleTemplates(l, deck);
+    expect([...templates].map(([style, t]) => [style, t.id])).toEqual([
+      ['basic', 't'],
+      ['anime', 'plain'],
+      ['noir', 't'],
+    ]);
+    expect(validateDeck(l, deck, templates)).toEqual([
+      { path: '[anime] cards[0].text (a)', message: 'unknown field (template plain does not use it)' },
+      { path: '[noir] cards[0].art (a)', message: 'art not found: decks/d/art/noir/a.png' },
+    ]);
+    // One template checks the active style only.
+    expect(validateDeck(l, deck, templates.get('basic')!)).toEqual([]);
+    expect(validateDeck(l, deck, templates.get('anime')!)).toEqual([
+      { path: '[basic] cards[0].text (a)', message: 'unknown field (template plain does not use it)' },
+      { path: '[basic] template', message: 'deck uses template "t", validated against "plain"' },
+    ]);
+    await expect(loadDeckWithTemplate(l, 'd')).rejects.toThrow(/2 problems[\s\S]*\[anime\] cards\[0\]\.text[\s\S]*\[noir\] cards\[0\]\.art/);
+  });
+
+  it('leaves decks without styles as before ({style} is not replaced)', async () => {
+    const l = lib('template: t\nback: back-{style}.png\ncards:\n  - { id: a, name: A, text: x, art: "art/{style}/a.png" }\n', files);
+    const deck = await loadDeck(l, 'd');
+    expect([deck.style, deck.styles, deck.template, deck.back]).toEqual([null, [], 't', 'back-{style}.png']);
+    expect(deck.resolveAsset('art/a.png')).toBe('/decks/d/art/a.png');
+    expect(validateDeck(l, deck, await loadTemplate(l, 't'))).toEqual([
+      { path: 'cards[0].art (a)', message: 'art not found: decks/d/art/{style}/a.png' },
+    ]);
+  });
+});
+
 describe('repository library', () => {
   const repo = createNodeLibrary({ root: ROOT });
 
@@ -125,6 +222,16 @@ describe('repository library', () => {
   it('loads every public template and deck', async () => {
     for (const id of repo.templateIds()) await loadTemplate(repo, id);
     for (const id of repo.deckIds()) await loadDeckWithTemplate(repo, id);
+  });
+
+  it('loads the styled demo deck in every style', async () => {
+    const { deck } = await loadDeckWithTemplate(repo, 'demo-styles');
+    expect(deck.styles.map((s) => [s.id, s.label])).toEqual([
+      ['dzien', 'Dzień'],
+      ['noc', 'Noc'],
+    ]);
+    const noc = await loadDeck(repo, 'demo-styles', { style: 'noc' });
+    expect(noc.resolveAsset(String(noc.cards[0]!.art))).toMatch(/\/decks\/demo-styles\/art\/noc\/latarnia\.svg$/);
   });
 
   it('bundles OFL fonts with latin and latin-ext faces for every template font', async () => {

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 315">
+  <!-- Original demo art: a glowing paper lantern at night. -->
+  <rect width="530" height="315" fill="#11161b"/>
+  <circle cx="265" cy="160" r="150" fill="#ffd27a" opacity="0.15"/>
+  <path d="M265 20v40" stroke="#3b4a57" stroke-width="6"/>
+  <ellipse cx="265" cy="160" rx="90" ry="100" fill="#ffb347"/>
+  <path d="M215 75q-30 85 0 170M315 75q30 85 0 170M265 60v200" fill="none" stroke="#df7a45" stroke-width="5"/>
+  <rect x="235" y="52" width="60" height="16" fill="#3b4a57"/>
+  <rect x="235" y="252" width="60" height="16" fill="#3b4a57"/>
+</svg>

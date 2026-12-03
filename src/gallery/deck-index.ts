@@ -4,13 +4,17 @@
  * committed decks are listed; the private library is never part of the index.
  */
 import { CardForgeError } from '../errors.ts';
+import { deckStyles } from '../loader.ts';
 import { DeckSchema } from '../schema.ts';
 import { parseYamlWith } from '../yaml.ts';
 
 export interface DeckIndexEntry {
   id: string;
   name: string;
+  /** Template id (of the default style for a deck with styles). */
   template: string;
+  /** Styles (id and label) of a deck with `styles`; absent without. */
+  styles?: { id: string; label: string }[];
   /** Distinct cards in the deck. */
   cards: number;
   /** Physical copies (sum of `count`). */
@@ -29,10 +33,13 @@ export function buildDeckIndex(raw: Record<string, string>): DeckIndexEntry[] {
     const file = `decks/${id}/deck.yaml`;
     try {
       const def = parseYamlWith(file, text, DeckSchema);
+      const styles = deckStyles(def);
+      const main = styles.find((s) => s.id === def.defaultStyle) ?? styles[0];
       out.push({
         id,
         name: def.name ?? id,
-        template: def.template,
+        template: main?.template ?? def.template!,
+        ...(styles.length ? { styles: styles.map((s) => ({ id: s.id, label: s.label })) } : {}),
         cards: def.cards.length,
         copies: def.cards.reduce((n, c) => n + (c.count ?? 1), 0),
       });

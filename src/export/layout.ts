@@ -15,6 +15,37 @@ export function expandCounts(cards: readonly { id: string; count: number }[]): s
   return cards.flatMap((c) => Array<string>(c.count).fill(c.id));
 }
 
+/* ------------------------------------------------------------ deck styles */
+
+/**
+ * Styles one export run covers, from `--style`: `[null]` for a deck without styles (also
+ * with `--style all`), every style for `all`, else the requested style or the deck's active
+ * (default) style. Throws a RangeError for an unknown style or a style asked of a deck
+ * without styles.
+ */
+export function exportStyles(
+  requested: string | undefined,
+  deck: { id: string; style: string | null; styles: readonly { id: string }[] },
+): (string | null)[] {
+  const ids = deck.styles.map((s) => s.id);
+  if (!ids.length) {
+    if (requested === undefined || requested === 'all') return [null];
+    throw new RangeError(`deck ${deck.id} has no styles; drop --style ${requested}`);
+  }
+  if (requested === 'all') return ids;
+  const style = requested ?? deck.style ?? ids[0]!;
+  if (!ids.includes(style)) throw new RangeError(`deck ${deck.id} has no style "${style}" (styles: ${ids.join(', ')}, all)`);
+  return [style];
+}
+
+/**
+ * Output directory of one format (png, tts, pdf, snap): `<out>/<style>/<format>` for a deck
+ * with styles, `<out>/<format>` without. `out` is the deck's directory (default `out/<deck>`).
+ */
+export function formatDir(out: string, style: string | null, format: string): string {
+  return [out.replace(/\/+$/, ''), ...(style === null ? [] : [style]), format].join('/');
+}
+
 /* ------------------------------------------------------------ Tabletop Simulator */
 
 /** Tabletop Simulator deck sheets hold at most 10 x 7 images. */

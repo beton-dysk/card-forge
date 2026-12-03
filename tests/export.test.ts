@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CROP_MARK, expandCounts, pixelSize, printLayout, printPages, ttsSheets } from '../src/export/layout.ts';
+import { CROP_MARK, expandCounts, exportStyles, formatDir, pixelSize, printLayout, printPages, ttsSheets } from '../src/export/layout.ts';
 
 const POKER = { width: 63, height: 88, bleed: 3 };
 
@@ -78,5 +78,36 @@ describe('print layout', () => {
 
   it('paginates', () => {
     expect(printPages(Array(10).fill('a'), printLayout(POKER, 'A4', 0)).map((p) => p.cards.length)).toEqual([9, 1]);
+  });
+});
+
+describe('deck styles', () => {
+  const styled = { id: 'kebab', style: 'basic', styles: [{ id: 'basic' }, { id: 'neotokyo' }, { id: 'anime' }] };
+  const plain = { id: 'demo', style: null, styles: [] };
+
+  it('picks the styles of a run from --style', () => {
+    expect(exportStyles(undefined, styled)).toEqual(['basic']);
+    expect(exportStyles(undefined, { ...styled, style: 'anime' })).toEqual(['anime']);
+    expect(exportStyles('neotokyo', styled)).toEqual(['neotokyo']);
+    expect(exportStyles('all', styled)).toEqual(['basic', 'neotokyo', 'anime']);
+    expect(() => exportStyles('nope', styled)).toThrow('deck kebab has no style "nope" (styles: basic, neotokyo, anime, all)');
+  });
+
+  it('runs decks without styles once, and rejects a style id for them', () => {
+    expect(exportStyles(undefined, plain)).toEqual([null]);
+    expect(exportStyles('all', plain)).toEqual([null]);
+    expect(() => exportStyles('basic', plain)).toThrow('deck demo has no styles');
+  });
+
+  it('puts styled output under out/<deck>/<style>/<format>', () => {
+    expect(formatDir('out/kebab', 'neotokyo', 'png')).toBe('out/kebab/neotokyo/png');
+    expect(formatDir('/tmp/x/', 'anime', 'snap')).toBe('/tmp/x/anime/snap');
+    // Unchanged for decks without styles.
+    expect(formatDir('out/demo', null, 'tts')).toBe('out/demo/tts');
+    expect(exportStyles('all', styled).map((s) => formatDir('out/kebab', s, 'pdf'))).toEqual([
+      'out/kebab/basic/pdf',
+      'out/kebab/neotokyo/pdf',
+      'out/kebab/anime/pdf',
+    ]);
   });
 });
