@@ -194,3 +194,58 @@ export function printPages(cards: readonly string[], layout: PrintLayout): Print
   }
   return pages;
 }
+
+/* ------------------------------------------------------------ card backs */
+
+/** One card's back as the exporter sees it. */
+export interface BackUse {
+  /** The back as written (`{style}` replaced); null for the placeholder back. */
+  spec: string | null;
+  /** Identity of the rendered back: equal signatures render identically. */
+  signature: string;
+}
+
+/**
+ * Keys of distinct backs, one per entry: the template id or image file name (without
+ * extension) of the back, `placeholder` without one, with `-1`, `-2`, ... appended (in order
+ * of first appearance) when one base name covers several distinct backs (e.g. one back
+ * template showing each card's `age`).
+ */
+export function backKeys(uses: readonly BackUse[]): string[] {
+  const base = (spec: string | null) => {
+    if (spec === null) return 'placeholder';
+    const name = (spec.split(/[?#]/)[0]!.split('/').pop() ?? spec).replace(/\.[A-Za-z0-9]+$/, '');
+    return name.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'back';
+  };
+  const signatures = new Map<string, string[]>();
+  for (const u of uses) {
+    const b = base(u.spec);
+    const list = signatures.get(b) ?? [];
+    if (!list.includes(u.signature)) list.push(u.signature);
+    signatures.set(b, list);
+  }
+  return uses.map((u) => {
+    const b = base(u.spec);
+    const list = signatures.get(b)!;
+    return list.length === 1 ? b : `${b}-${list.indexOf(u.signature) + 1}`;
+  });
+}
+
+/** File stem of a back: `back` when the export has a single back, else `back-<key>`. */
+export function backFileStem(key: string, distinctBacks: number): string {
+  return distinctBacks === 1 ? 'back' : `back-${key}`;
+}
+
+/**
+ * Back pages for duplex printing, one per front page: every card's back sits where the
+ * card's front lands after a long-edge flip (mirrored left to right), with mirrored crop
+ * marks. `backOf` maps a card id to the cell id of its back.
+ */
+export function duplexBackPages(pages: readonly PrintPage[], layout: PrintLayout, backOf: (id: string) => string): PrintPage[] {
+  const { paper, cell } = layout;
+  const mirror = (x: number) => round(paper.width - x, 3);
+  return pages.map((page) => ({
+    cards: page.cards.map((c) => ({ id: backOf(c.id), x: round(paper.width - c.x - cell.width, 3), y: c.y })),
+    marks: page.marks.map((m) => ({ x1: mirror(m.x1), y1: m.y1, x2: mirror(m.x2), y2: m.y2 })),
+  }));
+}

@@ -4,8 +4,25 @@ import type { RenderReport } from '../render.ts';
 import type { RenderMode } from '../units.ts';
 import type { Line, PlacedCard } from './layout.ts';
 
-/** Cell id of the deck's back (card ids start with a letter, so this never collides). */
-export const BACK = '@back';
+/** Cell id prefix of a back, `@back:<key>` (card ids start with a letter, so these never collide). */
+export const BACK_PREFIX = '@back:';
+
+/** Cell id of the back with this key (DeckBack.key). */
+export const backCell = (key: string): string => BACK_PREFIX + key;
+
+export const isBackCell = (cell: string): boolean => cell.startsWith(BACK_PREFIX);
+
+/** One distinct back of a deck (in one style). */
+export interface DeckBack {
+  /** Unique key (see backKeys). */
+  key: string;
+  /** File name stem: `back` when the deck has a single back, else `back-<key>`. */
+  name: string;
+  /** `placeholder`: no back defined (exports draw a plain placeholder where one is required). */
+  kind: 'template' | 'image' | 'placeholder';
+  /** The back as written (`{style}` replaced); null for the placeholder. */
+  spec: string | null;
+}
 
 export interface DeckInfo {
   id: string;
@@ -20,15 +37,16 @@ export interface DeckInfo {
   lang: string;
   size: { width: number; height: number };
   bleed: number;
-  cards: { id: string; count: number }[];
-  /** How the deck defines its back; `null` = no back (exports draw a plain placeholder where one is required). */
-  back: 'template' | 'image' | null;
+  /** Cards with the key of their back (DeckBack.key). */
+  cards: { id: string; count: number; back: string }[];
+  /** Distinct backs in order of first use; a back template showing card fields gives one per distinct value. */
+  backs: DeckBack[];
   /** validateDeck problems, formatted. */
   problems: string[];
 }
 
 export interface GridSpec {
-  /** Card id, BACK, or null for an empty slot; row-major. */
+  /** Card id, a back cell (backCell), or null for an empty slot; row-major. */
   cells: (string | null)[];
   columns: number;
   /** Slot size in CSS px. */
@@ -46,7 +64,7 @@ export interface GridSpec {
 
 export interface CellReport {
   cell: string;
-  /** Null for the back when it is an image or the placeholder. */
+  /** Null for a back that is an image or the placeholder. */
   report: RenderReport | null;
 }
 

@@ -91,6 +91,7 @@ export const BASE_CSS = /* css */ `
 }
 .cf-row { display: flex; align-items: center; }
 .cf-row-item { position: relative; flex: none; }
+.cf-row-plate { position: absolute; box-sizing: border-box; }
 
 /* debug mode */
 .cf-debug-layer { position: absolute; inset: 0; pointer-events: none; }

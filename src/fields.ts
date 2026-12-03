@@ -1,9 +1,16 @@
 /** Which card fields a template uses, and how card data is checked against them. */
-import type { CardData, Layer, RowLayer } from './schema.ts';
-import { RESERVED_CARD_KEYS } from './schema.ts';
+import type { Box, CardData, Layer, RowLayer } from './schema.ts';
+import { RESERVED_CARD_KEYS, SRC_PLACEHOLDER_RE, srcPlaceholders } from './schema.ts';
 import { markupIcons } from './markup.ts';
 
-export type FieldKind = 'text' | 'markup' | 'image' | 'icon' | 'value' | 'list' | 'flag';
+/**
+ * How a layer uses a field. `path`: a `{field}` placeholder in an image `src`; `preset`: a
+ * template `varsBy` field (never required).
+ */
+export type FieldKind = 'text' | 'markup' | 'image' | 'icon' | 'value' | 'list' | 'flag' | 'path' | 'preset';
+
+/** Template `varsBy`: field -> field value -> vars. */
+export type VarsBy = Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, string>>>>>>;
 
 export interface FieldUsage {
   kinds: Set<FieldKind>;
@@ -11,15 +18,16 @@ export interface FieldUsage {
   required: boolean;
 }
 
-export function templateFields(layers: readonly Layer[]): Map<string, FieldUsage> {
+export function templateFields(layers: readonly Layer[], varsBy: VarsBy = {}): Map<string, FieldUsage> {
   const fields = new Map<string, FieldUsage>();
-  const use = (name: string | undefined, kind: FieldKind, layer: Layer) => {
+  const use = (name: string | undefined, kind: FieldKind, layer: Layer | null) => {
     if (name === undefined) return;
     const u = fields.get(name) ?? { kinds: new Set<FieldKind>(), required: false };
     u.kinds.add(kind);
-    if (kind !== 'flag' && !layer.optional && layer.when === undefined) u.required = true;
+    if (layer && kind !== 'flag' && !layer.optional && layer.when === undefined) u.required = true;
     fields.set(name, u);
   };
+  for (const name of Object.keys(varsBy)) use(name, 'preset', null);
   for (const layer of layers) {
     use(layer.when, 'flag', layer);
     switch (layer.type) {
@@ -43,10 +51,51 @@ export function templateFields(layers: readonly Layer[]): Map<string, FieldUsage
         use(layer.field, 'list', layer);
         break;
       case 'image':
+        for (const name of srcPlaceholders(layer.src)) use(name, 'path', layer);
         break;
     }
   }
   return fields;
+}
+
+/**
+ * Replaces `{field}` placeholders in an image `src` with card values. `missing` lists the
+ * placeholder fields without a usable value (absent, empty, a list or containing `/`).
+ */
+export function resolveSrc(src: string, card: CardData): { src: string; missing: string[] } {
+  const missing: string[] = [];
+  const out = src.replace(SRC_PLACEHOLDER_RE, (_, name: string) => {
+    const value = card[name];
+    if (!isPresent(value) || (typeof value !== 'string' && typeof value !== 'number') || String(value).includes('/')) {
+      if (!missing.includes(name)) missing.push(name);
+      return '';
+    }
+    return String(value);
+  });
+  return { src: out, missing };
+}
+
+/**
+ * Vars chosen by the card's field values through the template's `varsBy`, applied in
+ * `varsBy` order (a later field wins). A value without a preset adds a warning; an absent
+ * field adds nothing. Card vars go on top of these (template vars < presets < card vars).
+ */
+export function presetVars(varsBy: VarsBy, card: CardData): { vars: Record<string, string>; warnings: string[] } {
+  const vars: Record<string, string> = {};
+  const warnings: string[] = [];
+  for (const [field, presets] of Object.entries(varsBy)) {
+    const value = card[field];
+    if (!isPresent(value)) continue;
+    const key = typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : null;
+    const preset = key === null ? undefined : Object.hasOwn(presets, key) ? presets[key] : undefined;
+    if (!preset) {
+      const label = key === null ? 'a list' : `"${key}"`;
+      warnings.push(`varsBy.${field}: no preset for ${label} (presets: ${Object.keys(presets).join(', ') || 'none'}); template vars used`);
+      continue;
+    }
+    Object.assign(vars, preset);
+  }
+  return { vars, warnings };
 }
 
 /** Missing means: absent, null, empty string, false or an empty list. 0 counts as present. */
@@ -79,6 +128,29 @@ export function rowEntries(value: unknown, layer: Pick<RowLayer, 'icon'>): RowEn
   });
 }
 
+/**
+ * Where a row's plate goes, relative to the layer box (mm): the items actually present
+ * (`count`), laid out like the row's flexbox (`align` along the main axis, centred across
+ * it, overflowing the box the same way), grown by the plate padding. Null for an empty row
+ * or a row without a plate.
+ */
+export function rowPlateBox(layer: Pick<RowLayer, 'box' | 'itemSize' | 'gap' | 'align' | 'direction' | 'plate'>, count: number): Box | null {
+  if (!layer.plate || count < 1) return null;
+  const horizontal = layer.direction === 'horizontal';
+  const [, , w, h] = layer.box;
+  const main = horizontal ? w : h;
+  const cross = horizontal ? h : w;
+  const size = layer.itemSize ?? cross;
+  const length = count * size + (count - 1) * layer.gap;
+  const start = layer.align === 'start' ? 0 : layer.align === 'end' ? main - length : (main - length) / 2;
+  const across = (cross - size) / 2;
+  const p = layer.plate.padding;
+  const r = (n: number) => Math.round(n * 1e4) / 1e4;
+  const along = [r(start - p), r(length + 2 * p)] as const;
+  const side = [r(across - p), r(size + 2 * p)] as const;
+  return horizontal ? [along[0], side[0], along[1], side[1]] : [side[0], along[0], side[1], along[1]];
+}
+
 export interface CardCheck {
   missingFields: string[];
   unknownFields: string[];
@@ -90,8 +162,15 @@ export interface CardCheck {
 
 const ICON_NAME = /^[a-z][a-z0-9_-]*$/;
 
-export function checkCard(layers: readonly Layer[], card: CardData): CardCheck {
-  const fields = templateFields(layers);
+export interface CheckCardOptions {
+  /** The template's `varsBy` (its fields count as used, never as required). */
+  varsBy?: VarsBy;
+  /** Do not report fields the template does not use (a back template sees the whole card). */
+  ignoreUnknown?: boolean;
+}
+
+export function checkCard(layers: readonly Layer[], card: CardData, opts: CheckCardOptions = {}): CardCheck {
+  const fields = templateFields(layers, opts.varsBy);
   const missingFields: string[] = [];
   const unknownFields: string[] = [];
   const invalidFields: { field: string; message: string }[] = [];
@@ -135,13 +214,18 @@ export function checkCard(layers: readonly Layer[], card: CardData): CardCheck {
           }
           break;
         }
+        case 'path':
+          if (typeof value !== 'string' && typeof value !== 'number') bad('must be text or a number (used in an image path)');
+          else if (String(value).includes('/')) bad('must not contain "/" (used in an image path)');
+          break;
         case 'flag':
+        case 'preset':
           break;
       }
     }
   }
 
-  for (const key of Object.keys(card)) {
+  for (const key of opts.ignoreUnknown ? [] : Object.keys(card)) {
     if ((RESERVED_CARD_KEYS as readonly string[]).includes(key)) continue;
     if (!fields.has(key)) unknownFields.push(key);
   }

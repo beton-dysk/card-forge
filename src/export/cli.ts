@@ -15,8 +15,20 @@ import { parseArgs } from 'node:util';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from 'vite';
 import { modeGeometry, type RenderMode } from '../units.ts';
-import { CROP_MARK, expandCounts, exportStyles, formatDir, PAPER, pixelSize, printLayout, printPages, ttsSheets, type Paper } from './layout.ts';
-import { BACK, type CellReport, type DeckInfo, type GridSpec, type PrintSpec } from './protocol.ts';
+import {
+  CROP_MARK,
+  duplexBackPages,
+  expandCounts,
+  exportStyles,
+  formatDir,
+  PAPER,
+  pixelSize,
+  printLayout,
+  printPages,
+  ttsSheets,
+  type Paper,
+} from './layout.ts';
+import { backCell, BACK_PREFIX, isBackCell, type CellReport, type DeckBack, type DeckInfo, type GridSpec, type PrintSpec } from './protocol.ts';
 
 const ROOT = resolve(import.meta.dirname, '../..');
 
@@ -28,8 +40,8 @@ class ExportFailed extends Error {}
 
 const USAGE = `usage:
   npm run export -- --deck <id> --format png|tts|pdf [--style <id>|all] [--dpi 300] [--mode trim|bleed]
-                    [--max-width 4096] [--paper A4|Letter] [--bleed] [--allow-warnings] [--out dir]
-  npm run snap   -- --deck <id> [--style <id>|all] [--card <id>|back] [--mode trim|bleed|debug] [--width px] [--out dir]`;
+                    [--max-width 4096] [--paper A4|Letter] [--bleed] [--backs] [--allow-warnings] [--out dir]
+  npm run snap   -- --deck <id> [--style <id>|all] [--card <id>|back|back-<key>] [--mode trim|bleed|debug] [--width px] [--out dir]`;
 
 function num(value: string | undefined, name: string, fallback: number, min: number, max: number): number {
   if (value === undefined) return fallback;
@@ -114,12 +126,22 @@ async function shoot(page: Page, spec: GridSpec, file: string): Promise<CellRepo
 
 /* ------------------------------------------------------------------ reports */
 
+/** Backs that are drawn from a definition (template or image), not the placeholder. */
+const definedBacks = (info: DeckInfo): DeckBack[] => info.backs.filter((b) => b.kind !== 'placeholder');
+
+/** Name of a cell in messages: the card id, or the back's file stem. */
+function cellName(info: DeckInfo, cell: string): string {
+  if (!isBackCell(cell)) return cell;
+  const key = cell.slice(BACK_PREFIX.length);
+  return info.backs.find((b) => b.key === key)?.name ?? 'back';
+}
+
 /** Problems that fail an export: overflowing text, missing fields, missing icons. */
-function problemsOf(reports: CellReport[]): string[] {
+function problemsOf(info: DeckInfo, reports: CellReport[]): string[] {
   const out: string[] = [];
   for (const { cell, report } of reports) {
     if (!report) continue;
-    const name = cell === BACK ? 'back' : cell;
+    const name = cellName(info, cell);
     for (const o of report.overflows) out.push(`${name}: text in "${o.layer}" does not fit`);
     if (report.missingFields.length) out.push(`${name}: missing fields: ${report.missingFields.join(', ')}`);
     if (report.missingIcons.length) out.push(`${name}: missing icons: ${report.missingIcons.join(', ')}`);
@@ -130,14 +152,14 @@ function problemsOf(reports: CellReport[]): string[] {
 function warningsOf(info: DeckInfo, reports: CellReport[]): string[] {
   const out = new Set(info.problems);
   for (const { cell, report } of reports) {
-    for (const w of report?.warnings ?? []) out.add(`${cell === BACK ? 'back' : cell}: ${w}`);
+    for (const w of report?.warnings ?? []) out.add(`${cellName(info, cell)}: ${w}`);
   }
   return [...out];
 }
 
-/** Renders every distinct card (and the back) once and checks the reports. Throws unless allowed. */
+/** Renders every distinct card (and back) once and checks the reports. Throws unless allowed. */
 async function preflight(page: Page, info: DeckInfo, allowWarnings: boolean): Promise<void> {
-  const cells = [...info.cards.map((c) => c.id), ...(info.back ? [BACK] : [])];
+  const cells = [...info.cards.map((c) => c.id), ...definedBacks(info).map((b) => backCell(b.key))];
   const width = 240;
   const geo = modeGeometry({ ...info.size, bleed: info.bleed }, 'trim');
   const { reports } = await page.evaluate((s) => window.cfExport.grid(s), {
@@ -150,7 +172,7 @@ async function preflight(page: Page, info: DeckInfo, allowWarnings: boolean): Pr
   // validateDeck problems already name the style; render problems get it here.
   const tag = info.style === null ? '' : `[${info.style}] `;
   for (const w of warningsOf(info, reports)) console.warn(`warning: ${w.startsWith('decks/') ? w : tag + w}`);
-  const problems = problemsOf(reports);
+  const problems = problemsOf(info, reports);
   if (!problems.length) return;
   for (const p of problems) console.error(`${allowWarnings ? 'warning' : 'error'}: ${tag}${p}`);
   if (!allowWarnings) {
@@ -174,7 +196,10 @@ function writeJson(file: string, data: unknown): void {
 const rel = (file: string) => relative(process.cwd(), file) || '.';
 
 async function exportPng(page: Page, info: DeckInfo, out: string, dpi: number, mode: 'trim' | 'bleed'): Promise<void> {
-  if (info.back && info.cards.some((c) => c.id === 'back')) throw new UsageError('card id "back" collides with back.png');
+  const backs = definedBacks(info);
+  for (const b of backs) {
+    if (info.cards.some((c) => c.id === b.name)) throw new UsageError(`card id "${b.name}" collides with ${b.name}.png`);
+  }
   const dir = formatDir(out, info.style, 'png');
   freshDir(dir);
   const size = pixelSize({ ...info.size, bleed: info.bleed }, mode, dpi);
@@ -182,7 +207,8 @@ async function exportPng(page: Page, info: DeckInfo, out: string, dpi: number, m
   for (const card of info.cards) {
     await shoot(page, { ...base, cells: [card.id] }, join(dir, `${card.id}.png`));
   }
-  if (info.back) await shoot(page, { ...base, cells: [BACK] }, join(dir, 'back.png'));
+  for (const b of backs) await shoot(page, { ...base, cells: [backCell(b.key)] }, join(dir, `${b.name}.png`));
+  const fileOf = new Map(backs.map((b) => [b.key, `${b.name}.png`]));
   writeJson(join(dir, 'manifest.json'), {
     deck: info.id,
     ...(info.style === null ? {} : { style: info.style }),
@@ -192,11 +218,18 @@ async function exportPng(page: Page, info: DeckInfo, out: string, dpi: number, m
     dpi,
     width: size.width,
     height: size.height,
-    cards: info.cards.map((c) => ({ id: c.id, file: `${c.id}.png`, count: c.count })),
-    back: info.back ? 'back.png' : null,
+    cards: info.cards.map((c) => ({ id: c.id, file: `${c.id}.png`, count: c.count, back: fileOf.get(c.back) ?? null })),
+    back: backs.length === 1 ? `${backs[0]!.name}.png` : null,
+    backs: backs.map((b) => ({
+      file: `${b.name}.png`,
+      kind: b.kind,
+      source: b.spec,
+      cards: info.cards.filter((c) => c.back === b.key).map((c) => c.id),
+    })),
     counts: { designs: info.cards.length, total: info.cards.reduce((n, c) => n + c.count, 0) },
   });
-  console.log(`${rel(dir)}: ${info.cards.length} cards${info.back ? ' + back' : ''}, ${size.width} x ${size.height} px (${mode}, ${dpi} DPI)`);
+  const backNote = backs.length === 0 ? '' : backs.length === 1 ? ' + back' : ` + ${backs.length} backs`;
+  console.log(`${rel(dir)}: ${info.cards.length} cards${backNote}, ${size.width} x ${size.height} px (${mode}, ${dpi} DPI)`);
 }
 
 async function exportTts(page: Page, info: DeckInfo, out: string, dpi: number, maxWidth: number): Promise<void> {
@@ -204,44 +237,71 @@ async function exportTts(page: Page, info: DeckInfo, out: string, dpi: number, m
   freshDir(dir);
   const geo = { ...info.size, bleed: info.bleed };
   const trim = pixelSize(geo, 'trim', dpi);
-  const sheets = ttsSheets(expandCounts(info.cards), { size: info.size, maxWidth, maxCardWidth: trim.width });
-  const written = [];
-  for (const [i, sheet] of sheets.entries()) {
-    const cells: (string | null)[] = Array<string | null>(sheet.columns * sheet.rows).fill(null);
-    sheet.cards.forEach((id, j) => (cells[j] = id));
-    cells[cells.length - 1] = BACK;
-    const file = `sheet-${i + 1}.png`;
-    await shoot(
-      page,
-      { cells, columns: sheet.columns, cellWidth: sheet.cardWidth, cellHeight: sheet.cardHeight, mode: 'trim', square: true },
-      join(dir, file),
-    );
-    written.push({
-      file,
-      columns: sheet.columns,
-      rows: sheet.rows,
-      cards: sheet.cards.length,
-      ids: sheet.cards,
-      width: sheet.columns * sheet.cardWidth,
-      height: sheet.rows * sheet.cardHeight,
-    });
+  // One set of sheets per distinct back: the hidden slot of a sheet shows its cards' back.
+  const groups = info.backs
+    .map((back) => ({ back, cards: expandCounts(info.cards.filter((c) => c.back === back.key)) }))
+    .filter((g) => g.cards.length > 0);
+  const written: { file: string; back: string; columns: number; rows: number; cards: number; ids: string[]; cardWidth: number; width: number; height: number }[] = [];
+  for (const { back, cards } of groups) {
+    const backFile = `${back.name}.png`;
+    for (const sheet of ttsSheets(cards, { size: info.size, maxWidth, maxCardWidth: trim.width })) {
+      const cells: (string | null)[] = Array<string | null>(sheet.columns * sheet.rows).fill(null);
+      sheet.cards.forEach((id, j) => (cells[j] = id));
+      cells[cells.length - 1] = backCell(back.key);
+      const file = `sheet-${written.length + 1}.png`;
+      await shoot(
+        page,
+        { cells, columns: sheet.columns, cellWidth: sheet.cardWidth, cellHeight: sheet.cardHeight, mode: 'trim', square: true },
+        join(dir, file),
+      );
+      written.push({
+        file,
+        back: backFile,
+        columns: sheet.columns,
+        rows: sheet.rows,
+        cards: sheet.cards.length,
+        ids: sheet.cards,
+        cardWidth: sheet.cardWidth,
+        width: sheet.columns * sheet.cardWidth,
+        height: sheet.rows * sheet.cardHeight,
+      });
+    }
+    const spec: GridSpec = { cells: [backCell(back.key)], columns: 1, cellWidth: trim.width, cellHeight: trim.height, mode: 'trim', square: true };
+    await shoot(page, spec, join(dir, backFile));
   }
-  await shoot(page, { cells: [BACK], columns: 1, cellWidth: trim.width, cellHeight: trim.height, mode: 'trim', square: true }, join(dir, 'back.png'));
-  writeJson(join(dir, 'tts.json'), { deck: info.id, ...(info.style === null ? {} : { style: info.style }), back: 'back.png', hiddenSlot: 'last', sheets: written });
+  writeJson(join(dir, 'tts.json'), {
+    deck: info.id,
+    ...(info.style === null ? {} : { style: info.style }),
+    back: groups.length === 1 ? `${groups[0]!.back.name}.png` : null,
+    backs: groups.map((g) => `${g.back.name}.png`),
+    hiddenSlot: 'last',
+    sheets: written,
+  });
   const total = written.reduce((n, s) => n + s.cards, 0);
-  console.log(`${rel(dir)}: ${written.length} sheet(s), ${total} cards, ${sheets[0]?.cardWidth ?? 0} px per card${info.back ? '' : ' (no back defined: placeholder back)'}`);
+  const placeholder = groups.some((g) => g.back.kind === 'placeholder') ? ' (no back defined: placeholder back)' : '';
+  const backNote = groups.length > 1 ? `, ${groups.length} backs` : '';
+  console.log(`${rel(dir)}: ${written.length} sheet(s), ${total} cards${backNote}, ${written[0]?.cardWidth ?? 0} px per card${placeholder}`);
 }
 
-async function exportPdf(page: Page, info: DeckInfo, out: string, paper: Paper, bleed: boolean): Promise<void> {
+async function exportPdf(page: Page, info: DeckInfo, out: string, paper: Paper, bleed: boolean, backs: boolean): Promise<void> {
   const dir = formatDir(out, info.style, 'pdf');
   mkdirSync(dir, { recursive: true });
   const layout = printLayout(info.size, paper, bleed ? info.bleed : 0);
-  const pages = printPages(expandCounts(info.cards), layout);
+  const fronts = printPages(expandCounts(info.cards), layout);
+  let pages = fronts;
+  if (backs) {
+    // Duplex: every front page is followed by its back page, mirrored for a long-edge flip.
+    const backOf = new Map(info.cards.map((c) => [c.id, backCell(c.back)]));
+    const backPages = duplexBackPages(fronts, layout, (id) => backOf.get(id)!);
+    pages = fronts.flatMap((front, i) => [front, backPages[i]!]);
+  }
   const spec: PrintSpec = { paper: layout.paper, cell: layout.cell, mode: bleed ? 'bleed' : 'trim', pages, markStroke: CROP_MARK.stroke };
   await page.evaluate((s) => window.cfExport.print(s), spec);
-  const file = join(dir, `${info.id}${info.style === null ? '' : `-${info.style}`}-${paper}${bleed ? '-bleed' : ''}.pdf`);
+  const name = `${info.id}${info.style === null ? '' : `-${info.style}`}-${paper}${bleed ? '-bleed' : ''}${backs ? '-duplex' : ''}`;
+  const file = join(dir, `${name}.pdf`);
   await page.pdf({ path: file, preferCSSPageSize: true, printBackground: true });
-  console.log(`${rel(file)}: ${pages.length} page(s), ${layout.columns} x ${layout.rows} cards per page${bleed ? ' with bleed' : ''}`);
+  const note = backs ? ', every front page followed by its back page (duplex, flip on the long edge)' : '';
+  console.log(`${rel(file)}: ${pages.length} page(s), ${layout.columns} x ${layout.rows} cards per page${bleed ? ' with bleed' : ''}${note}`);
 }
 
 async function snap(page: Page, info: DeckInfo, out: string, card: string | undefined, mode: RenderMode, width: number | undefined): Promise<void> {
@@ -253,21 +313,25 @@ async function snap(page: Page, info: DeckInfo, out: string, card: string | unde
   let spec: GridSpec;
   let file: string;
   if (card) {
-    const cell = card === 'back' && !info.cards.some((c) => c.id === 'back') ? BACK : card;
-    if (cell !== BACK && !info.cards.some((c) => c.id === cell)) {
-      throw new UsageError(`deck ${info.id} has no card "${card}" (cards: ${info.cards.map((c) => c.id).join(', ')}, back)`);
+    const isCard = info.cards.some((c) => c.id === card);
+    // `back` names the only back, or the first one of a deck with several.
+    const back = isCard ? undefined : (info.backs.find((b) => b.name === card) ?? (card === 'back' ? info.backs[0] : undefined));
+    if (!isCard && !back) {
+      const names = [...info.cards.map((c) => c.id), ...info.backs.map((b) => b.name)];
+      throw new UsageError(`deck ${info.id} has no card "${card}" (cards: ${names.join(', ')})`);
     }
+    const cell = back ? backCell(back.key) : card;
     spec = { cells: [cell], columns: 1, cellWidth, cellHeight, mode };
     file = join(dir, `${card}-${mode}.png`);
   } else {
-    const cells = [...info.cards.map((c) => c.id), ...(info.back ? [BACK] : [])];
+    const cells = [...info.cards.map((c) => c.id), ...definedBacks(info).map((b) => backCell(b.key))];
     const columns = Math.min(cells.length, Math.max(1, Math.floor(2400 / (cellWidth + 16))));
     spec = { cells, columns, cellWidth, cellHeight, mode, gap: 16, padding: 16, background: '#eceae4', labels: true };
     file = join(dir, `contact-${mode}.png`);
   }
   const reports = await shoot(page, spec, file);
   for (const w of warningsOf(info, reports)) console.warn(`warning: ${w}`);
-  for (const p of problemsOf(reports)) console.warn(`problem: ${p}`);
+  for (const p of problemsOf(info, reports)) console.warn(`problem: ${p}`);
   console.log(rel(file));
 }
 
@@ -288,6 +352,7 @@ async function main(argv: string[]): Promise<number> {
       'max-width': { type: 'string' },
       paper: { type: 'string' },
       bleed: { type: 'boolean', default: false },
+      backs: { type: 'boolean', default: false },
       'allow-warnings': { type: 'boolean', default: false },
       card: { type: 'string' },
       width: { type: 'string' },
@@ -327,7 +392,7 @@ async function main(argv: string[]): Promise<number> {
             })()
           : (() => {
               const paper = oneOf(values.paper, 'paper', Object.keys(PAPER) as Paper[], 'A4');
-              return (page: Page, info: DeckInfo) => exportPdf(page, info, out, paper, values.bleed);
+              return (page: Page, info: DeckInfo) => exportPdf(page, info, out, paper, values.bleed, values.backs);
             })();
     check = (page, info) => preflight(page, info, allow);
     run = exporter;
