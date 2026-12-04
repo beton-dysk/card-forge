@@ -1,3 +1,8 @@
+# Host data lives under one root, CF_DATA_ROOT (default /share/Container/stacks/ops/${APP_NAME}/data):
+#   ${CF_DATA_ROOT}/public  runtime published library (gallery: read-only, studio: read-write)
+#   ${CF_DATA_ROOT}/studio  studio workspace (studio only)
+# Moving the data elsewhere means setting CF_DATA_ROOT in .env (docs/studio.md). Both folders
+# must exist and belong to 1000:100 before the first start.
 services:
   app:
     # Built by GitHub Actions (.github/workflows/deploy.yml, preview.yml); the NAS only pulls.
@@ -10,7 +15,7 @@ services:
       - .env
     volumes:
       # Runtime published library (decks served publicly but never committed; docs/design.md, section 10).
-      - /share/Container/stacks/ops/${APP_NAME}/data/public:/usr/share/nginx/html/published:ro
+      - ${CF_DATA_ROOT:-/share/Container/stacks/ops/${APP_NAME}/data}/public:/usr/share/nginx/html/published:ro
     networks:
       - infra_network
     labels:
@@ -20,6 +25,42 @@ services:
       - "traefik.http.services.${APP_NAME}.loadbalancer.server.port=${APP_PORT:-80}"
       - "tsdproxy.enable=true"
       - "tsdproxy.name=${APP_NAME}"
+      - "tsdproxy.target=traefik"
+      - "tsdproxy.container_port=80"
+
+  # Password-protected editor under /studio on the same host names (docs/studio.md).
+  studio:
+    image: ghcr.io/beton-dysk/card-forge-studio:${IMAGE_TAG:-latest}
+    pull_policy: always
+    container_name: ${APP_NAME}-studio
+    restart: unless-stopped
+    user: "1000:100"
+    init: true
+    # Node + lazily started Chromium (closed after 5 min idle).
+    mem_limit: 1536m
+    shm_size: 256m
+    env_file:
+      - .env
+    environment:
+      CF_STUDIO_DIR: /data/studio
+      CF_PUBLISHED_DIR: /data/published
+      STUDIO_PORT: "8080"
+    volumes:
+      - ${CF_DATA_ROOT:-/share/Container/stacks/ops/${APP_NAME}/data}/studio:/data/studio
+      - ${CF_DATA_ROOT:-/share/Container/stacks/ops/${APP_NAME}/data}/public:/data/published
+    networks:
+      - infra_network
+    labels:
+      - "traefik.enable=true"
+      # Only /studio and /studio/...; the priority beats the gallery router, which keeps everything else.
+      - "traefik.http.routers.${APP_NAME}-studio.rule=(Host(`${APP_NAME}.${DOMAIN}`) || Host(`${APP_NAME}.${TAIL_ID}.ts.net`) || Host(`${APP_NAME}-studio.${TAIL_ID}.ts.net`)) && (Path(`/studio`) || PathPrefix(`/studio/`))"
+      - "traefik.http.routers.${APP_NAME}-studio.entrypoints=web"
+      - "traefik.http.routers.${APP_NAME}-studio.priority=1000"
+      - "traefik.http.routers.${APP_NAME}-studio.service=${APP_NAME}-studio"
+      - "traefik.http.services.${APP_NAME}-studio.loadbalancer.server.port=8080"
+      # Own tailnet name (the label standard); the gallery's name already reaches /studio through Traefik.
+      - "tsdproxy.enable=true"
+      - "tsdproxy.name=${APP_NAME}-studio"
       - "tsdproxy.target=traefik"
       - "tsdproxy.container_port=80"
 

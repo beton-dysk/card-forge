@@ -40,7 +40,8 @@ jobs:
             echo "hook=" >> "$GITHUB_OUTPUT"
           fi
 
-      # The NAS never builds: push the PR image as ghcr.io/beton-dysk/card-forge:pr-<N>.
+      # The NAS never builds: push the PR images as ghcr.io/beton-dysk/card-forge:pr-<N> and
+      # ghcr.io/beton-dysk/card-forge-studio:pr-<N>.
       - uses: actions/checkout@v4
         if: steps.decide.outputs.hook == 'deploy-preview'
 
@@ -58,13 +59,27 @@ jobs:
         if: steps.decide.outputs.hook == 'deploy-preview'
         with:
           context: .
+          file: Dockerfile
           push: true
           tags: ghcr.io/beton-dysk/card-forge:pr-${{ github.event.pull_request.number }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=Dockerfile
+          cache-to: type=gha,mode=max,scope=Dockerfile
+
+      - uses: docker/build-push-action@v6
+        if: steps.decide.outputs.hook == 'deploy-preview'
+        with:
+          context: .
+          file: Dockerfile.studio
+          push: true
+          tags: ghcr.io/beton-dysk/card-forge-studio:pr-${{ github.event.pull_request.number }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
+          cache-from: type=gha,scope=Dockerfile.studio
+          cache-to: type=gha,mode=max,scope=Dockerfile.studio
 
       - name: Pack PREVIEW_* secrets (prefix stripped) and IMAGE_TAG
         id: pack
@@ -78,7 +93,7 @@ jobs:
           data = json.loads(os.environ["ALL_SECRETS"])
           prefix = "PREVIEW_"
           lines = [f"{k[len(prefix):]}={v}" for k, v in data.items() if k.startswith(prefix) and v is not None]
-          # docker-compose.yml pulls ghcr.io/beton-dysk/card-forge:${IMAGE_TAG:-latest}.
+          # docker-compose.yml pulls both images (card-forge, card-forge-studio) as :${IMAGE_TAG:-latest}.
           lines.append(f"IMAGE_TAG=pr-{os.environ['PR']}")
           b64 = base64.b64encode("\n".join(lines).encode()).decode()
           # Mask the encoded value too; GitHub only masks exact secret values.

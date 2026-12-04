@@ -1,0 +1,246 @@
+/**
+ * The studio workspace (CF_STUDIO_DIR): a card library (templates/, decks/, icons/) plus
+ * uploads/ (reference pictures, always private).
+ *
+ * Every write and delete first snapshots the previous state into
+ * `.history/<stamp>/` (`change.json` plus the old content as `previous`), so the last
+ * change can be undone (repeatedly, newest first). Writes are atomic (temporary file +
+ * rename) and serialised.
+ */
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import {
+  checkPath,
+  LIBRARY_WORKSPACE_DIRS,
+  resolvePath,
+  sizeLimit,
+  StudioError,
+  WORKSPACE_DIRS,
+  type CheckedPath,
+} from './paths.ts';
+
+export interface WorkspaceFile {
+  /** Relative path, e.g. decks/my-deck/deck.yaml. */
+  path: string;
+  size: number;
+  /** Modification time, seconds since the epoch (like `stat -c %Y`). */
+  mtime: number;
+}
+
+/** The published-library index format (docker/published-index.sh). */
+export interface LibraryIndex {
+  generated: number;
+  files: WorkspaceFile[];
+}
+
+export type ChangeAction = 'create' | 'update' | 'delete';
+
+export interface HistoryEntry {
+  /** Snapshot directory name under .history/ (sortable: newest last). */
+  id: string;
+  path: string;
+  action: ChangeAction;
+  /** ISO time of the change. */
+  at: string;
+}
+
+export interface WorkspaceLimits {
+  maxTextBytes: number;
+  maxUploadBytes: number;
+  /** Snapshots kept in .history/ (oldest are pruned). */
+  maxHistory?: number;
+}
+
+export const HISTORY_DIR = '.history';
+
+const formatSize = (n: number) => (n >= 1024 * 1024 ? `${Math.round(n / 1024 / 1024)} MB` : `${Math.ceil(n / 1024)} KB`);
+
+let stampCounter = 0;
+
+/** Sortable snapshot id: UTC time with milliseconds plus a counter. */
+function stamp(now: Date): string {
+  stampCounter = (stampCounter + 1) % 1_000_000;
+  return `${now.toISOString().replace(/[-:]/g, '').replace('.', '-')}-${String(stampCounter).padStart(6, '0')}`;
+}
+
+export class Workspace {
+  readonly root: string;
+  readonly limits: Required<WorkspaceLimits>;
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly clock: () => Date;
+
+  constructor(root: string, limits: WorkspaceLimits, clock: () => Date = () => new Date()) {
+    this.root = root;
+    this.limits = { maxHistory: 200, ...limits };
+    this.clock = clock;
+  }
+
+  /** Creates the workspace directories (owned by the server's user, 1000:100 in the container). */
+  async init(): Promise<void> {
+    for (const dir of [...WORKSPACE_DIRS, HISTORY_DIR]) await mkdir(join(this.root, dir), { recursive: true });
+  }
+
+  /** Runs `fn` after every earlier mutation finished. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Regular files under the given top-level directories; hidden names and symlinks are skipped. */
+  async list(dirs: readonly string[] = WORKSPACE_DIRS): Promise<WorkspaceFile[]> {
+    const out: WorkspaceFile[] = [];
+    const walk = async (rel: string): Promise<void> => {
+      let names: string[];
+      try {
+        names = await readdir(join(this.root, rel));
+      } catch {
+        return;
+      }
+      for (const name of names.sort()) {
+        if (name.startsWith('.') || /[\u0000-\u001f\u007f\\]/.test(name)) continue;
+        const childRel = `${rel}/${name}`;
+        const info = await lstat(join(this.root, childRel)).catch(() => null);
+        if (!info || info.isSymbolicLink()) continue;
+        if (info.isDirectory()) await walk(childRel);
+        else if (info.isFile()) out.push({ path: childRel, size: info.size, mtime: Math.floor(info.mtimeMs / 1000) });
+      }
+    };
+    for (const dir of dirs) {
+      const info = await lstat(join(this.root, dir)).catch(() => null);
+      if (info?.isDirectory()) await walk(dir);
+    }
+    return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /** index.json in the format of docker/published-index.sh (library directories only, never uploads/). */
+  async index(): Promise<LibraryIndex> {
+    return { generated: Math.floor(this.clock().getTime() / 1000), files: await this.list(LIBRARY_WORKSPACE_DIRS) };
+  }
+
+  async has(path: string): Promise<boolean> {
+    try {
+      await resolvePath(this.root, checkPath(path));
+      return true;
+    } catch (err) {
+      if (err instanceof StudioError && err.status === 404) return false;
+      throw err;
+    }
+  }
+
+  async read(path: string): Promise<{ data: Buffer; checked: CheckedPath; mtime: number }> {
+    const checked = checkPath(path);
+    const { abs } = await resolvePath(this.root, checked);
+    const [data, info] = await Promise.all([readFile(abs), lstat(abs)]);
+    return { data, checked, mtime: Math.floor(info.mtimeMs / 1000) };
+  }
+
+  async readText(path: string): Promise<string> {
+    return (await this.read(path)).data.toString('utf8');
+  }
+
+  /** Writes a file (creating directories), after snapshotting the previous version. */
+  async write(path: string, data: Buffer | string): Promise<{ path: string; action: ChangeAction }> {
+    const checked = checkPath(path);
+    const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
+    const limit = sizeLimit(checked.kind, this.limits);
+    if (bytes.length > limit) throw new StudioError(413, `Plik jest za duży (limit ${formatSize(limit)}).`);
+    return this.serial(async () => {
+      const { abs, exists } = await resolvePath(this.root, checked, { allowMissing: true });
+      await mkdir(dirname(abs), { recursive: true });
+      // Directories may have been created just now: check the whole path again.
+      await resolvePath(this.root, checked, { allowMissing: true });
+      const action: ChangeAction = exists ? 'update' : 'create';
+      await this.snapshot(checked.path, action, exists ? abs : null);
+      const tmp = join(dirname(abs), `.${checked.segments.at(-1)}.tmp-${process.pid}-${Date.now()}`);
+      await writeFile(tmp, bytes);
+      await rename(tmp, abs);
+      return { path: checked.path, action };
+    });
+  }
+
+  /** Deletes a file, after snapshotting it. */
+  async remove(path: string): Promise<{ path: string }> {
+    const checked = checkPath(path);
+    return this.serial(async () => {
+      const { abs } = await resolvePath(this.root, checked);
+      await this.snapshot(checked.path, 'delete', abs);
+      await rm(abs);
+      return { path: checked.path };
+    });
+  }
+
+  private async snapshot(path: string, action: ChangeAction, previousFile: string | null): Promise<void> {
+    const now = this.clock();
+    const dir = join(this.root, HISTORY_DIR, stamp(now));
+    await mkdir(dir, { recursive: true });
+    if (previousFile) await writeFile(join(dir, 'previous'), await readFile(previousFile));
+    const entry: Omit<HistoryEntry, 'id'> = { path, action, at: now.toISOString() };
+    await writeFile(join(dir, 'change.json'), `${JSON.stringify(entry)}\n`);
+    await this.prune();
+  }
+
+  private async snapshotIds(): Promise<string[]> {
+    const names = await readdir(join(this.root, HISTORY_DIR)).catch(() => [] as string[]);
+    return names.filter((n) => /^\d{8}T\d{6}-\d{3}Z-\d{6}$/.test(n)).sort();
+  }
+
+  private async prune(): Promise<void> {
+    const ids = await this.snapshotIds();
+    for (const id of ids.slice(0, Math.max(0, ids.length - this.limits.maxHistory))) {
+      await rm(join(this.root, HISTORY_DIR, id), { recursive: true, force: true });
+    }
+  }
+
+  /** Recorded changes, newest first. */
+  async history(limit = 50): Promise<HistoryEntry[]> {
+    const ids = (await this.snapshotIds()).reverse().slice(0, limit);
+    const out: HistoryEntry[] = [];
+    for (const id of ids) {
+      const entry = await this.readEntry(id);
+      if (entry) out.push(entry);
+    }
+    return out;
+  }
+
+  private async readEntry(id: string): Promise<HistoryEntry | null> {
+    try {
+      const raw = JSON.parse(await readFile(join(this.root, HISTORY_DIR, id, 'change.json'), 'utf8')) as Omit<HistoryEntry, 'id'>;
+      if (typeof raw.path !== 'string' || !['create', 'update', 'delete'].includes(raw.action)) return null;
+      return { id, path: raw.path, action: raw.action, at: String(raw.at) };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Undoes the newest change: restores the previous content (update, delete) or removes the
+   * created file (create), then drops the snapshot. Returns the undone change, or null.
+   */
+  undo(): Promise<HistoryEntry | null> {
+    return this.serial(async () => {
+      const ids = await this.snapshotIds();
+      const id = ids.at(-1);
+      if (!id) return null;
+      const dir = join(this.root, HISTORY_DIR, id);
+      const entry = await this.readEntry(id);
+      if (!entry) {
+        await rm(dir, { recursive: true, force: true });
+        throw new StudioError(500, 'Uszkodzony wpis historii; usunięto go.');
+      }
+      const checked = checkPath(entry.path);
+      const { abs, exists } = await resolvePath(this.root, checked, { allowMissing: true });
+      if (entry.action === 'create') {
+        if (exists) await rm(abs);
+      } else {
+        await mkdir(dirname(abs), { recursive: true });
+        await resolvePath(this.root, checked, { allowMissing: true });
+        const tmp = join(dirname(abs), `.${checked.segments.at(-1)}.undo-${process.pid}-${Date.now()}`);
+        await writeFile(tmp, await readFile(join(dir, 'previous')));
+        await rename(tmp, abs);
+      }
+      await rm(dir, { recursive: true, force: true });
+      return entry;
+    });
+  }
+}

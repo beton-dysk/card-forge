@@ -27,3 +27,6 @@ lab.toml
 .worktreeinclude
 docker-compose.yml
 Dockerfile
+Dockerfile.studio
+tests
+playwright.config.ts
