@@ -51,3 +51,45 @@ for (const id of ['kabel', 'wzmacniacz']) {
     await expect(page.locator('#stage > .cfx-grid')).toHaveScreenshot(`${id}.png`);
   });
 }
+
+test('?base= loads a published-format library from another origin', async ({ page }) => {
+  const base = 'http://library.invalid/files/';
+  const files: Record<string, string> = {
+    'index.json': JSON.stringify({ files: [{ path: 'decks/remote/deck.yaml', mtime: 1 }] }),
+    'decks/remote/deck.yaml': 'template: demo-equipment\ncards:\n  - { id: zdalna, name: Zdalna, type: Test, kind: gear, text: "Z serwera." }\n',
+  };
+  await page.route(`${base}**`, (route) => {
+    const path = new URL(route.request().url()).pathname.slice('/files/'.length);
+    const body = files[path];
+    return body === undefined
+      ? route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } })
+      : route.fulfill({ body, headers: { 'access-control-allow-origin': '*' } });
+  });
+  await page.goto(`/src/export/page.html?base=${encodeURIComponent(base)}`);
+  await page.waitForFunction(() => document.body.dataset.cfExport === 'ready');
+  expect(await page.evaluate(() => window.cfExport.libraryBase())).toEqual({ base, files: 1 });
+  const info = await page.evaluate(() => window.cfExport.open('remote'));
+  expect(info).toMatchObject({ id: 'remote', origin: 'published', cards: [{ id: 'zdalna' }], problems: [] });
+  const { reports } = await grid(page, trimSpec(info, ['zdalna'], 100));
+  expect(reports[0]?.report?.missingFields).toEqual([]);
+});
+
+test('openInline renders a card from memory, with deck art and a replaced template.yaml', async ({ page }) => {
+  const demo = await openDemo(page);
+  const kabel = { name: 'W pamięci', type: 'Test', kind: 'bolt', text: 'Bez pliku.', art: 'art/coil.svg' };
+  const info = await page.evaluate((card) => window.cfExport.openInline({ template: 'demo-equipment', deck: 'demo', card }), kabel);
+  expect(info).toMatchObject({ template: 'demo-equipment', lang: demo.lang, cards: [{ id: 'card' }], problems: [] });
+  const { reports } = await grid(page, trimSpec(info, ['card'], 100));
+  expect(reports[0]?.report?.missingFields).toEqual([]);
+
+  // A changed template.yaml (here: the same text) gets the template's other files (icons, images).
+  const yaml = await page.evaluate(() => fetch('/templates/demo-equipment/template.yaml').then((r) => r.text()));
+  const edited = await page.evaluate(
+    ([templateYaml, card]) => window.cfExport.openInline({ template: 'demo-equipment', templateYaml, deck: 'demo', card: { id: 'x', ...card } }),
+    [yaml, kabel] as const,
+  );
+  expect(edited.template).toMatch(/^inline-\d+$/);
+  expect(edited.problems).toEqual([]);
+  const again = await grid(page, trimSpec(edited, ['x'], 100));
+  expect(again.reports[0]?.report).toMatchObject({ missingFields: [], missingIcons: [], overflows: [] });
+});
