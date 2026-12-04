@@ -133,10 +133,12 @@ describe('claude-code provider (stub CLI)', () => {
     await expect(missing.complete(req('x'))).rejects.toBeInstanceOf(ProviderError);
   });
 
-  it('the default router uses claude-code with Haiku; its cost is Claude plan usage, not the USD budget', async () => {
+  it('a router on claude-code (opt-in) runs Haiku; its cost is Claude plan usage, not the USD budget', async () => {
     const config = loadConfig({ CF_STUDIO_DIR: join(dir, 'studio') }, ROOT);
     const workspace = new Workspace(config.studioDir, { maxTextBytes: 1 << 20, maxUploadBytes: 1 << 20 });
     await workspace.init();
+    // The default is OpenAI; claude-code is switched on in the override (no fallback: no network).
+    writeFileSync(join(config.studioDir, 'pipeline.yaml'), 'router: { provider: claude-code, model: haiku, effort: low, fallback: null }\n');
     const { runtime } = createPipeline({ config, workspace, now: Date.now }, { env, tmpRoot: join(dir, 'tmp') });
     const { route, call } = await routeRequest(runtime.forJob(undefined), routerStep(runtime.config.get()), { prompt: 'dodaj 3 karty', attachments: [], context: { deck: 'test' } }, { decks: ['test'], templates: [] });
     expect(route).toMatchObject({ intent: 'add-cards', target: { deck: 'test' }, params: { count: '3' } });

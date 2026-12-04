@@ -6,6 +6,7 @@
 import type { ProviderConfig } from './config.ts';
 import { ClaudeCodeProvider } from './providers/claude-code.ts';
 import { FakeProvider } from './providers/fake.ts';
+import { OpenAiAgentProvider } from './providers/openai-agent.ts';
 import { OpenAiImageProvider } from './providers/openai-image.ts';
 import { OpenAiTextProvider } from './providers/openai-text.ts';
 import type { AgentProvider, ImageProvider, Stage, TextProvider } from './types.ts';
@@ -93,6 +94,10 @@ export const PROVIDER_TYPES: Record<string, ProviderFactory> = {
   'openai-text': {
     capabilities: ['text'],
     create: (name, c, e) => new OpenAiTextProvider({ name, timeoutMs: c.timeoutSec * 1000, env: e.env, baseURL: str(c.options.baseURL) }),
+  },
+  'openai-agent': {
+    capabilities: ['agent'],
+    create: (name, c, e) => new OpenAiAgentProvider({ name, timeoutMs: c.timeoutSec * 1000, env: e.env, baseURL: str(c.options.baseURL) }),
   },
   'openai-image': {
     capabilities: ['image'],

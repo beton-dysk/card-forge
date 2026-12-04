@@ -8,6 +8,8 @@
  *   provider, model, params). Defaults: 1024x1536, quality medium.
  * - icons: one transparent PNG per icon into the job's work directory, for `vectorize`.
  *   Defaults: 1024x1024, quality low, background transparent.
+ * - frame-from-description: one empty card frame (no text) into the job's work directory, for
+ *   `template-agent`. Defaults: 1024x1536, quality medium.
  *
  * image-edit (art)
  * - The deck's style reference, scaled to 512x768 (sharp), is the input picture; the result
@@ -62,7 +64,11 @@ function prompts(ctx: StageContext): ImagePrompt[] {
 }
 
 /** The prompt as sent: the no-text rule is always repeated at the end. */
-const finalPrompt = (prompt: string) => `${prompt}\n\n${NO_TEXT_RULE}`;
+const finalPrompt = (prompt: string, intent?: string) => `${prompt}\n\n${intent === 'frame-from-description' ? FRAME_RULE : NO_TEXT_RULE}`;
+
+/** The frame variant of NO_TEXT_RULE: a frame is wanted, text still is not. */
+export const FRAME_RULE =
+  'No text, letters, numbers, captions, symbols, signatures, watermarks or logos anywhere, not even placeholder text: every panel stays empty. The card frame fills the whole picture edge to edge, flat and straight, no background around it.';
 
 async function put(ctx: StageContext, path: string, data: Buffer | string): Promise<void> {
   const file = join(ctx.filesDir, path);
@@ -92,7 +98,7 @@ export const imageGenStage: Stage = {
   },
 
   async estimate(ctx: StageContext): Promise<StageEstimate> {
-    if (ctx.request.intent !== 'style-reference' && ctx.request.intent !== 'icons') throw new StageError(`Etap image-gen nie obsługuje zadania „${ctx.request.intent}”.`);
+    if (ctx.request.intent !== 'style-reference' && ctx.request.intent !== 'icons' && ctx.request.intent !== 'frame-from-description') throw new StageError(`Etap image-gen nie obsługuje zadania „${ctx.request.intent}”.`);
     const params = imageParams(ctx.step, genDefaults(ctx.request));
     return ctx.runtime.estimateImages(ctx.step, { count: expectedImages(ctx.request), promptChars: PROMPT_CHARS, refs: 0, outputImageTokens: estimateTokens(params, params.size) });
   },
@@ -107,7 +113,7 @@ export const imageGenStage: Stage = {
       ctx.progress(list.length > 1 ? `Rysuję ${i + 1}/${list.length}: ${p.name}…` : 'Rysuję obraz…');
       const out = await ctx.runtime.image(
         ctx.step,
-        { op: 'generate', prompt: finalPrompt(p.prompt), size, quality: params.quality, background: params.background, outputFormat: params.outputFormat, extra: params.extra },
+        { op: 'generate', prompt: finalPrompt(p.prompt, intent), size, quality: params.quality, background: params.background, outputFormat: params.outputFormat, extra: params.extra },
         { outputImageTokens: estimateTokens(params, size), signal: ctx.signal },
       );
       outcomes.push({ prompt: p, out });
@@ -134,6 +140,15 @@ export const imageGenStage: Stage = {
         details: [`${styleReferencePath(deck)} (${out.cached ? 'z cache' : cost(out.costUsd)})`],
         fileCosts: { [styleReferencePath(deck)]: out.costUsd },
       };
+    }
+
+    if (intent === 'frame-from-description') {
+      const { prompt, out } = outcomes[0]!;
+      const file = join(ctx.workDir, 'frame.png');
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, await asPng(out.images[0]!.data, out.images[0]!.mediaType));
+      imageState(ctx).generated = [{ name: 'frame', file, prompt: prompt.prompt, costUsd: out.costUsd }];
+      return { summary: 'Ramka narysowana; szablon w następnym etapie.', details: [`frame.png (${out.cached ? 'z cache' : cost(out.costUsd)})`] };
     }
 
     if (intent === 'icons') {

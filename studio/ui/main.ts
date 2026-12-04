@@ -49,7 +49,8 @@ const ctx: ViewContext = {
   status,
 };
 
-const spend = h('span', { class: 'spend', title: 'Wydatki na płatne API w tym miesiącu (limit miesięczny); plan Claude liczony osobno' }, 'Wydatki AI: …');
+const SPEND_TITLE = 'Wydatki na płatne API w tym miesiącu (limit miesięczny)';
+const spend = h('span', { class: 'spend', title: SPEND_TITLE }, 'Wydatki AI: …');
 
 async function refreshSpend(): Promise<void> {
   try {
@@ -62,7 +63,7 @@ async function refreshSpend(): Promise<void> {
     spend.replaceChildren(...parts);
     spend.title = s.config?.error
       ? `Błędny pipeline.yaml (używam domyślnej konfiguracji): ${s.config.error}`
-      : 'Wydatki na płatne API w tym miesiącu (limit miesięczny); plan Claude liczony osobno';
+      : `${SPEND_TITLE}${s.planUsd !== undefined ? '; plan Claude liczony osobno' : ''}`;
     spend.classList.toggle('config-error', Boolean(s.config?.error));
     if (s.config?.error) spend.append(' · ⚠ pipeline.yaml');
   } catch {

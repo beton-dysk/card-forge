@@ -29,6 +29,7 @@ const STAGE_LABELS: Record<string, string> = {
   'image-gen': 'Generowanie obrazu',
   'image-edit': 'Ilustracja w stylu talii',
   vectorize: 'Wektoryzacja ikon',
+  'template-agent': 'Agent szablonu',
 };
 
 /** 0,0123 $ for small amounts, 1,25 $ otherwise. */

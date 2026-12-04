@@ -4,7 +4,7 @@
  *
  * | Route | What it does |
  * |---|---|
- * | GET  /spend | month-to-date spend, budget, Claude plan usage, config status |
+ * | GET  /spend | month-to-date spend, budget, config status (+ Claude plan usage when a claude-plan provider is in use) |
  * | POST /assistant/plan | {prompt, attachments, context} -> plan (intent, stages, estimate) or a question |
  * | POST /assistant/run | {plan} -> job |
  * | GET  /assistant/jobs/:id | job state and result |
@@ -28,6 +28,7 @@ import { PipelineRuntime } from './runtime.ts';
 import { deckEditStage } from './stages/deck-edit.ts';
 import { imageEditStage, imageGenStage } from './stages/image-gen.ts';
 import { imagePromptStage } from './stages/image-prompt.ts';
+import { templateAgentStage } from './stages/template-agent.ts';
 import { vectorizeStage } from './stages/vectorize.ts';
 import { ProviderError } from './types.ts';
 
@@ -45,7 +46,7 @@ export interface PipelineOptions {
 }
 
 /** The stages this build knows. */
-export const STAGES = [deckEditStage, imagePromptStage, imageGenStage, imageEditStage, vectorizeStage];
+export const STAGES = [deckEditStage, imagePromptStage, imageGenStage, imageEditStage, vectorizeStage, templateAgentStage];
 
 export function createPipeline(ctx: StudioContext, opts: PipelineOptions = {}): { assistant: Assistant; runtime: PipelineRuntime } {
   const registry = opts.registry ?? createRegistry({ env: opts.env ?? process.env, tmpRoot: opts.tmpRoot }, STAGES);
@@ -91,7 +92,8 @@ export function pipelinePlugin(opts: PipelineOptions = {}): StudioPlugin {
           month: s.month,
           spentUsd: s.usd,
           limitUsd: s.limitUsd,
-          planUsd: s.planUsd,
+          // The Claude plan meter only when a claude-plan provider is in use (or was this month).
+          ...(s.claudePlan || s.planUsd > 0 ? { planUsd: s.planUsd } : {}),
           calls: s.calls,
           cachedCalls: s.cachedCalls,
           config: s.config.error ? { source: s.config.source, error: s.config.error } : { source: s.config.source },

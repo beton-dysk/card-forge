@@ -1,5 +1,5 @@
 /**
- * Stage `image-prompt` (intents style-reference, art, icons): a text model turns the user's
+ * Stage `image-prompt` (intents style-reference, art, icons, frame-from-description): a text model turns the user's
  * request plus the deck and template context into prompts for the image model:
  *
  *   {summary, style, images: [{name, prompt}]}
@@ -8,6 +8,8 @@
  *   visual style, saved in style.yaml and reused by later art and icon prompts.
  * - art: one picture for the card in focus, in the deck's style description, composed for the
  *   art box's aspect ratio.
+ * - frame-from-description: one card frame without any text (name "frame"), portrait, with
+ *   empty panels where the template's slots will go (template-agent builds them).
  * - icons: one picture per icon (names: lowercase, letters, digits, _ or -), a solid black
  *   glyph on a transparent background, ready for vectorize.
  *
@@ -52,7 +54,7 @@ export const IMAGE_PROMPT_SCHEMA: JsonSchema = {
           additionalProperties: false,
           required: ['name', 'prompt'],
           properties: {
-            name: { type: 'string', description: 'icons: the icon name (lowercase a-z, digits, - or _); art: the card id; style-reference: "reference"' },
+            name: { type: 'string', description: 'icons: the icon name (lowercase a-z, digits, - or _); art: the card id; style-reference: "reference"; frame-from-description: "frame"' },
             prompt: { type: 'string', description: 'the full prompt for the image model, in English' },
           },
         },
@@ -82,6 +84,13 @@ name and texts). Follow the deck's style description exactly when one is given. 
 given art box aspect ratio, subject centred with some margin, since the frame may crop edges.
 style is null.
 
+Intent frame-from-description: one image named "frame": the empty frame of a playing card, seen
+flat and straight, filling the whole canvas edge to edge (portrait, card proportions, no background
+around the card, no perspective). Describe the requested style, materials, ornaments and colours,
+and plain empty panels (a title bar at the top, a large art window, a text box for rules, small
+plates for cost or stats as fitting) with clear edges and even, light or dark fills so text can sit
+on them. Absolutely no text, letters, numbers or symbols in the panels. style is null.
+
 Intent icons: one image per requested icon (at most ${MAX_ICONS}). name: a short lowercase
 English name (a-z, digits, -), not one of the existing icon names. Prompt: a single bold, flat,
 solid black glyph of the subject on a fully transparent background, centred, filling about 80%
@@ -109,7 +118,8 @@ async function prepare(ctx: StageContext): Promise<Prepared> {
   const deckId = targetDeck(ctx.request);
   if ((intent === 'style-reference' || intent === 'art') && !deckId) throw new StageError('Której talii dotyczy prośba? Otwórz talię albo podaj jej id.');
   // Icons do not need a deck; one in context only lends its style and template icons.
-  const deck = deckId ? await deckContext(ctx, deckId).catch((err: unknown) => (intent === 'icons' ? undefined : Promise.reject(err))) : undefined;
+  const optionalDeck = intent === 'icons' || intent === 'frame-from-description';
+  const deck = deckId ? await deckContext(ctx, deckId).catch((err: unknown) => (optionalDeck ? undefined : Promise.reject(err))) : undefined;
   const lib = await ctx.library();
   const existingIcons = new Set(lib.paths('icons/').map((p) => /^icons\/([a-z][a-z0-9_-]*)\.svg$/.exec(p)?.[1]).filter((n): n is string => Boolean(n)));
   for (const name of deck?.template.icons.keys() ?? []) existingIcons.add(name);
@@ -163,6 +173,7 @@ export function parseImagePrompts(data: unknown, intent: string, opts: { card?: 
     return { summary: out.summary.trim(), style, images: [{ name: 'reference', prompt: out.images[0]!.prompt.trim() }] };
   }
   if (intent === 'art') return { summary: out.summary.trim(), images: [{ name: opts.card ?? out.images[0]!.name, prompt: out.images[0]!.prompt.trim() }] };
+  if (intent === 'frame-from-description') return { summary: out.summary.trim(), images: [{ name: 'frame', prompt: out.images[0]!.prompt.trim() }] };
   if (intent !== 'icons') throw new StageError(`Etap image-prompt nie obsługuje zadania „${intent}”.`);
   if (out.images.length > MAX_ICONS) throw new StageError(`Najwyżej ${MAX_ICONS} ikon naraz.`);
   const taken = new Set(opts.existingIcons ?? []);
@@ -247,6 +258,9 @@ interface FakeInput {
 export function fakeImagePrompts(input: FakeInput): unknown {
   if (input.intent === 'style-reference') {
     return { summary: 'Grafika referencyjna stylu.', style: 'flat test style, two colours', images: [{ name: 'reference', prompt: `Style reference: ${input.request ?? ''}` }] };
+  }
+  if (input.intent === 'frame-from-description') {
+    return { summary: 'Ramka karty bez tekstu.', style: null, images: [{ name: 'frame', prompt: `Empty card frame: ${input.request ?? ''}` }] };
   }
   if (input.intent === 'art') {
     const id = input.card?.id ?? 'card';

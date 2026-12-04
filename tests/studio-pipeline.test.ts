@@ -92,12 +92,13 @@ afterEach(() => {
 describe('pipeline config', () => {
   const known = { knownStages: new Set(STAGES.map((s) => s.id)), knownProviderTypes: createRegistry({ env: {} }, []).providerTypes() };
 
-  it('ships a valid default: claude-code router with Haiku, low effort, openai-text fallback, 2 USD', () => {
+  it('ships a valid default: OpenAI router with a small model, low effort, OpenAI fallback, 2 USD', () => {
     const store = new ConfigStore({ studioDir: join(dir, 'none'), ...known });
     const c = store.get();
     expect(store.status()).toMatchObject({ source: 'default' });
     expect(c.budget.monthlyUsd).toBe(2);
-    expect(c.router).toMatchObject({ provider: 'claude-code', model: 'haiku', effort: 'low', fallback: { provider: 'openai-text' } });
+    expect(c.router).toMatchObject({ provider: 'openai-text', model: 'gpt-6-luna', effort: 'low', fallback: { provider: 'openai-text' } });
+    // Optional and unused by default.
     expect(c.providers['claude-code']).toMatchObject({ type: 'claude-code', billing: 'claude-plan' });
     expect(c.providers['openai-text']).toMatchObject({ type: 'openai-text', billing: 'usd' });
     expect(c.intents['edit-cards']?.stages[0]?.stage).toBe('deck-edit');
@@ -122,7 +123,7 @@ describe('pipeline config', () => {
     const log = { warn: () => {}, log: () => {} };
     writeFileSync(file, 'budget: { monthlyUsd: -1 }\nrouter: { provider: nope }\n');
     const store = new ConfigStore({ studioDir: config.studioDir, ...known, log });
-    expect(store.get().router.provider).toBe('claude-code');
+    expect(store.get().router.provider).toBe('openai-text');
     const status = store.status();
     expect(status.source).toBe('default');
     expect(status.error).toMatch(/budget\.monthlyUsd/);
@@ -406,8 +407,9 @@ describe('assistant over HTTP (fake provider)', () => {
     expect((await post('/studio/api/assistant/run', { plan: unclear.id })).status).toBe(404);
 
     const later = (await (await post('/studio/api/assistant/plan', { prompt: 'zrób szablon z tego zdjęcia', context: { deck: 'test' } })).json()) as Plan;
+    // Configured now: without an attached picture the stage asks for one.
     expect(later).toMatchObject({ intent: 'template-from-reference', stages: [] });
-    expect(later.unsupported).toMatch(/nie jest jeszcze dostępny/);
+    expect(later.question).toMatch(/Załącz zdjęcie/);
 
     expect((await post('/studio/api/assistant/plan', { prompt: '' })).status).toBe(400);
     expect((await post('/studio/api/assistant/plan', { prompt: 'x', attachments: ['../etc/passwd.png'] })).status).toBe(400);

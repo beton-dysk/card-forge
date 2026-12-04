@@ -30,6 +30,8 @@ export const ProviderConfigSchema = z.strictObject({
 export const PriceSchema = z.strictObject({
   /** USD per million input tokens. */
   input: z.number().min(0).default(0),
+  /** USD per million cached input tokens (prompt cache hits); default: `input`. */
+  cachedInput: z.number().min(0).optional(),
   /** USD per million output tokens. */
   output: z.number().min(0).default(0),
   /** USD per million image input tokens (image models: reference pictures). */
@@ -231,4 +233,11 @@ export function billingOf(config: PipelineConfig, provider: string): Billing {
 export function routerStep(config: PipelineConfig): StepConfig {
   const r = config.router;
   return { stage: 'router', provider: r.provider, model: r.model, effort: r.effort, params: {}, fallback: r.fallback };
+}
+
+/** Whether the router or any stage (or fallback) uses a provider billed as `billing`. */
+export function usesBilling(config: PipelineConfig, billing: Billing): boolean {
+  const steps = [config.router, ...Object.values(config.intents).flatMap((d) => d?.stages ?? [])];
+  const names = steps.flatMap((s) => [s.provider, s.fallback?.provider]).filter((n): n is string => Boolean(n));
+  return names.some((n) => config.providers[n]?.billing === billing);
 }

@@ -5,16 +5,9 @@
 # Mappings merge key by key, lists replace. The file is re-read when it changes; an invalid
 # file is reported in the assistant panel and this default is used instead.
 #
-# POLICY: the `claude-code` provider runs the Claude Code CLI with the owner's personal Claude
-# subscription (token from `claude setup-token`). That is allowed only while the studio is
-# used by the owner alone. If the studio password is shared with anyone else, switch every
-# stage and the router to `openai-text` (or to an Anthropic API key provider) first, e.g.:
-#
-#   router: { provider: openai-text, model: gpt-5-mini, effort: low }
-#   intents:
-#     edit-cards: { stages: [{ stage: deck-edit, provider: openai-text, model: gpt-5-mini, effort: medium }] }
-#     add-cards:  { stages: [{ stage: deck-edit, provider: openai-text, model: gpt-5-mini, effort: medium }] }
-#   (and the `image-prompt` step of style-reference, art and icons, the same way).
+# Everything runs on OpenAI by default (env OPENAI_API_KEY): text on openai-text, pictures on
+# openai-image, the template agent on openai-agent. All of it counts against the monthly budget.
+# The claude-code provider below is optional and unused by default; see its note before using it.
 version: 1
 
 budget:
@@ -23,13 +16,6 @@ budget:
   monthlyUsd: 2
 
 providers:
-  # Claude Code CLI (`claude -p`), isolated HOME, env CLAUDE_CODE_OAUTH_TOKEN. See POLICY above.
-  claude-code:
-    type: claude-code
-    billing: claude-plan
-    timeoutSec: 180
-    options:
-      command: claude
   # OpenAI Responses API (official SDK), env OPENAI_API_KEY; structured output.
   openai-text:
     type: openai-text
@@ -40,6 +26,12 @@ providers:
     type: openai-image
     billing: usd
     timeoutSec: 240
+  # A tool-use loop over the Responses API (env OPENAI_API_KEY): the template agent. timeoutSec
+  # is the whole run; turns and the cost cap per run are step params (maxTurns, maxUsd).
+  openai-agent:
+    type: openai-agent
+    billing: usd
+    timeoutSec: 900
   # Work done in the studio process itself, no model call (the vectorize stage: vtracer).
   local:
     type: local
@@ -50,14 +42,27 @@ providers:
     type: fake
     billing: free
     timeoutSec: 10
+  # Optional, not used by default: the Claude Code CLI (`claude -p`) with the owner's personal
+  # Claude subscription (env CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`). POLICY: allowed
+  # only while the studio is used by the owner alone; never route anyone else's requests
+  # through it. To use it, point a step at it, e.g. router: { provider: claude-code, model: haiku }.
+  claude-code:
+    type: claude-code
+    billing: claude-plan
+    timeoutSec: 180
+    options:
+      command: claude
 
-# USD per million tokens: text input/output, imageInput/imageOutput (image models); per image
-# (image) and per call (call).
-# Check before relying on them: https://openai.com/api/pricing, https://claude.com/pricing.
-# Claude prices only turn Claude Code's reported usage into the "plan usage" figure.
+# USD per million tokens: text input, cachedInput (prompt cache hits) and output;
+# imageInput/imageOutput (image models); per image (image) and per call (call).
+# Standard tier, checked 2026-12-04 on https://developers.openai.com/api/docs/pricing; check
+# again before relying on them. Claude prices (https://claude.com/pricing) only turn Claude
+# Code's reported usage into the "plan usage" figure of the optional claude-code provider.
 prices:
-  gpt-5-mini: { input: 0.25, output: 2.0 }
-  gpt-5-nano: { input: 0.05, output: 0.4 }
+  gpt-6-luna: { input: 0.10, cachedInput: 0.01, output: 0.50 }
+  gpt-5.6-luna: { input: 0.20, cachedInput: 0.02, output: 1.20 }
+  gpt-6.1-terra: { input: 1.00, cachedInput: 0.05, output: 5.00 }
+  gpt-6.2-sol: { input: 2.00, cachedInput: 0.10, output: 10.00 }
   haiku: { input: 1.0, output: 5.0 }
   sonnet: { input: 3.0, output: 15.0 }
   opus: { input: 5.0, output: 25.0 }
@@ -68,41 +73,43 @@ prices:
 # The router reads the request and returns {intent, target, params, question?}.
 # When the request is ambiguous it asks a question instead of guessing.
 router:
-  provider: claude-code
-  model: haiku
+  provider: openai-text
+  model: gpt-6-luna
   effort: low
-  fallback: { provider: openai-text, model: gpt-5-mini, effort: low }
+  fallback: { provider: openai-text, model: gpt-5.6-luna, effort: low }
 
-# Intent -> ordered stages. Intents without stages here are recognised but not offered yet
-# (template-from-reference, frame-from-description).
+# Intent -> ordered stages.
 #
 # Image steps (image-gen, image-edit) take params size, quality, background, outputFormat,
 # extra (other Image API parameters, passed as they are, e.g. { input_fidelity: high }) and
 # outputTokens (expected image tokens per picture, for the estimate). A null value drops a
 # parameter, e.g. if a model refuses it: params: { background: null }.
+#
+# template-agent takes params maxTurns (model calls per run), maxUsd (cost cap per run; also
+# never more than what is left of the monthly budget), expectedTurns (estimate) and snapWidth.
 intents:
   edit-cards:
     stages:
       - stage: deck-edit
-        provider: claude-code
-        model: sonnet
+        provider: openai-text
+        model: gpt-6.1-terra
         effort: medium
-        fallback: { provider: openai-text, model: gpt-5-mini, effort: medium }
+        fallback: { provider: openai-text, model: gpt-6-luna, effort: medium }
   add-cards:
     stages:
       - stage: deck-edit
-        provider: claude-code
-        model: sonnet
+        provider: openai-text
+        model: gpt-6.1-terra
         effort: medium
-        fallback: { provider: openai-text, model: gpt-5-mini, effort: medium }
+        fallback: { provider: openai-text, model: gpt-6-luna, effort: medium }
 
   style-reference:
     stages:
       - stage: image-prompt
-        provider: claude-code
-        model: haiku
+        provider: openai-text
+        model: gpt-6-luna
         effort: low
-        fallback: { provider: openai-text, model: gpt-5-mini, effort: low }
+        fallback: { provider: openai-text, model: gpt-5.6-luna, effort: low }
       - stage: image-gen
         provider: openai-image
         model: gpt-image-2.5-flare
@@ -110,10 +117,10 @@ intents:
   art:
     stages:
       - stage: image-prompt
-        provider: claude-code
-        model: haiku
+        provider: openai-text
+        model: gpt-6-luna
         effort: low
-        fallback: { provider: openai-text, model: gpt-5-mini, effort: low }
+        fallback: { provider: openai-text, model: gpt-5.6-luna, effort: low }
       # Input: the deck's style reference scaled to 512x768. match-art: the API size closest to
       # the template's art box (1024x1536, 1536x1024 or 1024x1024). quality: low or medium.
       - stage: image-edit
@@ -123,10 +130,10 @@ intents:
   icons:
     stages:
       - stage: image-prompt
-        provider: claude-code
-        model: haiku
+        provider: openai-text
+        model: gpt-6-luna
         effort: low
-        fallback: { provider: openai-text, model: gpt-5-mini, effort: low }
+        fallback: { provider: openai-text, model: gpt-5.6-luna, effort: low }
       - stage: image-gen
         provider: openai-image
         model: gpt-image-2.5-flare
@@ -138,6 +145,32 @@ intents:
         provider: local
         model: vtracer
         params: { mode: spline, filterSpeckle: 8, colorPrecision: 6 }
+
+  # An uploaded card picture -> templates/<id>/ + a sample deck (trace or rebuild).
+  template-from-reference:
+    stages:
+      - stage: template-agent
+        provider: openai-agent
+        model: gpt-6.2-sol
+        effort: medium
+        params: { maxTurns: 24, maxUsd: 0.6, expectedTurns: 14 }
+  # A described frame: the image model draws it without text, the agent puts the slots on it.
+  frame-from-description:
+    stages:
+      - stage: image-prompt
+        provider: openai-text
+        model: gpt-6-luna
+        effort: low
+        fallback: { provider: openai-text, model: gpt-5.6-luna, effort: low }
+      - stage: image-gen
+        provider: openai-image
+        model: gpt-image-2.5-flare
+        params: { size: 1024x1536, quality: medium }
+      - stage: template-agent
+        provider: openai-agent
+        model: gpt-6.2-sol
+        effort: medium
+        params: { maxTurns: 24, maxUsd: 0.6, expectedTurns: 14 }
 
 jobs:
   # Render the changed cards with the server's render session (Chromium) for the diff view.
