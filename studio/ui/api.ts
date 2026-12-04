@@ -1,7 +1,10 @@
 /** Calls to the studio server (studio/server/app.ts). Errors carry the server's Polish message. */
 import type { JobInfo, Plan } from '../server/pipeline/assistant.ts';
+import type { GameSummary } from '../server/games.ts';
 
 export type { FileChange, JobEvent, JobInfo, JobResult, Plan, PlannedStage } from '../server/pipeline/assistant.ts';
+export type { DesignSummary } from '../server/pipeline/types.ts';
+export type { GameSummary } from '../server/games.ts';
 
 export const BASE = '/studio';
 
@@ -86,7 +89,7 @@ export interface Spend {
 export interface PlanRequest {
   prompt: string;
   attachments: string[];
-  context: { view?: string; deck?: string; card?: string; template?: string };
+  context: { view?: string; deck?: string; card?: string; template?: string; game?: string; type?: string };
 }
 
 export const api = {
@@ -117,6 +120,7 @@ export const api = {
   publish: async (deck: string): Promise<{ deck: string; templates: string[]; files: string[] }> =>
     (await request('POST', '/api/publish', ...jsonBody({ deck }))).json(),
   spend: async (): Promise<Spend> => (await request('GET', '/api/spend')).json(),
+  games: async (): Promise<GameSummary[]> => ((await (await request('GET', '/api/games')).json()) as { games: GameSummary[] }).games,
   plan: async (body: PlanRequest): Promise<Plan> => (await request('POST', '/api/assistant/plan', ...jsonBody(body))).json(),
   run: async (plan: string): Promise<JobInfo> => (await request('POST', '/api/assistant/run', ...jsonBody({ plan }))).json(),
   job: async (id: string): Promise<JobInfo> => (await request('GET', `/api/assistant/jobs/${encodeURIComponent(id)}`)).json(),

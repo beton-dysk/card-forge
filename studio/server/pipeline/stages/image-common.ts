@@ -95,16 +95,44 @@ export interface ImageState {
   iconNames?: string[];
   /** Icons card-read may list at most: image-gen's plan estimate counts this many. */
   plannedIcons?: number;
+  /** Colour zones the zones stage cut out of the frame (masks in templates/<id>/zones/). */
+  zones?: ZoneMask[];
+  /** A debug picture of the zones (absolute path in the job's work directory), for the result view. */
+  zonesPreview?: string;
+}
+
+/** A recolourable zone of the frame, as the zones stage wrote it. */
+export interface ZoneMask {
+  /** Zone name (also the CSS var and the mask file name): `colorBy` of a card type names it. */
+  name: string;
+  /** The zone's colour on the original card (#rrggbb): the default of its var. */
+  color: string;
+  description: string;
+  /** Mask file relative to the template directory (zones/<name>.png). */
+  mask: string;
+  /** Share of the card the zone covers (0..1). */
+  coverage: number;
+  /** Where the mask came from: the redrawn frame's grey or coloured areas, or the photo alone. */
+  source: 'frame-grey' | 'frame-color' | 'photo';
 }
 
 /** A text slot kind card-read may report. */
 export const SLOT_KINDS = ['text', 'richtext', 'value', 'icon', 'art', 'list'] as const;
 export type SlotKind = (typeof SLOT_KINDS)[number];
 
+/**
+ * Generic slot roles: what a slot is for on any card, so a design's slots map to a game's
+ * fields by meaning (the field name of a slot is its role: title, body, cost, value, ...).
+ */
+export const SLOT_ROLES = ['title', 'subtitle', 'body', 'flavour', 'cost', 'value', 'icon', 'icons', 'art', 'other'] as const;
+export type SlotRole = (typeof SLOT_ROLES)[number];
+
 /** One slot of the card, as card-read normalised it. */
 export interface CardSlot {
-  /** Field name (valid for the engine, unique). */
+  /** Field name (valid for the engine, unique): the role, `value_2` for a second one, the model's name for `other`. */
   field: string;
+  /** What the slot is for. */
+  slotRole: SlotRole;
   kind: SlotKind;
   /** [x, y, w, h] as fractions 0..1 of the card. */
   box: [number, number, number, number];
@@ -127,6 +155,16 @@ export interface CardComponent {
   prompt: string;
 }
 
+/** An accent-coloured area of the frame, as card-read reported it. */
+export interface CardZone {
+  /** Lowercase name (a-z, digits, -), unique, not a palette var. */
+  name: string;
+  /** #rrggbb as printed. */
+  color: string;
+  /** Which parts of the frame it covers (English, also used in the frame redraw prompt). */
+  description: string;
+}
+
 export interface CardReadResult {
   /** A short name for the template. */
   name: string;
@@ -143,6 +181,8 @@ export interface CardReadResult {
   components: CardComponent[];
   /** Components left out by the maxIcons cap (names). */
   dropped: string[];
+  /** Areas of the frame in an accent colour that changes per card type or colour (recolourable zones). */
+  zones: CardZone[];
   /** Instruction for the image model to redraw the frame without text and symbols. */
   frameEditPrompt: string;
 }

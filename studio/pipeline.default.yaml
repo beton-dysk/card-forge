@@ -6,9 +6,9 @@
 # file is reported in the assistant panel and this default is used instead.
 #
 # Everything runs on OpenAI by default (env OPENAI_API_KEY): text on openai-text, pictures on
-# openai-image. All of it counts against the monthly budget. Templates are built by a fixed
-# pipeline of cheap calls (card-read -> frame -> icons -> vectorize -> template-build), not by an
-# agent loop. The openai-agent provider and the template-agent stage stay available as an
+# openai-image. All of it counts against the monthly budget. Designs (templates) are built by a
+# fixed pipeline of cheap calls (card-read -> frame -> icons -> vectorize -> zones ->
+# template-build), not by an agent loop. The openai-agent provider and the template-agent stage stay available as an
 # optional plugin (see "Optional: the template agent" below); no default intent uses them.
 # The claude-code provider below is optional and unused by default; see its note before using it.
 version: 1
@@ -166,23 +166,28 @@ intents:
         model: vtracer
         params: { mode: spline, filterSpeckle: 8, colorPrecision: 6 }
 
-  # An uploaded card picture -> templates/<id>/ + decks/<id>-sample/, by a fixed pipeline.
-  # rebuild, ~0.09 $ estimated with 9 icons: 1 read (~0.002 $) + 1 frame (~0.03 $) + 1 icon per
-  # symbol (~0.0067 $ each). trace: the read only (~0.002 $).
+  # An uploaded card picture -> a design: templates/<id>/ + decks/<id>-sample/, by a fixed
+  # pipeline. rebuild, at most ~0.12 $ estimated with the full 10 icons: 1 read (terra, effort
+  # high, ~0.025 $) + 1 frame (~0.03 $) + 1 icon per symbol (~0.0067 $ each); a card with
+  # fewer symbols costs less. trace: the read only (~0.025 $). The cap leaves room for the
+  # read's reasoning running longer than estimated.
   template-from-reference:
     maxUsd: 0.15
     stages:
-      # ONE vision call: slots, palette, fonts, the symbols with their image prompts, and the
-      # instruction to redraw the frame. maxIcons caps the symbols (the plan counts this many).
+      # ONE vision call: slots with their roles (title, body, cost, value, icons, art, ...),
+      # the accent colour zones, palette, fonts, the symbols with their image prompts, and the
+      # instruction to redraw the frame. The stronger model reads layouts and zones far more
+      # reliably; luna is the fallback. maxIcons caps the symbols (the plan counts this many).
       - stage: card-read
         provider: openai-text
-        model: gpt-6-luna
-        effort: low
-        fallback: { provider: openai-text, model: gpt-5.6-luna, effort: low }
+        model: gpt-6.1-terra
+        effort: high
+        fallback: { provider: openai-text, model: gpt-6-luna, effort: high }
         params: { maxIcons: 10 }
-      # The frame redrawn from the photo without text: templates/<id>/frame.png, 1024x1536 or
-      # 1536x1024 by the card's orientation (~300 DPI; param size overrides).
-      # vectorizeFrame: true also traces it into frame.svg (a painted frame loses detail).
+      # The frame redrawn from the photo without text and with the accent zones in neutral
+      # light grey: templates/<id>/frame.png, 1024x1536 or 1536x1024 by the card's orientation
+      # (~300 DPI; param size overrides). vectorizeFrame: true also traces it into frame.svg
+      # (a painted frame loses detail; not used when the card has colour zones).
       - stage: image-edit
         provider: openai-image
         model: gpt-image-2.5-sunburst
@@ -200,12 +205,21 @@ intents:
         model: vtracer
         modes: [rebuild]
         params: { mode: spline, filterSpeckle: 8, colorPrecision: 6 }
+      # Local (sharp, free): one mask per accent colour -> templates/<id>/zones/<zone>.png, the
+      # frame neutral under them. tolerance (Lab distance), close (hole filling, share of the
+      # width), align (how far the redraw may be off the photo), minCoverage, workSize.
+      - stage: zones
+        provider: local
+        model: sharp
+        modes: [rebuild]
+        params: { tolerance: 28 }
       # template.yaml + the sample deck, in code (free), validated and rendered for the diff view.
       - stage: template-build
         provider: local
         model: code
   # A described frame: image-prompt writes the prompt, the image model draws it without text,
-  # card-read reads its panels, then the symbols card-read listed (if any) and the template.
+  # card-read reads its panels and accent zones, then the symbols card-read listed (if any),
+  # the zones and the design. ~0.11 $ estimated with 6 icons.
   frame-from-description:
     maxUsd: 0.15
     stages:
@@ -220,9 +234,9 @@ intents:
         params: { subject: frame, size: 1024x1536, quality: medium }
       - stage: card-read
         provider: openai-text
-        model: gpt-6-luna
-        effort: low
-        fallback: { provider: openai-text, model: gpt-5.6-luna, effort: low }
+        model: gpt-6.1-terra
+        effort: high
+        fallback: { provider: openai-text, model: gpt-6-luna, effort: high }
         params: { maxIcons: 6 }
       - stage: image-gen
         provider: openai-image
@@ -232,6 +246,10 @@ intents:
         provider: local
         model: vtracer
         params: { mode: spline, filterSpeckle: 8, colorPrecision: 6 }
+      - stage: zones
+        provider: local
+        model: sharp
+        params: { tolerance: 28 }
       - stage: template-build
         provider: local
         model: code

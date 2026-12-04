@@ -171,3 +171,19 @@ pre.diff .ctx { display: block; }
 .spend { display: inline-flex; gap: 0.3rem; align-items: center; }
 .spend meter { width: 4rem; height: 0.6rem; }
 .spend.config-error { color: #8a5a00; }
+/* A design the assistant made (template pipeline): big preview, overlays, slots, zones. */
+.design-preview { margin: 0.5rem 0; text-align: center; font-size: 0.8rem; color: var(--muted); }
+.design-preview img { display: block; width: 100%; max-width: 22rem; margin: 0 auto 0.25rem; height: auto; filter: drop-shadow(0 3px 10px rgba(0, 0, 0, 0.3)); }
+.design-overlays { grid-template-columns: repeat(2, 1fr); }
+.design-slots { width: 100%; border-collapse: collapse; }
+.design-slots th, .design-slots td { text-align: left; padding: 0.15rem 0.3rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.design-zones { list-style: none; padding: 0; display: grid; gap: 0.2rem; }
+.swatch { display: inline-block; width: 0.9rem; height: 0.9rem; margin-right: 0.35rem; vertical-align: -0.15rem; border: 1px solid rgba(0, 0, 0, 0.3); border-radius: 0.2rem; }
+a.button {
+  display: inline-block; padding: 0.35rem 0.8rem; border: 1px solid var(--line); border-radius: 0.4rem; background: #fff; color: inherit; text-decoration: none;
+}
+a.button:hover { border-color: var(--accent); }
+a.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.design-banner { background: #eef5ff; border: 1px solid #c9dcf7; border-radius: 0.4rem; padding: 0.5rem 0.7rem; }
+.games { list-style: none; padding: 0; display: grid; gap: 0.6rem; }
+.games li { border: 1px solid var(--line); border-radius: 0.4rem; padding: 0.5rem 0.7rem; background: #fff; }

@@ -18,7 +18,9 @@
  *
  * image-edit (template-from-reference, mode rebuild): the frame redraw. The upload (cropped to
  *   the card by card-read, scaled to fit 1024x1536) is the input picture, card-read's
- *   frameEditPrompt the instruction; the result is templates/<id>/frame.png. Defaults: size
+ *   frameEditPrompt the instruction (plus: paint the accent zones card-read reported neutral
+ *   light grey, so the zones stage can make them recolourable); the result is
+ *   templates/<id>/frame.png. Defaults: size
  *   from the card's orientation (1024x1536 or 1536x1024), quality medium. Step param
  *   vectorizeFrame (default false) also traces it in colour into frame.svg, which the template
  *   then uses; a painted frame traced by vtracer loses detail, and the PNG is ~300 DPI anyway.
@@ -39,7 +41,7 @@ import { cardIds, mergedCard, parseDeck, setCardValue } from '../../../ui/deck-d
 import { requestMode } from '../config.ts';
 import { imageOutputTokens } from '../runtime.ts';
 import { StageError, type ImageOutcome, type RoutedRequest, type Stage, type StageContext, type StageEstimate, type StageOutput } from '../types.ts';
-import { DEFAULT_MAX_ICONS } from './card-read.ts';
+import { DEFAULT_MAX_ICONS, neutralZonesRule } from './card-read.ts';
 import { deckPath } from './deck-edit.ts';
 import {
   artPath,
@@ -396,7 +398,7 @@ async function frameRedraw(ctx: StageContext): Promise<StageOutput> {
     ctx.step,
     {
       op: 'edit',
-      prompt: `${state.cardRead.frameEditPrompt}\n\n${FRAME_EDIT_RULE}`,
+      prompt: [state.cardRead.frameEditPrompt, neutralZonesRule(state.cardRead.zones), FRAME_EDIT_RULE].filter(Boolean).join('\n\n'),
       refs: [{ path: input, name: 'reference.png', mediaType: 'image/png' }],
       size,
       quality: params.quality,

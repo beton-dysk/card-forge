@@ -32,11 +32,13 @@ import {
   StageError,
   type AssistantRequest,
   type Billing,
+  type DesignSummary,
   type Effort,
   type EstimateCall,
   type InputImage,
   type Intent,
   type PipelineMode,
+  type PreviewMode,
   type RoutedRequest,
   type StageContext,
   type StageOutput,
@@ -109,9 +111,11 @@ export interface JobResult {
   warnings: string[];
   files: FileChange[];
   /** Preview images: GET /studio/api/assistant/jobs/<id>/previews/<n>.png */
-  previews: { n: number; card: string; deck: string }[];
+  previews: { n: number; card: string; deck: string; mode?: PreviewMode }[];
   costUsd: number;
   planUsd: number;
+  /** A new design the job made (template-build): the result view shows it and links to it. */
+  design?: DesignSummary;
 }
 
 export type JobEvent =
@@ -516,6 +520,8 @@ export class Assistant {
         costUsd: round(costUsd),
         planUsd: round(planUsd),
       };
+      const design = outputs.findLast((o) => o.design)?.design;
+      if (design) result.design = design;
       if (job.abort.signal.aborted) return;
       job.result = result;
       job.status = 'done';
@@ -577,7 +583,7 @@ export class Assistant {
       const n = out.length + 1;
       try {
         await writeFile(join(dir, `${n}.png`), await readFile(snap.file));
-        out.push({ n, card: snap.card, deck: snap.deck });
+        out.push({ n, card: snap.card, deck: snap.deck, ...(snap.mode ? { mode: snap.mode } : {}) });
       } catch (err) {
         warnings.push(`Podgląd karty ${snap.card} nie powstał: ${err instanceof Error ? err.message : String(err)}`);
       }

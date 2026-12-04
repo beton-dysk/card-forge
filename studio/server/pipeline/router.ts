@@ -83,7 +83,7 @@ Classify the user's request (usually Polish) into exactly one intent:
 - style-reference: make a style reference picture for a deck (e.g. watercolour, steampunk).
 - art: make an illustration for a card.
 - icons: make icons (e.g. sword, shield, coin).
-- template-from-reference: build a card template from an attached photo or scan of a card.
+- template-from-reference: build a card design ("wygląd", a template) from an attached photo or scan of a card.
 - frame-from-description: design a new card frame from a description.
 - game-setup: describe a game and its card types (variables such as colours, which fields each
   card type has), e.g. "gra Bomb Busters ma karty kabli 1-12 w trzech kolorach i karty
@@ -215,7 +215,7 @@ export function fakeRoute(prompt: string, context: Target, games: KnownGame[] = 
     ...(/przerys|rebuild|\bsvg\b/.test(text) ? [{ name: 'mode', value: 'rebuild' }] : /trace|odrys|jak na zdj/.test(text) ? [{ name: 'mode', value: 'trace' }] : []),
   ];
   if (/ramk|frame/.test(text)) return pick('frame-from-description', cardParams);
-  if (/szablon|template/.test(text)) return pick('template-from-reference', cardParams);
+  if (/szablon|template|wygl[aą]d|design/.test(text)) return pick('template-from-reference', cardParams);
   if (/ikon|icon/.test(text)) return pick('icons');
   if (/styl|style/.test(text)) return pick('style-reference');
   if (/ilustrac|grafik|obraz|\bart\b/.test(text)) return pick('art');

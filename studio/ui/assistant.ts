@@ -7,7 +7,7 @@
 import { h } from './dom.ts';
 
 export interface AssistantContext {
-  view: 'decks' | 'deck' | 'templates' | 'template';
+  view: 'decks' | 'deck' | 'templates' | 'template' | 'games';
   deck?: string;
   card?: string;
   template?: string;

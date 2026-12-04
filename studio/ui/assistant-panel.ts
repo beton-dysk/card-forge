@@ -5,10 +5,15 @@
  *   estimate) or the assistant's question -> „Wykonaj” -> progress (SSE) -> diff + previews
  *   -> „Zachowaj” / „Odrzuć”
  *
+ * A job that made a design (template pipeline) shows it instead: a big preview of the card, its
+ * debug overlay, the colour zones and the card recoloured, the slots by role and the zones,
+ * the cost, and „Zachowaj i otwórz wygląd” / „Zachowaj i użyj w grze”. Accepting goes to the
+ * design (or the games), and the panel keeps links to both.
+ *
  * The state lives in this module, so a running job survives a re-render or a view change.
  * UI strings are Polish.
  */
-import { api, jobEventsUrl, jobFileUrl, previewUrl, type FileChange, type JobEvent, type JobInfo, type Plan, type PlannedStage } from './api.ts';
+import { api, jobEventsUrl, jobFileUrl, previewUrl, type DesignSummary, type FileChange, type JobEvent, type JobInfo, type JobResult, type Plan, type PlannedStage } from './api.ts';
 import { setAssistantRenderer, viewIsDirty, type AssistantContext } from './assistant.ts';
 import { button, errorText, h } from './dom.ts';
 import { compactProgress, counted, stepsLabel, type ProgressItem } from './progress.ts';
@@ -19,8 +24,9 @@ const INTENT_LABELS: Record<string, string> = {
   'style-reference': 'Grafika referencyjna stylu',
   art: 'Ilustracja karty',
   icons: 'Ikony',
-  'template-from-reference': 'Szablon ze zdjęcia',
-  'frame-from-description': 'Ramka z opisu',
+  'template-from-reference': 'Wygląd karty ze zdjęcia',
+  'frame-from-description': 'Wygląd karty z opisu',
+  'game-setup': 'Gra z opisu',
   unknown: 'Nie rozpoznano',
 };
 
@@ -31,9 +37,30 @@ const STAGE_LABELS: Record<string, string> = {
   'image-edit': 'Edycja obrazu',
   vectorize: 'Wektoryzacja ikon',
   'card-read': 'Odczyt karty',
-  'template-build': 'Budowa szablonu',
+  zones: 'Strefy koloru',
+  'template-build': 'Budowa wyglądu',
   'template-agent': 'Agent szablonu',
 };
+
+/** Polish names of the slot roles card-read gives (studio/server/pipeline/stages/image-common.ts). */
+export const ROLE_LABELS: Record<string, string> = {
+  title: 'tytuł',
+  subtitle: 'podtytuł',
+  body: 'tekst zasad',
+  flavour: 'tekst fabularny',
+  cost: 'koszt',
+  value: 'wartość / liczba',
+  icon: 'ikona',
+  icons: 'rząd ikon',
+  art: 'ilustracja',
+  other: 'inne',
+};
+
+/** Where a design opens (the template view) and where it is used in a game (the games, design preselected). */
+export const designLinks = (template: string) => ({
+  open: `#/template/${encodeURIComponent(template)}`,
+  game: `#/games?design=${encodeURIComponent(template)}`,
+});
 
 /** 0,0123 $ for small amounts, 1,25 $ otherwise. */
 export function money(n: number): string {
@@ -61,6 +88,8 @@ interface PanelState {
   message?: { text: string; kind: 'ok' | 'error' | 'info'; details?: string[] };
   /** Agent step groups of the progress list the user opened (by position), kept across redraws. */
   openGroups: Set<number>;
+  /** The design the last accepted job made: the panel keeps links to it. */
+  saved?: DesignSummary;
 }
 
 const state: PanelState = { prompt: '', attachments: [], excluded: new Set(), contextKey: '', busy: false, events: [], openGroups: new Set() };
@@ -159,14 +188,25 @@ async function finish(id: string): Promise<void> {
   redraw();
 }
 
-async function accept(): Promise<void> {
+/** Accepts the job's files; a design then opens (`then: open`) or goes to the games (`then: game`). */
+async function accept(then: 'open' | 'game' | 'stay' = 'stay'): Promise<void> {
   const job = state.job;
   if (!job) return;
   if (viewIsDirty() && !confirm('Masz niezapisane zmiany w edytorze. Zachowanie wyniku asystenta przeładuje widok i je odrzuci. Kontynuować?')) return;
   try {
     const { files } = await api.accept(job.id);
+    const design = job.result?.design;
     reset();
-    state.message = { text: `Zachowano: ${files.join(', ')}. „Cofnij ostatnią zmianę” przywraca poprzednią wersję.`, kind: 'ok' };
+    state.saved = design;
+    state.message = design
+      ? { text: `Zachowano wygląd „${design.name}” (${files.length} plików). „Cofnij ostatnią zmianę” przywraca poprzednią wersję.`, kind: 'ok' }
+      : { text: `Zachowano: ${files.join(', ')}. „Cofnij ostatnią zmianę” przywraca poprzednią wersję.`, kind: 'ok' };
+    const target = design && then !== 'stay' ? designLinks(design.template)[then] : undefined;
+    if (target && location.hash !== target) {
+      // The new route renders the view (and this panel) again.
+      location.hash = target;
+      return;
+    }
     context?.refresh();
     redraw();
   } catch (err) {
@@ -191,6 +231,7 @@ async function reject(): Promise<void> {
 function reset(): void {
   state.plan = undefined;
   state.job = undefined;
+  state.saved = undefined;
   state.events = [];
   state.message = undefined;
   state.openGroups.clear();
@@ -389,12 +430,104 @@ function diffPre(diff: string): HTMLElement {
   return pre;
 }
 
+const swatch = (color: string) => {
+  const el = h('span', { class: 'swatch', title: color });
+  el.style.background = color;
+  return el;
+};
+
+/** The slots of a design by role, and its colour zones. */
+function designTables(design: DesignSummary): HTMLElement[] {
+  const slots = h(
+    'table',
+    { class: 'design-slots small' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Miejsce'), h('th', {}, 'Rola'), h('th', {}, 'Rośnie'), h('th', {}, 'Tekst ze zdjęcia'))),
+    h(
+      'tbody',
+      {},
+      ...design.slots.map((s) =>
+        h(
+          'tr',
+          {},
+          h('td', {}, h('code', {}, s.id)),
+          h('td', {}, ROLE_LABELS[s.role] ?? s.role),
+          h('td', {}, s.grow === 'x' ? 'wszerz' : s.grow === 'y' ? 'w dół' : '—'),
+          h('td', { class: 'muted' }, s.sample || '—'),
+        ),
+      ),
+    ),
+  );
+  const zones = design.zones.length
+    ? h(
+        'ul',
+        { class: 'design-zones small' },
+        ...design.zones.map((z) =>
+          h('li', {}, swatch(z.color), h('code', {}, z.name), ` ${z.color} · ${Math.round(z.coverage * 100)}% karty`, z.description ? h('span', { class: 'muted' }, ` — ${z.description}`) : null),
+        ),
+      )
+    : h('p', { class: 'muted small' }, 'Brak stref koloru: ramka ma stałe kolory.');
+  const out: HTMLElement[] = [h('h4', {}, `Miejsca (${design.slots.length})`), slots, h('h4', {}, `Strefy koloru (${design.zones.length})`), zones];
+  if (design.zones.length) out.push(h('p', { class: 'muted small' }, 'Typ karty w grze maluje strefę kolorem ze zmiennej (np. kolor: niebieski, żółty, czerwony).'));
+  return out;
+}
+
+/** A design the job made: big preview, overlays, slots and zones, then the buttons. */
+function designResult(job: JobInfo, result: JobResult, design: DesignSummary): HTMLElement[] {
+  const shot = (p: JobResult['previews'][number], cls: string, caption: string) =>
+    h('figure', { class: cls }, h('img', { src: previewUrl(job.id, p.n), alt: `${caption}: ${p.card}`, loading: 'lazy' }), h('figcaption', {}, caption));
+  const trim = result.previews.find((p) => p.mode === 'trim') ?? result.previews[0];
+  const rest = result.previews.filter((p) => p !== trim);
+  const caption = (p: JobResult['previews'][number]) =>
+    p.mode === 'zones' ? 'Strefy koloru' : p.mode === 'debug' ? `Nakładka debug: ${p.card.replace(/ \(debug\)$/, '')}` : p.card === 'w innym kolorze' ? 'W innym kolorze' : p.card;
+  const out: HTMLElement[] = [h('h3', {}, `Nowy wygląd: ${design.name}`), h('p', { class: 'muted small' }, `Szablon ${design.template} · talia próbna ${design.deck}`)];
+  if (trim) out.push(shot(trim, 'design-preview', 'Podgląd karty'));
+  else out.push(h('p', { class: 'warn small' }, 'Podgląd nie powstał (zob. ostrzeżenia); wygląd zobaczysz po zachowaniu.'));
+  if (rest.length) out.push(h('div', { class: 'previews design-overlays' }, ...rest.map((p) => shot(p, '', caption(p)))));
+  out.push(...designTables(design));
+  if (result.warnings.length) out.push(h('ul', { class: 'warn small' }, ...result.warnings.map((d) => h('li', {}, d))));
+  out.push(h('p', { class: 'muted small' }, `Koszt: ${money(result.costUsd)}${result.planUsd ? ` · plan Claude ${money(result.planUsd)}` : ''}`));
+  out.push(
+    h(
+      'div',
+      { class: 'row' },
+      button('Zachowaj i otwórz wygląd', () => accept('open'), { class: 'primary' }),
+      button('Zachowaj i użyj w grze', () => accept('game')),
+      button('Odrzuć', () => reject()),
+    ),
+  );
+  out.push(
+    h(
+      'details',
+      { class: 'small' },
+      h('summary', {}, `Szczegóły i pliki (${result.files.length})`),
+      ...result.summary.map((s) => h('p', {}, s)),
+      result.details.length ? h('ul', {}, ...result.details.map((d) => h('li', {}, d))) : '',
+      ...result.files.map((f) => diffView(job.id, f)),
+    ),
+  );
+  return out;
+}
+
+/** After „Zachowaj” of a design: where to go next. */
+function savedDesign(design: DesignSummary): HTMLElement {
+  const links = designLinks(design.template);
+  return h(
+    'section',
+    { class: 'saved-design', ariaLabel: 'Zachowany wygląd' },
+    h('p', {}, `Wygląd „${design.name}”: ${design.slots.length} miejsc, ${design.zones.length} ${design.zones.length === 1 ? 'strefa' : 'stref'} koloru.`),
+    h('div', { class: 'row' }, h('a', { class: 'button primary', href: links.open }, 'Otwórz wygląd'), h('a', { class: 'button', href: links.game }, 'Użyj w grze')),
+  );
+}
+
 function jobView(job: JobInfo): HTMLElement {
   const box = h('section', { class: 'job', ariaLabel: 'Zadanie' });
   const events = state.events.length ? state.events : job.events;
   // A failed job shows its error below the list, so the list leaves it out.
   const items = compactProgress(events, { hideError: job.status === 'failed' });
-  box.append(h('ol', { class: 'progress' }, ...items.map(progressItem).filter((x): x is HTMLElement => x !== null)));
+  const list = h('ol', { class: 'progress' }, ...items.map(progressItem).filter((x): x is HTMLElement => x !== null));
+  // A finished design puts its result first: the steps fold away.
+  if (job.status === 'done' && job.result?.design) box.append(h('details', { class: 'progress-done' }, h('summary', {}, `Przebieg (${items.length} kroków)`), list));
+  else box.append(list);
   if (job.status === 'running') {
     box.append(h('p', { class: 'muted' }, 'Trwa…'), h('div', { class: 'row' }, button('Przerwij', () => reject())));
     return box;
@@ -407,6 +540,10 @@ function jobView(job: JobInfo): HTMLElement {
   }
   const result = job.result;
   if (job.status !== 'done' || !result) return box;
+  if (result.design) {
+    box.append(...designResult(job, result, result.design));
+    return box;
+  }
   box.append(h('h3', {}, 'Wynik'));
   for (const s of result.summary) box.append(h('p', {}, s));
   if (result.details.length) box.append(h('ul', { class: 'small' }, ...result.details.map((d) => h('li', {}, d))));
@@ -437,6 +574,7 @@ function panel(): Node[] {
   }
   if (job) out.push(jobView(job));
   else if (state.plan) out.push(planCard(state.plan));
+  else if (state.saved) out.push(savedDesign(state.saved));
   return out;
 }
 

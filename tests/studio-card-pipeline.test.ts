@@ -1,8 +1,10 @@
 /**
- * The fixed-cost template pipeline (docs/studio.md, "Template pipeline"): card-read parsing,
- * fractions -> mm, template-build output that loads and validates, the default plan (1 read,
- * 1 frame, N icons, under 0.10 $ for 9 icons), trace mode without image calls, the per-job
- * cost cap and cached input tokens in the ledger. Fake providers only: nothing is paid.
+ * The fixed-cost design pipeline (docs/studio.md, "Template pipeline"): card-read parsing,
+ * fractions -> mm, template-build output that loads and validates, the default plan (1 read
+ * on gpt-6.1-terra, 1 frame, N icons, the local zones; at most ~0.125 $ with 10 icons, under
+ * the 0.15 $ cap), colour zones end to end, the design summary for the result view, trace mode
+ * without image calls, the per-job cost cap and cached input tokens in the ledger. Fake
+ * providers only: nothing is paid.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -44,6 +46,12 @@ afterEach(() => {
 
 const pngOf = (w: number, h: number, color = '#c84') => sharp({ create: { width: w, height: h, channels: 3, background: color } }).png().toBuffer();
 
+/** A card photo: parchment with a band across the middle in the fake read's accent colour (#7a3b2e). */
+const bandCard = () =>
+  sharp(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="630" height="880"><rect width="630" height="880" fill="#e8dcc0"/><rect y="350" width="630" height="180" fill="#7a3b2e"/></svg>'))
+    .png()
+    .toBuffer();
+
 /* ------------------------------------------------------------------ card-read */
 
 describe('card-read answer', () => {
@@ -58,16 +66,18 @@ describe('card-read answer', () => {
     );
     answer.components.push({ name: 'Złoty Klucz!', kind: 'icon', description: 'a key', imagePrompt: '' });
     const r = parseCardRead(answer, { maxIcons: 2 });
-    expect(r.slots.map((s) => s.field)).toEqual(['name', 'cost', 'art', 'text', 'count_field', 'name_2']);
+    // Fields by role; the pushed slots have no role (other): the model's names, made valid.
+    expect(r.slots.map((s) => s.field)).toEqual(['title', 'cost', 'art', 'body', 'count_field', 'name']);
     const count = r.slots.find((s) => s.field === 'count_field')!;
     // 50..130 % clamped to the card.
     expect(count.box).toEqual([0.5, 0.9, 0.5, 0.1]);
     expect(count.color).toBe('#ffffff');
-    expect(r.slots.find((s) => s.field === 'name_2')!.color).toBe('#222222');
+    expect(r.slots.find((s) => s.field === 'name')!.color).toBe('#222222');
     // The frame entry is not an icon; the cap keeps the first two, the rest is reported.
     expect(r.components.map((c) => c.name)).toEqual(['coin', 'sword']);
     expect(r.dropped).toEqual(['zloty-klucz']);
-    expect(r.slots.find((s) => s.field === 'text')!.sampleText).toContain(':coin:');
+    expect(r.slots.find((s) => s.field === 'body')!.sampleText).toContain(':coin:');
+    expect(r.zones).toEqual([{ name: 'accent', color: '#7a3b2e', description: 'the round gem and the coloured band' }]);
     expect(r.fontsMood).toBe('display');
     expect(r.palette).toEqual(['#8a5a2b', '#f1e6c8']);
   });
@@ -125,16 +135,16 @@ describe('template-build', () => {
     ]);
     const t = await loadTemplate(lib, 'karta');
     expect([...t.icons.keys()]).toEqual(expect.arrayContaining(icons));
-    expect(t.layers.map((l) => `${l.id}:${l.type}`)).toEqual(['frame:image', 'name:text', 'cost:text', 'art:art', 'text:richtext']);
+    expect(t.layers.map((l) => `${l.id}:${l.type}`)).toEqual(['frame:image', 'title:text', 'cost:text', 'art:art', 'body:richtext']);
     // The cost box (0.8, 0.04, 0.1, 0.08 of the card) in mm.
     expect(t.layers.find((l) => l.id === 'cost')!.box).toEqual([50.4, 3.52, 6.3, 7.04]);
     expect(t.def.reference).toEqual({ src: 'reference.png', opacity: 0.5 });
     expect(t.def.fonts.map((f) => f.family)).toEqual(expect.arrayContaining(['Oswald', 'Source Sans 3']));
     const d = await loadDeck(lib, 'karta-sample');
     expect(d.cards.map((c) => c.id)).toEqual(['wzor', 'krotka', 'dluga']);
-    expect(d.cards[0]!.name).toBe('Miecz Świtu');
-    expect(String(d.cards[2]!.text).length).toBeGreaterThan(String(d.cards[0]!.text).length);
-    expect(String(d.cards[1]!.text).length).toBeLessThan(String(d.cards[0]!.text).length);
+    expect(d.cards[0]!.title).toBe('Miecz Świtu');
+    expect(String(d.cards[2]!.body).length).toBeGreaterThan(String(d.cards[0]!.body).length);
+    expect(String(d.cards[1]!.body).length).toBeLessThan(String(d.cards[0]!.body).length);
     expect(validateDeck(lib, d, t)).toEqual([]);
   });
 
@@ -241,7 +251,7 @@ describe('template pipeline (fake providers, fake snapper)', () => {
       .split('\n')
       .map((l) => JSON.parse(l) as LedgerEntry);
 
-  it('plans 1 read, 1 frame and N icons under 0.10 $ for 9 icons, and lists each call', async () => {
+  it('plans 1 read (terra, effort high), 1 frame and N icons under the cap, and lists each call', async () => {
     // The default config with the icon cap at 9.
     const file = join(dir, 'pipeline.default.yaml');
     const text = readFileSync(DEFAULT_CONFIG_FILE, 'utf8');
@@ -252,30 +262,37 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     const p = await plan('zrób szablon z tej karty 63x88', ['uploads/karta.png']);
     expect(p).toMatchObject({ intent: 'template-from-reference', mode: 'rebuild', maxUsd: 0.15 });
     expect(p.stages.map((s) => `${s.stage}/${s.model}`)).toEqual([
-      'card-read/gpt-6-luna',
+      'card-read/gpt-6.1-terra',
       'image-edit/gpt-image-2.5-sunburst',
       'image-gen/gpt-image-2.5-flare',
       'vectorize/vtracer',
+      'zones/sharp',
       'template-build/code',
     ]);
+    expect(p.stages[0]).toMatchObject({ effort: 'high', fallback: { provider: 'openai-text', model: 'gpt-6-luna' } });
     const calls = p.stages.flatMap((s) => s.calls ?? []);
-    expect(calls.map((c) => `${c.count} × ${c.label} (${c.model})`)).toEqual(['1 × odczyt karty (gpt-6-luna)', '1 × ramka (przerysowanie) (gpt-image-2.5-sunburst)', '9 × ikona (gpt-image-2.5-flare)']);
+    expect(calls.map((c) => `${c.count} × ${c.label} (${c.model})`)).toEqual(['1 × odczyt karty (gpt-6.1-terra)', '1 × ramka (przerysowanie) (gpt-image-2.5-sunburst)', '9 × ikona (gpt-image-2.5-flare)']);
     for (const c of calls) expect(c.usd).toBeGreaterThan(0);
-    expect(calls[0]!.usd).toBeLessThan(0.005);
+    // The read on terra with high effort (reasoning counted as output): ~0.025 $.
+    expect(calls[0]!.usd).toBeGreaterThan(0.01);
+    expect(calls[0]!.usd).toBeLessThan(0.03);
     expect(calls[2]!.usd / 9).toBeLessThan(0.008);
     expect(p.estimate.usd).toBeCloseTo(calls.reduce((n, c) => n + c.usd, 0), 6);
     expect(p.estimate.usd).toBeGreaterThan(0.05);
-    expect(p.estimate.usd).toBeLessThanOrEqual(0.1);
+    expect(p.estimate.usd).toBeLessThanOrEqual(0.12);
     expect(p.blocked).toBeUndefined();
     // Free stages: no calls listed.
     expect(p.stages.slice(3).every((s) => s.estimateUsd === 0 && !s.calls)).toBe(true);
   });
 
-  it('rebuild: reads once, redraws the frame, draws and vectorises the icons, builds the template; ledger records cached input', async () => {
+  it('rebuild: reads once, redraws the frame, draws and vectorises the icons, cuts the zones, builds the design; ledger records cached input', async () => {
     await setup(FAKE_PROVIDERS({ cachedInputTokens: 100 }));
+    // A card with a band in the accent colour the fake read reports.
+    await ws.write('uploads/karta.png', await bandCard());
     const p = await plan('zrób szablon z tej karty 63x88', ['uploads/karta.png']);
-    // Default cap 10 icons, still under the job's cap.
-    expect(p.estimate.usd).toBeLessThanOrEqual(0.1);
+    // Default cap 10 icons (the most it can cost), still under the job's cap.
+    expect(p.estimate.usd).toBeLessThanOrEqual(0.13);
+    expect(p.maxUsd).toBe(0.15);
     const job = await run(p);
     expect(job.status, JSON.stringify(job.error)).toBe('done');
 
@@ -289,6 +306,7 @@ describe('template pipeline (fake providers, fake snapper)', () => {
       `templates/${id}/icons/sword.svg`,
       `templates/${id}/reference.png`,
       `templates/${id}/template.yaml`,
+      `templates/${id}/zones/accent.png`,
     ]);
     expect(job.result!.files.find((f) => f.path.endsWith('frame.png'))?.costUsd).toBeGreaterThan(0);
 
@@ -296,30 +314,59 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     const text = runtime.registry.text('openai-text', runtime.config.get().providers['openai-text']!) as unknown as FakeProvider;
     expect(text.calls.map((c) => c.schema?.name)).toEqual(['card-read']);
     expect(text.calls[0]!.images).toHaveLength(1);
-    expect(text.calls[0]!.model).toBe('gpt-6-luna');
+    expect(text.calls[0]!.model).toBe('gpt-6.1-terra');
+    expect(text.calls[0]!.effort).toBe('high');
     const images = fake('openai-image').imageCalls;
     expect(images.map((c) => c.model).sort()).toEqual(['gpt-image-2.5-flare', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst']);
     const edit = images.find((c) => c.model === 'gpt-image-2.5-sunburst')!;
     expect(edit).toMatchObject({ size: '1024x1536', quality: 'medium' });
     expect(edit.refs).toHaveLength(1);
     expect(edit.prompt).toMatch(/all text and symbols removed/);
+    // The accent zones are asked for in neutral grey.
+    expect(edit.prompt).toMatch(/neutral light grey.*the round gem and the coloured band \(now #7a3b2e\)/);
     for (const c of images.filter((i) => i.model === 'gpt-image-2.5-flare')) expect(c).toMatchObject({ size: '1024x1024', quality: 'low', background: 'transparent' });
 
     const read = ledger().find((e) => e.stage === 'card-read')!;
-    expect(read).toMatchObject({ model: 'gpt-6-luna', cachedInputTokens: 100 });
+    expect(read).toMatchObject({ model: 'gpt-6.1-terra', cachedInputTokens: 100 });
     expect(read.inputTokens).toBeGreaterThanOrEqual(100);
     expect(ledger().filter((e) => e.stage === 'image-gen')).toHaveLength(2);
     expect(job.result!.costUsd).toBeLessThan(0.15);
 
-    // Rendered previews: trim of the first card, then each sample card in debug.
-    expect(snaps.map((s) => s.mode)).toEqual(['trim', 'debug', 'debug', 'debug']);
-    expect(job.result!.previews.map((pv) => pv.card)).toEqual(['wzor', 'wzor (debug)', 'krotka (debug)', 'dluga (debug)']);
+    // Previews: trim and debug of the card as read, the zones overview, the card in another
+    // colour, then the other sample cards in debug.
+    expect(snaps.map((s) => `${s.card}/${s.mode}`)).toEqual(['wzor/trim', 'wzor/debug', 'inny-kolor/trim', 'krotka/debug', 'dluga/debug']);
+    expect(job.result!.previews.map((pv) => `${pv.card}/${pv.mode}`)).toEqual([
+      'wzor/trim',
+      'wzor (debug)/debug',
+      'strefy koloru/zones',
+      'w innym kolorze/trim',
+      'krotka (debug)/debug',
+      'dluga (debug)/debug',
+    ]);
+
+    // The design summary for the result view: slots by role, the zone.
+    expect(job.result!.design).toMatchObject({ template: id, deck: `${id}-sample`, name: 'Karta testowa' });
+    expect(job.result!.design!.slots.map((s) => `${s.id}:${s.role}`)).toEqual(['title:title', 'cost:cost', 'art:art', 'body:body']);
+    expect(job.result!.design!.zones).toEqual([{ name: 'accent', color: '#7a3b2e', description: 'the round gem and the coloured band', coverage: expect.any(Number) }]);
+    expect(job.result!.design!.zones[0]!.coverage).toBeGreaterThan(0.05);
 
     const accepted = await post(`/studio/api/assistant/jobs/${job.id}/accept`);
     expect(accepted.status).toBe(200);
-    const yaml = parse(readFileSync(join(ws.root, `templates/${id}/template.yaml`), 'utf8')) as { reference?: { src: string }; layers: { id: string; src?: string }[] };
-    expect(yaml.layers[0]).toMatchObject({ id: 'frame', src: 'frame.png' });
+    const yaml = parse(readFileSync(join(ws.root, `templates/${id}/template.yaml`), 'utf8')) as {
+      reference?: { src: string };
+      vars: Record<string, string>;
+      layers: { id: string; src?: string; zones?: unknown[]; grow?: { axis: string } }[];
+    };
+    expect(yaml.layers[0]).toMatchObject({ id: 'frame', src: 'frame.png', zones: [{ mask: 'zones/accent.png', color: 'var(--accent)', blend: 'multiply' }] });
+    expect(yaml.vars.accent).toBe('#7a3b2e');
+    expect(yaml.layers.find((l) => l.id === 'title')?.grow?.axis).toBe('x');
+    expect(yaml.layers.find((l) => l.id === 'body')?.grow?.axis).toBe('y');
     expect(yaml.reference?.src).toBe('reference.png');
+    // The frame under the zone is neutral now (the fake redraw painted the disc brown).
+    const frame = await sharp(readFileSync(join(ws.root, `templates/${id}/frame.png`))).raw().toBuffer({ resolveWithObject: true });
+    const centre = (frame.info.height / 2) * frame.info.width + frame.info.width / 2;
+    const [r, g, b] = [...frame.data.subarray(centre * frame.info.channels, centre * frame.info.channels + 3)];
+    expect(Math.max(r!, g!, b!) - Math.min(r!, g!, b!)).toBeLessThan(4);
     expect(readFileSync(join(ws.root, `templates/${id}/icons/coin.svg`), 'utf8')).toContain('fill="currentColor"');
   });
 
@@ -331,13 +378,13 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     expect(job.result!.warnings.join('\n')).toMatch(/Do poprawienia w edytorze szablonu.*does not fit/);
   });
 
-  it('trace mode: one luna call, no image calls, the photo is the frame', async () => {
+  it('trace mode: one read call, no image calls, no zones, the photo is the frame', async () => {
     await setup(FAKE_PROVIDERS());
     const p = await plan('zrób szablon z tej karty jak na zdjęciu 63x88', ['uploads/karta.png']);
     expect(p.mode).toBe('trace');
     expect(p.stages.map((s) => s.stage)).toEqual(['card-read', 'template-build']);
     expect(p.estimate.usd).toBeGreaterThan(0);
-    expect(p.estimate.usd).toBeLessThan(0.005);
+    expect(p.estimate.usd).toBeLessThan(0.03);
     const job = await run(p);
     expect(job.status, JSON.stringify(job.error)).toBe('done');
     expect(fake('openai-image').imageCalls).toHaveLength(0);
@@ -345,6 +392,18 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     expect(text.calls).toHaveLength(1);
     expect(job.result!.files.map((f) => f.path).sort()).toEqual(['decks/karta-testowa-sample/deck.yaml', 'templates/karta-testowa/reference.png', 'templates/karta-testowa/template.yaml']);
     expect(job.result!.warnings.join('\n')).toMatch(/Tryb trace/);
+    expect(job.result!.design!.zones).toEqual([]);
+  });
+
+  it('a zone colour that is not on the card is dropped with a warning', async () => {
+    await setup(FAKE_PROVIDERS());
+    // The default upload is one flat colour: no accent band.
+    const job = await run(await plan('zrób szablon z tej karty 63x88', ['uploads/karta.png']));
+    expect(job.status, JSON.stringify(job.error)).toBe('done');
+    expect(job.result!.warnings.join('\n')).toMatch(/Strefy koloru „accent” \(#7a3b2e\) nie znaleziono/);
+    expect(job.result!.files.map((f) => f.path)).not.toContain('templates/karta-testowa/zones/accent.png');
+    expect(job.result!.design!.zones).toEqual([]);
+    expect(job.result!.previews.map((pv) => pv.mode)).toEqual(['trim', 'debug', 'debug', 'debug']);
   });
 
   it('asks for a picture first', async () => {
@@ -375,13 +434,16 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     await setup(FAKE_PROVIDERS());
     const p = await plan('nowa ramka karty w stylu art deco, bez tekstu');
     expect(p).toMatchObject({ intent: 'frame-from-description', mode: 'frame' });
-    expect(p.stages.map((s) => s.stage)).toEqual(['image-prompt', 'image-gen', 'card-read', 'image-gen', 'vectorize', 'template-build']);
+    expect(p.stages.map((s) => s.stage)).toEqual(['image-prompt', 'image-gen', 'card-read', 'image-gen', 'vectorize', 'zones', 'template-build']);
     expect(p.estimate.usd).toBeLessThanOrEqual(0.15);
     const job = await run(p);
     expect(job.status, JSON.stringify(job.error)).toBe('done');
     const files = job.result!.files.map((f) => f.path);
     expect(files).toContain('templates/karta-testowa/frame.png');
     expect(files).toContain('templates/karta-testowa/icons/coin.svg');
+    // The fake frame has a disc in the accent colour: the frame is the picture the zone comes from.
+    expect(files).toContain('templates/karta-testowa/zones/accent.png');
+    expect(job.result!.design!.zones.map((z) => z.name)).toEqual(['accent']);
     expect(files).not.toContain('templates/karta-testowa/reference.png');
     expect(job.result!.files.find((f) => f.path.endsWith('frame.png'))?.costUsd).toBeGreaterThan(0);
     // The read looked at the generated frame.
