@@ -1,8 +1,8 @@
 /**
  * Assistant panel slot: every studio view puts one `<aside class="assistant">` next to its
- * content with the view's context in data attributes. The AI pipeline (a later change)
- * registers a renderer with setAssistantRenderer and fills the slot; until then it shows a
- * placeholder.
+ * content with the view's context in data attributes. The AI pipeline's panel
+ * (assistant-panel.ts) registers a renderer with setAssistantRenderer and fills the slot;
+ * without one it shows a placeholder.
  */
 import { h } from './dom.ts';
 
@@ -11,6 +11,8 @@ export interface AssistantContext {
   deck?: string;
   card?: string;
   template?: string;
+  /** The card selected right now (the deck editor's selection changes without a re-render). */
+  currentCard?: () => string | undefined;
   /** Called by the assistant after it changed workspace files, so the view reloads them. */
   refresh: () => void;
 }
@@ -18,6 +20,14 @@ export interface AssistantContext {
 export type AssistantRenderer = (slot: HTMLElement, ctx: AssistantContext) => void;
 
 let renderer: AssistantRenderer | null = null;
+let dirtyProbe: () => boolean = () => false;
+
+/** The shell tells the assistant whether the view has unsaved changes (accepting a result reloads the view). */
+export function setDirtyProbe(fn: () => boolean): void {
+  dirtyProbe = fn;
+}
+
+export const viewIsDirty = (): boolean => dirtyProbe();
 
 export function setAssistantRenderer(fn: AssistantRenderer | null): void {
   renderer = fn;

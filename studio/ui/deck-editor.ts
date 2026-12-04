@@ -291,7 +291,7 @@ function editor(id: string, file: string, doc: DeckDocument, deck: LoadedDeck, t
         h('div', { class: 'preview' }, preview),
         reportBox,
       ),
-      assistantPanel({ view: 'deck', deck: id, card: cardIds(doc)[index], template: template.id, refresh: ctx.rerender }),
+      assistantPanel({ view: 'deck', deck: id, card: cardIds(doc)[index], currentCard: () => cardIds(doc)[index], template: template.id, refresh: ctx.rerender }),
     ),
   );
 }

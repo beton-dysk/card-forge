@@ -4,9 +4,9 @@ The studio is a password-protected editor at `https://card-forge.<domain>/studio
 decks and templates in a private workspace on the NAS, previews cards live, and publishes a
 finished deck to the gallery with one click. Everything stays private until „Publikuj”.
 
-The AI assistant is a later step: every view already has an empty assistant panel
-(`studio/ui/assistant.ts`), and the server takes route plugins (`StudioPlugin` in
-`studio/server/app.ts`).
+Every view has an AI assistant panel. You describe a change (optionally with pictures),
+check the plan and its cost, run it, and look at the diff and previews. Then you keep or
+discard the result. See [AI assistant](#ai-assistant).
 
 ## Architecture
 
@@ -30,6 +30,7 @@ browser ── Traefik ─┬─ /studio, /studio/...  (priority 1000) ──> c
   - `render.ts`: lazy Chromium.
   - `app.ts`: routes.
   - `main.ts`: entry point.
+  - `pipeline/`: the AI assistant (a `StudioPlugin`), see [AI assistant](#ai-assistant).
 - **UI** (`studio/ui/`): vanilla TypeScript with the `h()` helper and plain CSS, like the
   gallery; UI strings are Polish. `vite build --mode studio` builds it into
   `build/studio-ui/`, part of `npm run build`. Like the gallery, it bundles only the public
@@ -86,8 +87,11 @@ studio deck or template must not reuse a committed id.
   - It shows a debug preview with the reference-opacity slider.
   - „Wgraj wzorzec” stores a reference picture as `templates/<id>/reference.<ext>` and sets
     the `reference:` key.
-- **Header**: a spend placeholder (`GET /studio/api/spend`), „Cofnij ostatnią zmianę”, the
-  gallery link and „Wyloguj”.
+- **Header**:
+  - the spend meter (`GET /studio/api/spend`): USD spent of the monthly budget, Claude plan
+    usage separately, and a warning when `pipeline.yaml` is invalid;
+  - „Cofnij ostatnią zmianę”, the gallery link and „Wyloguj”.
+- **Assistant panel** (`assistant-panel.ts`, on every view): see [AI assistant](#ai-assistant).
 
 ## Environment
 
@@ -102,6 +106,8 @@ studio deck or template must not reuse a committed id.
 | `STUDIO_PORT`, `STUDIO_HOST` | optional | Listen address (default `0.0.0.0:8080`). |
 | `STUDIO_SESSION_DAYS` | optional | Session lifetime (default 7). |
 | `STUDIO_MAX_UPLOAD_MB` | optional | Upload and binary file limit (default 25). Text files are limited to 2 MB. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | GitHub secret → `.env` | Token of the owner's Claude subscription (`claude setup-token`) for the `claude-code` provider. Read the [subscription policy](#subscription-policy) first. |
+| `OPENAI_API_KEY` | GitHub secret → `.env` | Key of the `openai-text` provider (paid; counts against the budget). |
 
 ### Moving the data
 
@@ -153,6 +159,200 @@ The file API:
 Every write and delete first snapshots the previous state into `.history/<stamp>/`. Undo
 restores the newest snapshot (or removes a created file) and drops it, so repeated undo walks
 back through the history. The last 200 snapshots are kept.
+
+## AI assistant
+
+The assistant has two parts:
+
+- the server, `studio/server/pipeline/`, mounted as a `StudioPlugin` in `main.ts`;
+- the UI, `studio/ui/assistant-panel.ts`.
+
+Every stage and every provider is picked by name from the config. Swapping a model or a
+vendor is a config change, not a code change.
+
+### Flow
+
+1. **Plan** (`POST /studio/api/assistant/plan {prompt, attachments, context}`).
+   - The **router** reads the request and the context: view, deck, card and template. The
+     panel shows the context as chips, and each chip can be switched off.
+   - It returns `{intent, target{deck, card, template}, params, question?}`.
+   - When the request is ambiguous, the router returns a question instead of guessing. The
+     panel shows it, and the answer is added to the request for the next plan.
+   - Otherwise the plan lists the intent's stages with provider, model, effort and cost
+     estimate. It also shows the month's spend and whether the budget allows the run.
+2. **Run** (`POST /studio/api/assistant/run {plan}`).
+   - A job copies the files its stages need (e.g. `decks/<id>/deck.yaml`) into a temporary
+     directory and runs the stages there, never in the workspace.
+   - Progress is streamed over Server-Sent Events (`GET /studio/api/assistant/jobs/<id>/events`).
+3. **Result**:
+   - a unified diff of every changed file;
+   - PNG previews of the changed cards, rendered by the server's render session
+     (`jobs.previews`; Chromium starts lazily).
+4. **„Zachowaj”** (`POST …/jobs/<id>/accept`) writes the changed files into the workspace
+   through the normal file API.
+   - Each write snapshots the previous version into `.history/`, so „Cofnij ostatnią
+     zmianę” reverts it.
+   - If a file changed in the workspace since the job started, accepting is refused (409).
+5. **„Odrzuć”** (`POST …/jobs/<id>/reject`) discards the job, and stops it while it runs.
+
+Plans live 30 minutes in memory, finished jobs one hour. One job runs at a time.
+
+### Intents and stages
+
+| Intent | Meaning | Stages (default) |
+|---|---|---|
+| `edit-cards` | change existing cards | `deck-edit` |
+| `add-cards` | add cards to a deck | `deck-edit` |
+| `style-reference` | a style reference picture | not yet (image stages) |
+| `art` | an illustration for a card | not yet (image stages) |
+| `icons` | icons, vectorised | not yet (image stages) |
+| `template-from-reference` | a template from a photo of a card | not yet (agent stage) |
+| `frame-from-description` | a new frame from a description | not yet (agent stage) |
+| `unknown` | none of these; the router asks a question | – |
+
+An intent without stages is recognised and reported as not available yet.
+
+**`deck-edit`** sends the model:
+
+- the template's fields (`templateFields`: name, kinds, required, `varsBy` values);
+- the icons;
+- the deck YAML;
+- the request.
+
+The model answers `{summary, cards, remove}`:
+
+- `cards` holds complete card objects. An existing id updates that card: `null` removes a
+  field, and an omitted field stays. A new id appends a card.
+- `remove` lists card ids to delete.
+
+The output schema is generated per template: a strict JSON Schema with only the template's
+fields. The edit is applied to the job's copy through the yaml Document API, so comments
+survive. It is then checked before it is offered:
+
+- every changed card against `CardSchema` and `checkCard`: unknown, missing and invalid
+  fields, unknown icons;
+- the whole deck against `DeckSchema`.
+
+A failing answer is refused and not cached, and the step's fallback is tried.
+
+### Config
+
+`studio/pipeline.default.yaml` is the default. The optional override
+`$CF_STUDIO_DIR/pipeline.yaml` holds only the keys to change. On the NAS it is
+`/share/Container/stacks/ops/card-forge/data/studio/pipeline.yaml`.
+
+- Mappings merge key by key, lists replace, and `null` removes a key.
+- The file is re-read when it changes, without a restart.
+- It is validated with zod. Unknown keys, providers, provider types and stages are errors.
+
+An invalid override is reported in the plan card and the spend meter. The default is used
+until the file is fixed.
+
+| Key | Meaning |
+|---|---|
+| `budget.monthlyUsd` | Monthly limit of paid calls (default 2 USD). |
+| `providers.<name>` | `type` (implementation), `billing` (`usd`, `claude-plan`, `free`), `timeoutSec`, `options`. |
+| `prices.<model>` | USD per million `input`/`output` tokens, per `image`, per `call`. Used for estimates, and for actual costs when the provider reports only tokens. |
+| `router` | `provider`, `model`, `effort`, optional `fallback {provider, model, effort}`. Default: `claude-code` with `haiku`, effort `low`; fallback `openai-text`. |
+| `intents.<intent>.stages` | Ordered steps: `stage`, `provider`, `model`, `effort`, `params`, optional `fallback`. |
+| `jobs` | `previews` (render the changed cards), `maxPreviews`. |
+
+Example override that routes everything through OpenAI (see the policy below):
+
+```yaml
+router: { provider: openai-text, model: gpt-5-mini, effort: low, fallback: null }
+intents:
+  edit-cards: { stages: [{ stage: deck-edit, provider: openai-text, model: gpt-5-mini, effort: medium }] }
+  add-cards: { stages: [{ stage: deck-edit, provider: openai-text, model: gpt-5-mini, effort: medium }] }
+```
+
+### Providers
+
+The interfaces are in `pipeline/types.ts`:
+
+- `TextProvider.complete({system, messages, images, schema, model, effort})`,
+- `ImageProvider.generate/edit({prompt, refs, size, quality, background})`,
+- `AgentProvider.run({task, workdir, tools, model, maxTurns})`,
+- `Stage {id, inputs, estimate(ctx), run(ctx)}`.
+
+The registry (`pipeline/registry.ts`) maps provider types and stage ids to implementations.
+
+| Type | Does | Billing |
+|---|---|---|
+| `claude-code` | text, agent | `claude-plan` |
+| `openai-text` | text | `usd` |
+| `fake` | text, image, agent | `free` |
+
+**`claude-code`** runs the unmodified Claude Code CLI, which the studio image installs:
+
+    claude -p --output-format json --json-schema <schema> --model <m> --tools <list or "">
+
+- The prompt goes in on stdin.
+- Each call gets a temporary working directory and an isolated `HOME`; both are deleted
+  afterwards.
+- Only `PATH`, `HOME`, `LANG`, `TZ` and `CLAUDE_CODE_OAUTH_TOKEN` reach the CLI.
+- Attached pictures are copied into the call directory and read with the `Read` tool.
+- It parses `structured_output` (or `result`), `total_cost_usd` and `usage`.
+- A call fails on `is_error`, a non-success subtype, a bad exit code or missing JSON. A call
+  that times out is stopped with SIGTERM, then SIGKILL.
+
+**`openai-text`** uses the official `openai` SDK and needs `OPENAI_API_KEY`.
+
+- It calls the Responses API with strict structured output (`text.format = json_schema`).
+- Pictures go in as data URLs.
+- Effort maps to `reasoning.effort`.
+
+**`fake`** gives deterministic answers and never calls anything. All tests and CI use it.
+`options.responses.<schema name>` sets a fixed answer, and `options.fail` makes calls fail.
+
+Image providers (t4) and agent stages (t5) plug into the same interfaces.
+
+Every provider call goes through the runtime (`pipeline/runtime.ts`):
+
+    cache lookup -> budget check -> provider -> ledger -> validation -> cache
+
+When the provider fails, or its answer does not validate, the step's `fallback` is tried the
+same way.
+
+### Subscription policy
+
+The `claude-code` provider uses the owner's personal Claude subscription (the token from
+`claude setup-token`). That is allowed **only while the studio is used by the owner alone**.
+Routing other people's requests through a personal plan is not allowed.
+
+If the studio password is ever shared with anyone else, first switch the router and every
+stage to `openai-*` (or to an Anthropic API key provider) in `pipeline.yaml`, as in the
+example above. The same note is at the top of `studio/pipeline.default.yaml`.
+
+### Budget and ledger
+
+- **Before a paid call**, the runtime estimates its cost from `prices` (prompt size, picture
+  count, expected output).
+  - A `billing: usd` call is refused when the month-to-date spend plus the estimate exceeds
+    `budget.monthlyUsd`.
+  - The plan shows the estimate, and is blocked up front when the run would not fit.
+- **After the call**, the actual cost is appended to `$CF_STUDIO_DIR/.ledger.jsonl`. The cost
+  is what the provider reported, else tokens × price.
+  - Each call is one JSON line: time, job, stage, provider, model, billing, estimate, cost,
+    tokens, cached, error.
+  - Failed calls are logged too.
+- **Months** are calendar months in UTC; a new month starts from zero.
+- **`claude-code` costs** are tracked as **Claude plan usage**: the `total_cost_usd` that
+  Claude Code reports, a USD equivalent. They are shown separately in the header and never
+  count against the USD budget.
+
+### Cache
+
+The cache key is the sha256 of the stage, provider, model, params (effort, schema), prompt,
+and the sha256 of every input file. Answers are stored in `$CF_STUDIO_DIR/.cache/<key>.json`.
+
+- A hit costs nothing. It is logged with cost 0 and shown as „z cache” in the plan and the
+  progress.
+- Only answers that passed validation are stored.
+- Delete `.cache/` to clear it.
+
+`.ledger.jsonl`, `.cache/`, `pipeline.yaml` and `.history/` sit at the workspace root, which
+the file API never serves.
 
 ## Publish flow
 
@@ -220,9 +420,24 @@ The gallery's index refreshes every 30 s; the studio's view of the published fol
     npm run studio            # build the UI, then serve http://localhost:8080/studio/
                               # (workspace ./private/studio; set STUDIO_PASSWORD, COOKIE_SECURE=0)
     npm run studio:server     # serve without rebuilding the UI
-    npm test                  # unit tests: tests/studio-*.test.ts
-    scripts/export-docker.sh test:e2e tests/e2e/studio.spec.ts   # end to end in the Playwright image
+    npm test                  # unit tests: tests/studio-*.test.ts (pipeline: tests/studio-pipeline*.test.ts)
+    scripts/export-docker.sh test:e2e tests/e2e/studio.spec.ts tests/e2e/studio-assistant.spec.ts
+
+The last line runs the end-to-end tests in the Playwright image.
+
+To try the assistant locally without any model, put the `fake` provider into
+`private/studio/pipeline.yaml`, as `tests/e2e/studio-assistant.spec.ts` does.
+
+The pipeline tests use only the `fake` provider. The `claude-code` provider is tested
+against a stub `claude` executable on `PATH`, so CI never calls a real model.
 
 The end-to-end test starts the real server on a temporary workspace (`out/e2e/studio-data`).
 It covers this flow: log in, create a deck from `demo-equipment`, edit a field and see the
 preview change, save, check the file on disk, publish, and check the published index.
+
+`tests/e2e/studio-assistant.spec.ts` runs the assistant on the fake provider:
+
+1. an unclear request gets a question;
+2. plan, run, diff and previews;
+3. accept (the file on disk), then undo;
+4. reject.

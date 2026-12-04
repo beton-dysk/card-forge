@@ -1,0 +1,272 @@
+/**
+ * Interfaces of the AI pipeline (docs/studio.md, "AI assistant"). Every provider and stage is
+ * picked by name from the pipeline config (studio/pipeline.default.yaml, overridable at
+ * $CF_STUDIO_DIR/pipeline.yaml), so swapping a model or a vendor never changes code.
+ *
+ * - TextProvider: one structured completion (router, deck edits).
+ * - ImageProvider: image generation and editing (stages come later).
+ * - AgentProvider: an agent run in a job directory (stages come later).
+ * - Stage: one step of an intent; it estimates its cost and runs against a job.
+ */
+import type { Library } from '../../../src/library.ts';
+
+/** Reasoning effort, as the Claude Code CLI names it; providers map it to their own scale. */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/**
+ * Who pays for a provider's calls:
+ * - `usd`: a paid API; counts against the monthly USD budget,
+ * - `claude-plan`: the owner's Claude subscription; tracked separately, never counts against the budget,
+ * - `free`: local or fake; costs nothing.
+ */
+export type Billing = 'usd' | 'claude-plan' | 'free';
+
+/** A JSON Schema for structured output, with a name (OpenAI needs one; the fake provider dispatches on it). */
+export interface JsonSchema {
+  name: string;
+  schema: Record<string, unknown>;
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** A picture on disk given to a model. */
+export interface InputImage {
+  /** Absolute path. */
+  path: string;
+  /** Workspace path (e.g. uploads/x.png), for prompts and logs. */
+  name: string;
+  mediaType: string;
+}
+
+/** Token usage and cost as reported by a provider (any field may be missing). */
+export interface Usage {
+  inputTokens?: number;
+  outputTokens?: number;
+  /** Images produced (image providers). */
+  images?: number;
+  /** Cost reported by the provider itself (Claude Code's total_cost_usd). */
+  costUsd?: number;
+}
+
+export interface TextRequest {
+  system: string;
+  messages: ChatMessage[];
+  images?: InputImage[];
+  /** Structured output: the result's `data` follows this schema. */
+  schema?: JsonSchema;
+  model: string;
+  effort?: Effort;
+  /** Per-call directory the provider may use as its working directory. */
+  workdir?: string;
+  signal?: AbortSignal;
+}
+
+export interface TextResult {
+  /** Raw text of the answer. */
+  text: string;
+  /** Parsed structured output (with `schema`). */
+  data?: unknown;
+  usage: Usage;
+  model: string;
+}
+
+export interface TextProvider {
+  readonly name: string;
+  complete(request: TextRequest): Promise<TextResult>;
+}
+
+export interface ImageRequest {
+  prompt: string;
+  /** Reference pictures (style, the card art to edit). */
+  refs?: InputImage[];
+  /** e.g. 1024x1536. */
+  size?: string;
+  quality?: 'low' | 'medium' | 'high' | 'auto';
+  background?: 'transparent' | 'opaque' | 'auto';
+  model: string;
+  signal?: AbortSignal;
+}
+
+export interface ImageResult {
+  images: { data: Buffer; mediaType: string }[];
+  usage: Usage;
+  model: string;
+}
+
+export interface ImageProvider {
+  readonly name: string;
+  generate(request: ImageRequest): Promise<ImageResult>;
+  edit(request: ImageRequest): Promise<ImageResult>;
+}
+
+export interface AgentRequest {
+  task: string;
+  /** The agent's working directory (a job copy; it may write only there). */
+  workdir: string;
+  /** Allowed tools, e.g. ["Read", "Write", "Edit", "Bash(npm run studio-snap:*)"]. */
+  tools: string[];
+  model: string;
+  maxTurns?: number;
+  effort?: Effort;
+  schema?: JsonSchema;
+  signal?: AbortSignal;
+}
+
+export interface AgentResult {
+  text: string;
+  data?: unknown;
+  usage: Usage;
+  turns?: number;
+}
+
+export interface AgentProvider {
+  readonly name: string;
+  run(request: AgentRequest): Promise<AgentResult>;
+}
+
+/** A provider failed (not configured, network, bad output, timeout). The runtime may try the fallback. */
+export class ProviderError extends Error {
+  readonly provider: string;
+  constructor(provider: string, message: string) {
+    super(message);
+    this.name = 'ProviderError';
+    this.provider = provider;
+  }
+}
+
+/* ------------------------------------------------------------------ stages */
+
+/** What the router understood. */
+export const INTENTS = [
+  'edit-cards',
+  'add-cards',
+  'style-reference',
+  'art',
+  'icons',
+  'template-from-reference',
+  'frame-from-description',
+  'unknown',
+] as const;
+export type Intent = (typeof INTENTS)[number];
+
+export interface Target {
+  deck?: string;
+  card?: string;
+  template?: string;
+}
+
+/** The user's request as the stages see it. */
+export interface AssistantRequest {
+  prompt: string;
+  /** Workspace paths of attached pictures (uploads/...). */
+  attachments: string[];
+  /** Where the user is (the view's deck, card and template). */
+  context: Target & { view?: string };
+}
+
+export interface RoutedRequest extends AssistantRequest {
+  intent: Intent;
+  target: Target;
+  params: Record<string, string>;
+}
+
+/** One configured step: which stage, with which provider and model. */
+export interface StepConfig {
+  stage: string;
+  provider: string;
+  model: string;
+  effort?: Effort;
+  params: Record<string, unknown>;
+  fallback?: { provider: string; model: string; effort?: Effort };
+}
+
+/** Cost estimate of a stage (USD for paid providers; Claude plan usage separately). */
+export interface StageEstimate {
+  usd: number;
+  planUsd: number;
+  /** The answer is already in the cache: running costs nothing. */
+  cached: boolean;
+}
+
+export interface StageProgress {
+  (message: string): void;
+}
+
+/** A provider call as a stage asks for it (the model and effort come from the step). */
+export type TextCall = Omit<TextRequest, 'model' | 'effort' | 'workdir' | 'signal'>;
+
+export interface CallOptions {
+  /** Checks the answer; a throw means "bad answer": not cached, the fallback is tried. */
+  validate?: (result: TextResult) => void;
+  /** Expected output tokens, for the budget check before the call (default 1000). */
+  outputTokens?: number;
+}
+
+export interface CallOutcome extends TextResult {
+  cached: boolean;
+  /** Provider that answered (the fallback's name when it was used). */
+  provider: string;
+  billing: Billing;
+  /** Actual cost, USD (Claude plan usage for `claude-plan`). */
+  costUsd: number;
+}
+
+/** Provider access for stages: cache, budget, ledger and fallback included (runtime.ts). */
+export interface StageRuntime {
+  complete(step: StepConfig, call: TextCall, options?: CallOptions & { signal?: AbortSignal; workdir?: string }): Promise<CallOutcome>;
+  /** Estimate of one text call: input from the prompt size, `outputTokens` as given. */
+  estimateText(step: StepConfig, call: TextCall, outputTokens: number): Promise<StageEstimate>;
+}
+
+/** Everything a stage gets (see jobs.ts). */
+export interface StageContext {
+  runtime: StageRuntime;
+  /** The card library the job sees: repository, published, workspace, then the job's own files on top. */
+  library: () => Promise<Library>;
+  step: StepConfig;
+  request: RoutedRequest;
+  /** Job id (for logs and cache-independent naming). */
+  jobId: string;
+  /** Root of the job's copy of the workspace files (same layout as the workspace). */
+  filesDir: string;
+  /** A scratch directory for providers. */
+  workDir: string;
+  /** The request's attached pictures. */
+  images: InputImage[];
+  progress: StageProgress;
+  /** Values earlier stages left for later ones. */
+  state: Record<string, unknown>;
+  signal?: AbortSignal;
+}
+
+export interface StageOutput {
+  /** One Polish sentence for the user. */
+  summary: string;
+  /** Short lines with what changed. */
+  details?: string[];
+  /** Problems that do not block the result (Polish or engine messages). */
+  warnings?: string[];
+  /** Cards to render as previews. */
+  previews?: { deck: string; template: string; cards: Record<string, unknown>[] }[];
+}
+
+export interface Stage {
+  readonly id: string;
+  /** Workspace paths the stage reads and may change (copied into the job before it runs). */
+  inputs(request: RoutedRequest): string[];
+  estimate(ctx: StageContext): Promise<StageEstimate>;
+  run(ctx: StageContext): Promise<StageOutput>;
+}
+
+/** A stage refused its input or its model's output; the message is shown to the user. */
+export class StageError extends Error {
+  readonly details: string[];
+  constructor(message: string, details: string[] = []) {
+    super(message);
+    this.name = 'StageError';
+    this.details = details;
+  }
+}

@@ -1,0 +1,176 @@
+/**
+ * Router: turns the user's request (plus where they are in the studio) into
+ * `{intent, target{deck, card, template}, params, question?}`. When the request is ambiguous
+ * the model returns a question instead of guessing, and the panel shows it.
+ *
+ * The router is configured like a stage (`router:` in the pipeline config: by default Claude
+ * Code with Haiku and low effort, falling back to openai-text) and runs through the same
+ * runtime (cache, budget, ledger, fallback).
+ */
+import { z } from 'zod';
+import { jsonBlocks, registerFakeAnswer } from './providers/fake.ts';
+import { INTENTS, type AssistantRequest, type CallOutcome, type Intent, type JsonSchema, type StageRuntime, type StepConfig, type Target, type TextCall } from './types.ts';
+
+const nullableString = { type: ['string', 'null'] };
+
+/** Strict JSON Schema (OpenAI strict mode: every key required, no extra keys). */
+export const ROUTER_SCHEMA: JsonSchema = {
+  name: 'router',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['intent', 'target', 'params', 'question'],
+    properties: {
+      intent: { type: 'string', enum: [...INTENTS] },
+      target: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['deck', 'card', 'template'],
+        properties: { deck: nullableString, card: nullableString, template: nullableString },
+      },
+      params: {
+        type: 'array',
+        description: 'Extra parameters, e.g. {"name":"count","value":"5"}.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['name', 'value'],
+          properties: { name: { type: 'string' }, value: { type: 'string' } },
+        },
+      },
+      question: { ...nullableString, description: 'A short question (in Polish) when the request is ambiguous; null otherwise.' },
+    },
+  },
+};
+
+const RouterAnswerSchema = z.object({
+  intent: z.enum(INTENTS),
+  target: z
+    .object({ deck: z.string().nullish(), card: z.string().nullish(), template: z.string().nullish() })
+    .default({}),
+  params: z.array(z.object({ name: z.string(), value: z.union([z.string(), z.number(), z.boolean()]) })).default([]),
+  question: z.string().nullish(),
+});
+
+export interface RouteResult {
+  intent: Intent;
+  target: Target;
+  params: Record<string, string>;
+  /** Set when the assistant needs an answer before it can plan. */
+  question?: string;
+}
+
+/** What the router may refer to. */
+export interface RouterKnown {
+  /** Decks of the studio workspace (the ones the assistant may change). */
+  decks: string[];
+  templates: string[];
+}
+
+export const SYSTEM_PROMPT = `You are the request router of card-forge studio, a tool for making playing cards.
+Classify the user's request (usually Polish) into exactly one intent:
+- edit-cards: change existing cards of a deck (texts, values, icons, fields).
+- add-cards: add new cards to a deck.
+- style-reference: make a style reference picture for a deck (e.g. watercolour, steampunk).
+- art: make an illustration for a card.
+- icons: make icons (e.g. sword, shield, coin).
+- template-from-reference: build a card template from an attached photo or scan of a card.
+- frame-from-description: design a new card frame from a description.
+- unknown: none of these.
+
+Rules:
+- target.deck, target.card, target.template: ids from the context or the lists given; the
+  context's deck/card/template apply unless the user names another one. Use null when unknown.
+- params: what the request specifies, as name/value strings (e.g. count=5, subjects=sword,shield).
+- If the request is ambiguous (several intents fit, or the deck/card it is about is unclear and
+  not in the context), set question to one short question in Polish and do not guess.
+  Otherwise question is null.`;
+
+export function routerCall(request: AssistantRequest, known: RouterKnown): TextCall {
+  const context = {
+    request: request.prompt,
+    context: request.context,
+    attachments: request.attachments,
+    studioDecks: known.decks,
+    templates: known.templates,
+  };
+  return {
+    system: SYSTEM_PROMPT,
+    messages: [{ role: 'user', content: `Request:\n${request.prompt}\n\nContext:\n\`\`\`json\n${JSON.stringify(context, null, 2)}\n\`\`\`` }],
+    schema: ROUTER_SCHEMA,
+  };
+}
+
+const CARD_INTENTS: readonly Intent[] = ['edit-cards', 'add-cards'];
+
+/** Validates and normalises a router answer. Throws on a malformed answer (the fallback is tried then). */
+export function parseRouterAnswer(data: unknown, request: AssistantRequest, known?: RouterKnown): RouteResult {
+  const a = RouterAnswerSchema.parse(data);
+  const clean = (v: string | null | undefined) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  const target: Target = {};
+  const deck = clean(a.target.deck) ?? (CARD_INTENTS.includes(a.intent) ? request.context.deck : undefined);
+  const card = clean(a.target.card) ?? (deck && deck === request.context.deck ? request.context.card : undefined);
+  const template = clean(a.target.template) ?? request.context.template;
+  if (deck) target.deck = deck;
+  if (card) target.card = card;
+  if (template) target.template = template;
+  const params: Record<string, string> = {};
+  for (const p of a.params) if (p.name.trim()) params[p.name.trim()] = String(p.value);
+
+  const result: RouteResult = { intent: a.intent, target, params };
+  const question = clean(a.question);
+  if (question) return { ...result, question };
+  if (a.intent === 'unknown') {
+    return { ...result, question: 'Nie jestem pewien, o co chodzi. Czy chodzi o zmianę kart, nowe karty, grafikę, ikony czy szablon?' };
+  }
+  if (CARD_INTENTS.includes(a.intent)) {
+    if (!target.deck) return { ...result, question: 'Której talii dotyczy prośba? Otwórz talię albo podaj jej id.' };
+    if (known && !known.decks.includes(target.deck)) {
+      return { ...result, question: `Nie ma talii „${target.deck}” w studiu. Której talii dotyczy prośba?` };
+    }
+  }
+  return result;
+}
+
+/** Routes a request through the runtime (cache, budget, ledger, fallback). */
+export async function routeRequest(
+  runtime: StageRuntime,
+  step: StepConfig,
+  request: AssistantRequest,
+  known: RouterKnown,
+  signal?: AbortSignal,
+): Promise<{ route: RouteResult; call: CallOutcome }> {
+  let route: RouteResult | undefined;
+  const call = await runtime.complete(step, routerCall(request, known), {
+    signal,
+    outputTokens: 150,
+    validate: (r) => {
+      route = parseRouterAnswer(r.data, request, known);
+    },
+  });
+  return { route: route ?? parseRouterAnswer(call.data, request, known), call };
+}
+
+/* ------------------------------------------------------------------ fake answer */
+
+/** Deterministic keyword router for the fake provider (tests, CI, e2e). */
+export function fakeRoute(prompt: string, context: Target): z.input<typeof RouterAnswerSchema> {
+  const text = prompt.toLowerCase();
+  const target = { deck: context.deck ?? null, card: context.card ?? null, template: context.template ?? null };
+  const count = /\d+/.exec(text)?.[0];
+  const pick = (intent: Intent, params: { name: string; value: string }[] = []) => ({ intent, target, params, question: null });
+  if (!text.trim() || text.includes('??')) return { intent: 'unknown', target, params: [], question: 'O co dokładnie chodzi?' };
+  if (/\b(dodaj|add)\b|now(e|ych|a) kart/.test(text)) return pick('add-cards', count ? [{ name: 'count', value: count }] : []);
+  if (/ikon|icon/.test(text)) return pick('icons');
+  if (/styl|style/.test(text)) return pick('style-reference');
+  if (/ilustrac|grafik|obraz|\bart\b/.test(text)) return pick('art');
+  if (/szablon|template/.test(text)) return pick('template-from-reference');
+  if (/ramk|frame/.test(text)) return pick('frame-from-description');
+  if (/zmień|zmien|popraw|edytuj|zamień|change|edit|fix/.test(text)) return pick('edit-cards');
+  return { intent: 'unknown', target, params: [], question: 'Nie wiem, co zrobić. Czy chodzi o zmianę kart, nowe karty czy grafikę?' };
+}
+
+registerFakeAnswer(ROUTER_SCHEMA.name, (req) => {
+  const block = jsonBlocks(req.messages.at(-1)?.content ?? '')[0] as { request?: string; context?: Target } | undefined;
+  return fakeRoute(block?.request ?? '', block?.context ?? {});
+});
