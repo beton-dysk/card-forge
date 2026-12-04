@@ -18,6 +18,10 @@ export interface FieldUsage {
   required: boolean;
 }
 
+/**
+ * The card fields a template uses. Layout and look keys (`zones`, `grow`, `follow`, `fit`,
+ * ...) add none: a zone colour comes from a var, which `varsBy` ties to a field.
+ */
 export function templateFields(layers: readonly Layer[], varsBy: VarsBy = {}): Map<string, FieldUsage> {
   const fields = new Map<string, FieldUsage>();
   const use = (name: string | undefined, kind: FieldKind, layer: Layer | null) => {

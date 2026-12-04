@@ -56,6 +56,30 @@ export const FontSpecSchema = z.strictObject({
   style: z.enum(['normal', 'italic']).default('normal'),
 });
 
+export const EDGES = ['left', 'right', 'top', 'bottom'] as const;
+export type Edge = (typeof EDGES)[number];
+
+/**
+ * Stretches or moves a layer with another layer's grown box. Stretch (default): each listed
+ * edge keeps its distance to the same edge of the leader (`pad` in mm replaces the designed
+ * distance). `move: true`: the layer keeps its size and moves as far as the listed leader
+ * edges moved (both edges of an axis: as far as the leader's centre).
+ */
+export const FollowSchema = z
+  .strictObject({
+    /** Id of the layer to follow (also `<type>-<index>` for layers without an id). */
+    layer: z.string().min(1),
+    edges: z
+      .array(z.enum(EDGES, { error: `must be one of ${EDGES.join(', ')}` }))
+      .min(1, 'needs at least one edge')
+      .refine((e) => new Set(e).size === e.length, 'edges must not repeat')
+      .default([...EDGES]),
+    /** Distance in mm between each listed edge and the leader's edge, outwards (default: as designed). */
+    pad: z.number().optional(),
+    move: z.boolean().default(false),
+  })
+  .refine((f) => !(f.move && f.pad !== undefined), { message: '`pad` only applies when stretching (not with `move`)', path: ['pad'] });
+
 const layerBase = {
   id: z.string().regex(ID_RE, 'must start with a letter (letters, digits, _ or -)').optional(),
   box: BoxSchema,
@@ -66,7 +90,25 @@ const layerBase = {
   when: fieldName.optional(),
   /** The layer's field may be missing without being reported. */
   optional: z.boolean().default(false),
+  /** Stretch or move with another layer's (grown) box. */
+  follow: FollowSchema.optional(),
 };
+
+export const GrowAnchorSchema = z.enum(['start', 'center', 'end']);
+export type GrowAnchor = z.output<typeof GrowAnchorSchema>;
+
+/**
+ * A box that grows with its content (text, rich text, badge value): the designed box is the
+ * minimum, `max` the largest size in mm, `anchor` the side that stays put (per axis).
+ */
+export const GrowSchema = z.strictObject({
+  axis: z.enum(['x', 'y', 'both']).default('x'),
+  /** Largest size in mm: a number (the growing axis, or both) or [width, height]. */
+  max: z.union([positive, z.tuple([positive, positive])], { error: 'must be a size in mm or [width, height]' }),
+  /** start, center or end, or [x, y] (default: from the text align/valign; badges: center). */
+  anchor: z.union([GrowAnchorSchema, z.tuple([GrowAnchorSchema, GrowAnchorSchema])]).optional(),
+});
+export type Grow = z.output<typeof GrowSchema>;
 
 const TextFitSchema = z.strictObject({
   mode: z.enum(['shrink', 'none']).default('shrink'),
@@ -81,6 +123,7 @@ const textLike = {
   valign: VAlignSchema.default('top'),
   fit: TextFitSchema.default({ mode: 'shrink' }),
   maxLines: z.number().int().positive().optional(),
+  grow: GrowSchema.optional(),
 };
 
 /** `{field}` placeholders in an image layer `src`, replaced with card values. */
@@ -90,6 +133,19 @@ export const SRC_PLACEHOLDER_RE = /\{([A-Za-z_][A-Za-z0-9_-]*)\}/g;
 export function srcPlaceholders(src: string): string[] {
   return [...new Set([...src.matchAll(SRC_PLACEHOLDER_RE)].map((m) => m[1]!))];
 }
+
+/** CSS colour (or var(--x)) painted where a zone mask is opaque (alpha) or white (luminance). */
+export const ZoneSchema = z.strictObject({
+  /** Mask image (png or svg), relative to the template directory. */
+  mask: z.string().min(1),
+  color: z.string().min(1),
+  /** How the colour mixes with the image: color keeps its shading (default), multiply darkens, normal paints over. */
+  blend: z.enum(['color', 'multiply', 'normal']).default('color'),
+  /** Which part of the mask counts: its alpha (default) or its luminance (black/white masks). */
+  maskMode: z.enum(['alpha', 'luminance']).default('alpha'),
+  opacity: z.number().min(0).max(1).default(1),
+});
+export type Zone = z.output<typeof ZoneSchema>;
 
 export const ImageLayerSchema = z.strictObject({
   ...layerBase,
@@ -104,6 +160,8 @@ export const ImageLayerSchema = z.strictObject({
   fit: FitModeSchema.default('cover'),
   /** Inline SVG files into the DOM so they can use the card's CSS vars (default true for .svg). */
   inline: z.boolean().optional(),
+  /** Recolourable areas of the image, painted over it in order. */
+  zones: z.array(ZoneSchema).default([]),
 });
 
 export const TextLayerSchema = z.strictObject({ ...layerBase, type: z.literal('text'), ...textLike });
@@ -142,6 +200,7 @@ export const BadgeLayerSchema = z
     style: z.string().min(1),
     /** Icon colour (CSS), default currentColor. */
     color: z.string().optional(),
+    grow: GrowSchema.optional(),
   })
   .refine((l) => (l.icon === undefined) !== (l.iconField === undefined), {
     message: 'badge layer needs exactly one of `icon` or `iconField`',
@@ -259,11 +318,49 @@ export const TemplateSchema = z
         }
       }
     });
+    const layerIds = t.layers.map((l, i) => l.id ?? `${l.type}-${i}`);
+    t.layers.forEach((layer, i) => {
+      const grow = 'grow' in layer ? layer.grow : undefined;
+      if (grow) {
+        const [, , w, h] = layer.box;
+        const [mw, mh] = typeof grow.max === 'number' ? [grow.max, grow.max] : grow.max;
+        if (grow.axis !== 'y' && mw < w) ctx.addIssue({ code: 'custom', path: ['layers', i, 'grow', 'max'], message: `max width ${mw} is smaller than the box width ${w}` });
+        if (grow.axis !== 'x' && mh < h) ctx.addIssue({ code: 'custom', path: ['layers', i, 'grow', 'max'], message: `max height ${mh} is smaller than the box height ${h}` });
+      }
+      if (layer.follow && !layerIds.includes(layer.follow.layer)) {
+        ctx.addIssue({ code: 'custom', path: ['layers', i, 'follow', 'layer'], message: `unknown layer "${layer.follow.layer}" (layers: ${layerIds.join(', ')})` });
+      }
+    });
+    const cycle = followCycle(t.layers.map((l, i) => ({ id: layerIds[i]!, follows: l.follow?.layer })));
+    if (cycle) {
+      ctx.addIssue({ code: 'custom', path: ['layers', layerIds.indexOf(cycle[0]!), 'follow'], message: `follow cycle: ${cycle.join(' -> ')}` });
+    }
     const kw = t.styles['keyword'];
     if (kw && (kw.lineHeight !== undefined || kw.paragraphSpacing !== undefined)) {
       ctx.addIssue({ code: 'custom', path: ['styles', 'keyword'], message: 'the keyword style is inline: lineHeight and paragraphSpacing are not allowed' });
     }
   });
+
+/**
+ * The first `follow` cycle among layers, as ids from a layer back to itself
+ * (`[a, b, a]`), or null. Followed ids that are not in the list end a chain.
+ */
+export function followCycle(layers: readonly { id: string; follows?: string }[]): string[] | null {
+  const next = new Map(layers.map((l) => [l.id, l.follows]));
+  const done = new Set<string>();
+  for (const { id } of layers) {
+    const path: string[] = [];
+    let at: string | undefined = id;
+    while (at !== undefined && !done.has(at) && next.has(at)) {
+      const seen = path.indexOf(at);
+      if (seen >= 0) return [...path.slice(seen), at];
+      path.push(at);
+      at = next.get(at);
+    }
+    path.forEach((p) => done.add(p));
+  }
+  return null;
+}
 
 export type TemplateDef = z.output<typeof TemplateSchema>;
 export type TemplateInput = z.input<typeof TemplateSchema>;
@@ -280,6 +377,7 @@ export type BadgeLayer = z.output<typeof BadgeLayerSchema>;
 export type IconLayer = z.output<typeof IconLayerSchema>;
 export type ArtLayer = z.output<typeof ArtLayerSchema>;
 export type ImageLayer = z.output<typeof ImageLayerSchema>;
+export type Follow = z.output<typeof FollowSchema>;
 
 /* ------------------------------------------------------------------ cards and decks */
 

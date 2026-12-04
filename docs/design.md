@@ -41,16 +41,18 @@ transform, italic, paragraphSpacing (em)}`. The style named `keyword` is applied
 - `box: [x, y, w, h]`: mm relative to the trim top-left; negative or oversized boxes reach into the bleed,
 - `rotate` (deg), `opacity` (0..1),
 - `when`: a card field that must be present for the layer to be drawn,
-- `optional: true`: the layer's field may be missing without being reported.
+- `optional: true`: the layer's field may be missing without being reported,
+- `follow: {layer, edges, pad, move}`: stretch or move with another layer's grown box (see
+  *Growing boxes* below).
 
 | Type | Keys |
 |---|---|
-| `image` | `src` (relative to the template; `{field}` placeholders allowed, see below), `fit: cover\|contain\|fill`; SVGs are inlined (`inline: false` to opt out) so they can use the card's CSS vars |
-| `text` | `field`, `style`, `align`, `valign: top\|middle\|bottom`, `fit: {mode: shrink\|none, min (pt)}`, `maxLines`; plain text, newlines kept |
+| `image` | `src` (relative to the template; `{field}` placeholders allowed, see below), `fit: cover\|contain\|fill`, `zones` (recolourable areas, see below); SVGs are inlined (`inline: false` to opt out) so they can use the card's CSS vars |
+| `text` | `field`, `style`, `align`, `valign: top\|middle\|bottom`, `fit: {mode: shrink\|none, min (pt)}`, `maxLines`, `grow`; plain text, newlines kept |
 | `richtext` | as `text`, with markup (§3) |
 | `art` | `field` → image path from the deck, `fit`, `focus: [x, y]` in 0..1 |
 | `icon` | `field` (icon name from the card) or fixed `name`, `color` |
-| `badge` | icon (`icon` fixed or `iconField`) with the value of `field` centred on it, value `style`, icon `color` |
+| `badge` | icon (`icon` fixed or `iconField`) with the value of `field` centred on it, value `style`, icon `color`, `grow` |
 | `row` | list `field` → repeated icons/badges; `icon` (fixed, items become values), `itemSize`, `gap`, `align: start\|center\|end`, `direction: horizontal\|vertical`, value `style`, `color`, `plate` |
 
 Row items in card data: `bolt` (icon), `wire|2` (badge), `{icon: wire, value: 2}`, or plain
@@ -87,6 +89,87 @@ Placeholder fields are required unless the layer has `when` or `optional`; their
 be text or numbers without `/`. A value with no matching file is reported by `validateDeck`
 (`image not found: templates/<id>/frames/<value>.svg`) and as a render warning, and the layer
 is skipped. Reserved card keys (`id`, `count`, `vars`, `back`) cannot be placeholders.
+
+**Recolourable zones.** One neutral frame can become red, blue or yellow per card. An image
+layer lists `zones`, each painted over the image through a mask:
+
+```yaml
+vars: { kolor: "#888" }
+varsBy:
+  kolor:
+    niebieski: { kolor: "#1e5bb8" }
+    zolty: { kolor: "#e6b800" }
+    czerwony: { kolor: "#c62828" }
+layers:
+  - id: frame
+    type: image
+    src: frame.png                 # drawn in greys
+    box: [-3, -3, 69, 94]
+    zones:
+      - { mask: masks/band.png, color: "var(--kolor)" }
+      - { mask: masks/gem.svg, color: "#fff", blend: normal, opacity: 0.6 }
+```
+
+| Zone key | Meaning | Default |
+|---|---|---|
+| `mask` | png or svg relative to the template directory; a missing file is a load error (`layers[0].zones[0].mask: mask not found: templates/<id>/masks/band.png`) | required |
+| `color` | any CSS colour, or `var(--x)` of a template var (so `varsBy` and card `vars` drive it) | required |
+| `blend` | `color` keeps the image's light and shade and takes the colour's hue (a grey frame becomes a shaded red one); `multiply` darkens the image with the colour; `normal` paints the colour flat | `color` |
+| `maskMode` | `alpha`: where the mask is opaque; `luminance`: where it is white (black-and-white masks without transparency) | `alpha` |
+| `opacity` | 0..1 | `1` |
+
+The mask is stretched like the image (`fit`: `cover`, `contain` or `fill`, centred), so a mask
+with the same size as the image lines up with it. Zones are painted in order and blend only
+with their own image (the layer is an isolated group), never with layers below it. Inside the
+mask, transparent parts of the image get the plain colour, so draw the mask over the frame
+only. Zones are CSS masks: they look the same in the gallery, `snap` and every export (PNG,
+TTS sheets, PDF, where they stay vector). Rendering waits until the masks are loaded. A zone
+uses no card field by itself; the field comes in through `varsBy`.
+
+**Growing boxes.** A `text`, `richtext` or `badge` layer with `grow` grows with its content:
+the designed `box` is the minimum, `max` the maximum, and text fitting (§5) only shrinks
+text that does not fit even at `max`.
+
+```yaml
+layers:
+  - { id: plate, type: image, src: plate.svg, fit: fill, box: [18, 5, 27, 9], follow: { layer: name } }
+  - { id: name, type: text, field: nazwa, style: title, align: center, valign: middle,
+      box: [20, 6, 23, 7], grow: { axis: x, max: 55 } }
+  - { id: rules, type: richtext, field: efekt, style: body, box: [6, 52, 51, 14],
+      grow: { axis: y, max: 30, anchor: end } }
+```
+
+| `grow` key | Meaning | Default |
+|---|---|---|
+| `axis` | `x` (wider, one line as long as it fits), `y` (taller, wrapped at the box width), `both` (wider first, then taller at that width) | `x` |
+| `max` | largest size in mm: a number (for `both`: both axes) or `[width, height]`; must not be smaller than the box | required |
+| `anchor` | the side that stays put: `start`, `center` (grows both ways) or `end`, or `[x, y]` | x from the text `align` (`left`/`justify` start, `center`, `right` end), y from `valign`; badges `center` |
+
+The content is measured offscreen at 10 px/mm with the style's full size, so the grown box is
+the same at every render size. A badge grows with the width of its value (the icon keeps its
+proportions inside the wider box). Boxes are unrotated: `rotate` turns the grown box.
+
+`follow: {layer, edges, pad, move}` (any layer type) makes a layer track a grown box, e.g. a
+name plate behind the name or a cost badge next to it:
+
+| `follow` key | Meaning | Default |
+|---|---|---|
+| `layer` | id of the followed layer (`<type>-<index>` for layers without `id`) | required |
+| `edges` | `left`, `right`, `top`, `bottom` | all four |
+| `pad` | stretch only: distance in mm from each listed edge of the leader, outwards | the designed distance |
+| `move` | `false`: each listed edge stretches with the same edge of the leader. `true`: the layer keeps its size and moves as far as the listed leader edges moved (`[left, right]`: as far as its centre) | `false` |
+
+Examples: `follow: {layer: name}` keeps a plate around the name with the margins it was drawn
+with; `follow: {layer: name, edges: [left, right], pad: 1.5}` makes it 1.5 mm wider than the
+name on each side and keeps its height; `follow: {layer: title, edges: [bottom], move: true}`
+moves a subtitle down when the title wraps to a second line.
+
+Layout runs before text fitting, independent of the layer order: a followed layer is laid out
+first, a layer may follow a layer that follows another one, and a layer may follow and grow
+(it follows first, then grows from there). A follow cycle (`a` follows `b` follows `a`, or a
+layer following itself) and an unknown `follow.layer` are load errors. When the followed
+layer is not drawn (empty field, `when`), the follower keeps its designed box. Row plates
+(`plate`) are re-laid out in a followed row box. `grow` and `follow` add no card fields.
 
 **Fields.** The fields a template uses are derived from its layers (and its `varsBy`). A field
 is required when a layer uses it without `when` and without `optional`. Missing means absent, `null`, `""`,
@@ -165,7 +248,9 @@ Rendering returns a `ready` promise. It resolves after the fonts (FontFace API),
 { template, card, overflows: [{layer, field}], missingFields, unknownFields, missingIcons, warnings }
 ```
 
-Exporters and tests wait for it. While fitting, text slots are hidden (`data-fitting`).
+Exporters and tests wait for it. It also waits for zone masks, and grows boxes (and moves
+their followers) before fitting text. While fitting, text slots and growing or following
+layers are hidden (`data-fitting`).
 
 ## 7. Modes
 
@@ -173,7 +258,7 @@ Exporters and tests wait for it. While fitting, text slots are hidden (`data-fit
 |---|---|---|
 | `trim` | the trim, clipped with `radius` | UI |
 | `bleed` | the whole bleed area | print |
-| `debug` | bleed area + trim (pink), safe (blue dashed) and bleed (dotted) outlines, labelled slot boxes, overflowing slots in red, the `reference` picture overlaid with adjustable opacity | authoring |
+| `debug` | bleed area + trim (pink), safe (blue dashed) and bleed (dotted) outlines, labelled slot boxes, overflowing slots in red, the `reference` picture overlaid with adjustable opacity; image layers with zones (magenta, label lists `mask → color`); a box that grew or followed keeps its designed box (dotted, faded) and gets its laid-out box dashed: orange `name ↔` for a grown box, purple `plate ↳ name` for a follower | authoring |
 
 ## 8. API
 

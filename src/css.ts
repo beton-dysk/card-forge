@@ -35,6 +35,15 @@ export const BASE_CSS = /* css */ `
   display: block; width: 100%; height: 100%;
 }
 .cf-art { overflow: hidden; }
+/* Zones blend with their own image only. */
+.cf-image.cf-has-zones { isolation: isolate; }
+.cf-zone {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mask-repeat: no-repeat;
+  mask-position: center;
+}
 .cf-text {
   display: flex;
   flex-direction: column;
@@ -52,7 +61,7 @@ export const BASE_CSS = /* css */ `
 .cf-text[data-kind="text"] .cf-text-inner { white-space: pre-line; }
 .cf-text-inner > p { margin: 0; }
 .cf-text-inner > p + p { margin-top: var(--cf-para, 0.4em); }
-.cf-card[data-fitting] .cf-text { visibility: hidden; }
+.cf-card[data-fitting] .cf-text, .cf-card[data-fitting] [data-cf-layout] { visibility: hidden; }
 .cf-nowrap { white-space: nowrap; hyphens: none; -webkit-hyphens: none; }
 .cf-b { font-weight: 700; }
 .cf-i { font-style: italic; }
@@ -120,6 +129,14 @@ export const BASE_CSS = /* css */ `
   background: rgba(0, 120, 255, 0.85);
   white-space: nowrap;
 }
+.cf-slot-zones { outline-color: rgba(200, 0, 200, 0.85); }
+.cf-slot-zones > span { background: rgba(200, 0, 200, 0.85); }
+.cf-slot-box[data-moved] { outline-style: dotted; opacity: 0.6; }
+.cf-slot-grown { outline-color: rgba(255, 130, 0, 0.95); }
+.cf-slot-grown > span, .cf-slot-follow > span { top: auto; bottom: 0; }
+.cf-slot-grown > span { background: rgba(255, 130, 0, 0.95); }
+.cf-slot-follow { outline-color: rgba(130, 60, 220, 0.95); }
+.cf-slot-follow > span { background: rgba(130, 60, 220, 0.95); }
 .cf-slot-box[data-overflow] { outline-color: #e00; outline-style: solid; background: rgba(255, 0, 0, 0.12); }
 .cf-slot-box[data-overflow] > span { background: #e00; }
 .cf-card[data-mode="debug"] .cf-layer[data-overflow] { color: #e00 !important; }
