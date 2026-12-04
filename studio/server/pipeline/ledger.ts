@@ -24,7 +24,10 @@ export interface LedgerEntry {
   estimateUsd: number;
   costUsd: number;
   cached: boolean;
+  /** Text input tokens, cached ones included. */
   inputTokens?: number;
+  /** Of inputTokens, those served from the provider's prompt cache (priced at `cachedInput`). */
+  cachedInputTokens?: number;
   outputTokens?: number;
   inputImageTokens?: number;
   outputImageTokens?: number;
@@ -56,6 +59,16 @@ export class BudgetError extends Error {
     this.spentUsd = spentUsd;
     this.estimateUsd = estimateUsd;
     this.limitUsd = limitUsd;
+  }
+}
+
+/** The job's own cost cap (`intents.<intent>.maxUsd`) would be exceeded: the paid call is refused. */
+export class JobBudgetError extends BudgetError {
+  constructor(spentUsd: number, estimateUsd: number, limitUsd: number) {
+    super(spentUsd, estimateUsd, limitUsd);
+    const money = (n: number) => `${n.toFixed(n > 0 && n < 0.01 ? 4 : 2).replace('.', ',')} $`;
+    this.name = 'JobBudgetError';
+    this.message = `Limit kosztu zadania przekroczony: zadanie wydało ${money(spentUsd)} z ${money(limitUsd)}, a następne wywołanie kosztowałoby ok. ${money(estimateUsd)}.`;
   }
 }
 

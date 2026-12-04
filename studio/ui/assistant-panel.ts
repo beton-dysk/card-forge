@@ -28,8 +28,10 @@ const STAGE_LABELS: Record<string, string> = {
   'deck-edit': 'Edycja talii',
   'image-prompt': 'Opis obrazu',
   'image-gen': 'Generowanie obrazu',
-  'image-edit': 'Ilustracja w stylu talii',
+  'image-edit': 'Edycja obrazu',
   vectorize: 'Wektoryzacja ikon',
+  'card-read': 'Odczyt karty',
+  'template-build': 'Budowa szablonu',
   'template-agent': 'Agent szablonu',
 };
 
@@ -295,6 +297,10 @@ function planCard(plan: Plan): HTMLElement {
           h('strong', {}, STAGE_LABELS[s.stage] ?? s.stage),
           ` — ${s.provider} / ${s.model}${s.effort ? ` (${s.effort})` : ''} · ${billingLabel(s)}`,
           s.fallback ? h('span', { class: 'muted' }, ` · rezerwa: ${s.fallback.provider} / ${s.fallback.model}`) : null,
+          // The calls behind the estimate, e.g. „9 × ikona (gpt-image-2.5-flare) ok. 0,06 $”.
+          s.calls?.length && !s.cached
+            ? h('div', { class: 'muted small' }, s.calls.map((c) => `${c.count} × ${c.label} (${c.model}) ok. ${money(c.usd)}`).join(' · '))
+            : null,
         ),
       ),
     ),
@@ -303,6 +309,7 @@ function planCard(plan: Plan): HTMLElement {
       { class: 'estimate' },
       `Szacunek: ${money(plan.estimate.usd)} z budżetu (wydano ${money(plan.budget.spentUsd)} z ${money(plan.budget.limitUsd)})`,
       plan.estimate.planUsd ? ` · plan Claude ok. ${money(plan.estimate.planUsd)}` : '',
+      plan.maxUsd !== undefined ? ` · limit zadania ${money(plan.maxUsd)}` : '',
     ),
     h('p', { class: 'muted small' }, `Router: ${plan.router.provider} / ${plan.router.model}${plan.router.cached ? ' (z cache)' : ''}`),
   );

@@ -186,7 +186,9 @@ vendor is a config change, not a code change. By default everything runs on Open
    - When the request is ambiguous, the router returns a question instead of guessing. The
      panel shows it, and the answer is added to the request for the next plan.
    - Otherwise the plan lists the intent's stages with provider, model, effort and cost
-     estimate. It also shows the month's spend and whether the budget allows the run.
+     estimate, and under a stage the calls behind its estimate (e.g. „1 × odczyt karty”,
+     „9 × ikona”, each with its price). It also shows the month's spend, the job's cost cap and
+     whether the budget allows the run.
 2. **Run** (`POST /studio/api/assistant/run {plan}`).
    - A job copies the files its stages need (e.g. `decks/<id>/deck.yaml`) into a temporary
      directory and runs the stages there, never in the workspace.
@@ -194,8 +196,8 @@ vendor is a config change, not a code change. By default everything runs on Open
 3. **Result**:
    - a unified diff of every changed file;
    - PNG previews of the changed cards, rendered by the server's render session
-     (`jobs.previews`; Chromium starts lazily), or rendered by the stage itself (the template
-     agent's debug previews of a template that exists only in the job).
+     (`jobs.previews`; Chromium starts lazily), or rendered by the stage itself (template-build's
+     trim and debug previews of a template that exists only in the job).
 4. **„Zachowaj”** (`POST …/jobs/<id>/accept`) writes the changed files into the workspace
    through the normal file API.
    - Each write snapshots the previous version into `.history/`, so „Cofnij ostatnią
@@ -214,11 +216,12 @@ Plans live 30 minutes in memory, finished jobs one hour. One job runs at a time.
 | `style-reference` | a style reference picture for a deck | `image-prompt` → `image-gen` |
 | `art` | an illustration for a card, in the deck's style | `image-prompt` → `image-edit` |
 | `icons` | icons, vectorised | `image-prompt` → `image-gen` → `vectorize` |
-| `template-from-reference` | a template from a photo or scan of a card | `template-agent` |
-| `frame-from-description` | a new frame from a description | `image-prompt` → `image-gen` → `template-agent` |
+| `template-from-reference` | a template from a photo or scan of a card | `card-read` → `image-edit` → `image-gen` → `vectorize` → `template-build` (mode `rebuild`); `card-read` → `template-build` (mode `trace`) |
+| `frame-from-description` | a new frame from a description | `image-prompt` → `image-gen` (frame) → `card-read` → `image-gen` (icons) → `vectorize` → `template-build` |
 | `unknown` | none of these; the router asks a question | – |
 
-An intent without stages (in an override) is recognised and reported as not available.
+An intent without stages (in an override) is recognised and reported as not available. A
+step with `modes:` runs only in those modes of the request (see „Template pipeline”).
 
 **`deck-edit`** sends the model:
 
@@ -257,6 +260,7 @@ picture (PNG or SVG, served by `GET …/jobs/<id>/files/<path>`) with what it co
   - For art it adds the card's texts and the aspect ratio of the template's art box.
   - For `frame-from-description` it writes one prompt for an empty card frame: edge to edge,
     flat, with plain panels for the title, art and rules, and no text at all.
+  - The template pipeline needs no `image-prompt` for its icons: `card-read` writes them.
   - For icons it writes one prompt per icon (at most 12): a solid black glyph on a transparent
     background. Icon names are normalised to `[a-z][a-z0-9_-]*`; a name that is already
     taken gets a suffix (`miecz-2`).
@@ -266,9 +270,21 @@ picture (PNG or SVG, served by `GET …/jobs/<id>/files/<path>`) with what it co
     steer later art and icons. Default 1024x1536, quality `medium`.
   - `icons`: one transparent PNG per icon, for `vectorize`. Default 1024x1024, quality `low`,
     background `transparent`.
-  - `frame-from-description`: one frame picture for `template-agent` (the prompt ends with the
-    frame variant of the no-text rule). Default 1024x1536, quality `medium`.
-- **`image-edit`** (`openai-image`, `gpt-image-2.5-sunburst`), intent `art`.
+  - `frame-from-description` (step param `subject: frame`): one frame picture for `card-read`
+    and `template-build` (the prompt ends with the frame variant of the no-text rule). Default
+    1024x1536, quality `medium`.
+  - Template icons (`template-from-reference`, or `subject: icons`): one transparent PNG per
+    component `card-read` listed, from its prompts plus a rule for a solid black silhouette.
+    Default 1024x1024, quality `low`, background `transparent`; `concurrency` (default 2)
+    calls at a time.
+- **`image-edit`** (`openai-image`, `gpt-image-2.5-sunburst`), `template-from-reference`
+  (mode `rebuild`): the frame redraw. The upload, cropped to the card by `card-read` and scaled
+  to fit 1024x1536, is the input picture; `card-read`'s `frameEditPrompt` plus a no-text rule is
+  the instruction. The result is `templates/<id>/frame.png`, 1024x1536 or 1536x1024 by the
+  card's orientation (`size` overrides), quality `medium`. `vectorizeFrame: true` also traces it
+  in colour into `frame.svg`, which the template then uses; off by default, since a painted
+  frame traced by vtracer loses detail and the PNG is about 300 DPI on a poker card.
+- **`image-edit`**, intent `art`.
   - The input picture is the deck's style reference, scaled and centre-cropped to 512x768 with
     sharp. Without a style reference, the plan asks for one first.
   - The result goes to `decks/<id>/art/<card>.png`. The card's art field (the field of the
@@ -285,6 +301,9 @@ picture (PNG or SVG, served by `GET …/jobs/<id>/files/<path>`) with what it co
   3. The paths are normalised to one `<path fill="currentColor">` in `viewBox="0 0 24 24"`,
      with the translations folded into the coordinates.
   4. Written to `icons/<name>.svg`, plus a `<name>: { scale: 1 }` entry in `icons/icons.yaml`.
+     In the template pipeline the directory is the new template's own `templates/<id>/icons/`,
+     so the icons load with the template and its rules text can use `:name:`. A card without
+     symbols leaves nothing to do; icons that fail to trace become warnings.
   - Params: `mode` (`spline`, `polygon`, `none`), `filterSpeckle`, `colorPrecision`,
     `layerDifference`, `cornerThreshold`, `lengthThreshold`, `spliceThreshold`,
     `maxIterations`, `pathPrecision`; mask settings `threshold` (0-255), `padding`, `traceSize`.
@@ -305,17 +324,95 @@ Image step params (`image-gen`, `image-edit`):
 `null` drops a parameter (the API default applies). Use it when a model refuses a parameter,
 e.g. `params: { background: null }`; no code change is needed.
 
-**Estimates.** OpenAI does not publish image token counts for the 2.5 models. The estimate
-uses gpt-image-1's figures (1024x1024: low 272, medium 1056, high 4160 tokens) scaled by area,
-unless `outputTokens` is set. The ledger always records the real `usage` the API returns.
+**Estimates.** Image output tokens per 1024x1024 picture, GPT Image 2.5 (as OpenAI's per-image
+calculator gives them, quoted by pricing pages on 2026-12-04): low 196 (~0.006 $), medium 439
+(~0.013 $), high 1756 (~0.053 $), xhigh 3133, max 7033; scaled by area, unless `outputTokens`
+is set. Check them against the pricing page. The ledger always records the real `usage` the
+API returns.
 
-### Template agent
+### Template pipeline
 
-Stage `template-agent` (`pipeline/stages/template-agent.ts`) builds a template from a picture
+Templates are built by a **fixed pipeline of cheap calls**, not by an agent loop. A card is a
+schema (the frame and the slot layout) plus elements (icons and symbols): the schema costs one
+read of the picture and one image call, each element one image call. Target: a whole template
+from a photo for at most about 0.10 $ (the agent run it replaces cost 0.39 $ on
+`gpt-6.2-sol`).
+
+| Step | Stage | Provider / model | Calls | Cost (estimate) |
+|---|---|---|---|---|
+| Read the card | `card-read` | `openai-text` / `gpt-6-luna` (effort `low`; fallback `gpt-5.6-luna`) | 1 | ~0.002 $ |
+| Frame without text (`rebuild`) | `image-edit` | `openai-image` / `gpt-image-2.5-sunburst`, 1024x1536, `medium` | 1 | ~0.03 $ |
+| Icons (`rebuild`) | `image-gen` | `openai-image` / `gpt-image-2.5-flare`, 1024x1024, `low`, transparent | 1 per symbol (≤ `maxIcons`) | ~0.0067 $ each |
+| Vectorise (`rebuild`) | `vectorize` | `local` / vtracer | – | free |
+| Build | `template-build` | `local` / code | – | free |
+
+A card with 9 symbols: about 0.09 $ estimated (the plan counts `maxIcons` icons; a card with
+fewer symbols costs less); the plan lists each call with its price before „Wykonaj”. Mode `trace` runs only the read and the build: about 0.002 $.
+
+**Modes** (`config.ts` `requestMode`; steps with `modes:` run only in theirs):
+
+| Mode | When | Frame |
+|---|---|---|
+| `rebuild` (default) | a picture, no other wish | `frame.png`: the photo redrawn by sunburst with all text, numbers and symbols removed; the photo is only `reference:`. Publishable. |
+| `trace` | „jak na zdjęciu”, „odrysuj”, „trace”, or the router's param `mode: trace` | the photo itself (`src: reference.png`), slots on top. Contains third-party art, so it **stays private**: „Publikuj” refuses a template whose image layer draws `reference.*`. |
+| `frame` | `frame-from-description` | the frame `image-gen` drew from `image-prompt`'s prompt; `card-read` reads it; no `reference:`. Publishable. |
+
+**`card-read`** (`pipeline/stages/card-read.ts`): one vision call with a strict JSON schema.
+It gets the photo (converted to PNG, EXIF rotation applied) or the generated frame, and
+returns:
+
+- `card`: aspect, whether the picture is cut at the card's edge, and the card's box in the
+  picture (the photo is cropped to it and kept as `reference.png`);
+- `slots`: `{id, kind (text, richtext, value, icon, art, list), field, box (fractions 0..1 of
+  the card: x, y, w, h), align, valign, fontRole (title, body, number), color, sampleText}`;
+- `palette` (hex), `fontsMood` (serif, sans, display);
+- `components`: `{name, kind (frame, icon, symbol), description, imagePrompt}` for the icons
+  and symbols printed on the card (English prompts: a flat game icon, single subject,
+  transparent background, no text);
+- `frameEditPrompt`: how to redraw the same frame with every text and symbol removed.
+
+The answer is normalised in code: field names (`[a-z][a-z0-9_]*`, unique, not reserved), icon
+names (`[a-z][a-z0-9_-]*`, unique), boxes clamped to the card (percent answers rescaled),
+colours `#rrggbb`, `:symbol:` references in the text renamed or dropped. Components are capped
+by the step param `maxIcons` (default 10; the plan counts this many icons, the rest is
+reported). The ids come from the name the user gave, else the card's name, else the file name.
+The card size is the router's `size` (default 63×88 mm, turned for a landscape card).
+
+**`template-build`** (`pipeline/stages/template-build.ts`, no model) writes:
+
+- `templates/<id>/template.yaml`: the frame as the first image layer (`box: [0, 0, W, H]`,
+  `fit: fill`), one layer per slot with the box in mm (fractions × size): `text`/`richtext`
+  (value slots as one-line text) with a style per slot (font from the mood: display → Oswald
+  titles and numbers, sans and serif → Source Sans 3; size from the box height for one-line
+  slots, 8 pt scaled with the card width for body text; colour; alignment) and `fit: shrink`;
+  `art` (optional), `icon` and `row` (list) layers; `vars` from the palette; `reference:
+  { src: reference.png, opacity: 0.5 }` for the debug overlay;
+- `templates/<id>/reference.png` (the cropped photo) and the frame (`frame.png`, or `frame.svg`
+  with `vectorizeFrame`); the icons are in `templates/<id>/icons/`, so markup can use them;
+- `decks/<id>-sample/deck.yaml`: the first card with the texts as read (rich text markup
+  escaped, known `:icon:` kept), plus a shorter and a longer variant.
+
+It checks the result with the engine (`loadTemplate`, `loadDeck`, `validateDeck`; a failure
+fails the job) and renders a trim preview and debug previews (slot boxes, reference overlay)
+of the sample cards for the diff view. **Overflowing sample text is a warning, not a
+failure**: fix the boxes in the template editor with the debug overlay. A render that fails
+(no Chromium) is a warning too.
+
+**Cost cap per job.** Each template intent has `maxUsd: 0.15`. The runtime refuses a paid
+call once the job's spend plus the call's estimate (calls still running included, so
+concurrent icon calls cannot overshoot together) would pass it, with „Limit kosztu zadania
+przekroczony…”; the plan is blocked up front when its estimate does.
+
+### Template agent (optional plugin)
+
+Stage `template-agent` (`pipeline/stages/template-agent.ts`) and the `openai-agent` provider
+stay registered, but **no default intent uses them**. To use the agent, point an intent at it
+in `pipeline.yaml` (and raise the job's cap; the example sits at the end of
+`intents:` in `studio/pipeline.default.yaml`). It builds a template from a picture
 by the procedure of `docs/authoring.md` („From a picture to a template”): write
 `template.yaml` and a sample deck, render a debug snap with the reference overlay, compare it
-with the picture, fix the boxes, snap again. It runs on the `openai-agent` provider (default
-`gpt-6.2-sol`, effort `medium`).
+with the picture, fix the boxes, snap again, on `openai-agent` (e.g. `gpt-6.2-sol`, effort
+`medium`; about 0.4 $ a run). Its own mode detection defaults to `trace`.
 
 **Inputs.**
 
@@ -417,17 +514,24 @@ until the file is fixed.
 | `providers.<name>` | `type` (implementation), `billing` (`usd`, `claude-plan`, `free`), `timeoutSec`, `options`. |
 | `prices.<model>` | USD per million `input`, `cachedInput` (prompt cache hits; default `input`) and `output` text tokens, `imageInput`/`imageOutput` image tokens, per `image`, per `call`. Used for estimates, and for actual costs when the provider reports only tokens. Standard-tier prices from the OpenAI pricing page (checked 2026-12-04), input/cached/output: `gpt-6-luna` 0.10/0.01/0.50, `gpt-5.6-luna` 0.20/0.02/1.20, `gpt-6.1-terra` 1.00/0.05/5.00, `gpt-6.2-sol` 2.00/0.10/10.00; GPT Image 2.5: text in 5, image in 8, image out 30. |
 | `router` | `provider`, `model`, `effort`, optional `fallback {provider, model, effort}`. Default: `openai-text` with `gpt-6-luna`, effort `low`; fallback `gpt-5.6-luna`. |
-| `intents.<intent>.stages` | Ordered steps: `stage`, `provider`, `model`, `effort`, `params`, optional `fallback`. |
+| `intents.<intent>.stages` | Ordered steps: `stage`, `provider`, `model`, `effort`, `params`, optional `fallback`, optional `modes` (run only in these request modes: `trace`, `rebuild`, `frame`). |
+| `intents.<intent>.maxUsd` | Cost cap of one job, USD (default 0.15 for the template intents; `null` removes it). |
 | `jobs` | `previews` (render the changed cards), `maxPreviews`. |
 
-Default models: the router and `image-prompt` on `gpt-6-luna` (small, cheap), `deck-edit` on
-`gpt-6.1-terra` (mid), `template-agent` on `gpt-6.2-sol` (vision and tool use), pictures on
-GPT Image 2.5. Example override with a cheaper template agent:
+Default models: the router, `image-prompt` and `card-read` on `gpt-6-luna` (small, cheap;
+fallback `gpt-5.6-luna`), `deck-edit` on `gpt-6.1-terra` (mid), pictures on GPT Image 2.5
+(`flare` for new drawings, `sunburst` for edits of an input picture). No default uses
+`gpt-6.2-sol`. Example override with fewer, better icons:
 
 ```yaml
 intents:
   template-from-reference:
-    stages: [{ stage: template-agent, provider: openai-agent, model: gpt-6.1-terra, effort: medium, params: { maxUsd: 0.3 } }]
+    stages:
+      - { stage: card-read, provider: openai-text, model: gpt-6-luna, effort: low, params: { maxIcons: 6 } }
+      - { stage: image-edit, provider: openai-image, model: gpt-image-2.5-sunburst, modes: [rebuild], params: { quality: medium } }
+      - { stage: image-gen, provider: openai-image, model: gpt-image-2.5-flare, modes: [rebuild], params: { size: 1024x1024, quality: medium, background: transparent } }
+      - { stage: vectorize, provider: local, model: vtracer, modes: [rebuild] }
+      - { stage: template-build, provider: local, model: code }
 ```
 
 ### Providers
@@ -445,9 +549,9 @@ The registry (`pipeline/registry.ts`) maps provider types and stage ids to imple
 |---|---|---|
 | `openai-text` | text | `usd` |
 | `openai-image` | image | `usd` |
-| `openai-agent` | agent (tool loop) | `usd` |
+| `openai-agent` | agent (tool loop; optional, unused by default) | `usd` |
 | `claude-code` | text, agent (optional, unused by default) | `claude-plan` |
-| `local` | nothing: marks stages that work in the studio process (`vectorize`) | `free` |
+| `local` | nothing: marks stages that work in the studio process (`vectorize`, `template-build`) | `free` |
 | `fake` | text, image, agent | `free` |
 
 **`claude-code`** (optional; no default step uses it, so it needs no token) runs the
@@ -469,6 +573,7 @@ unmodified Claude Code CLI, which the studio image installs:
 - It calls the Responses API with strict structured output (`text.format = json_schema`).
 - Pictures go in as data URLs.
 - Effort maps to `reasoning.effort`.
+- Usage includes `input_tokens_details.cached_tokens` as `cachedInputTokens`.
 
 **`openai-agent`** is a tool-use loop over the Responses API (official SDK, `OPENAI_API_KEY`):
 
@@ -499,7 +604,9 @@ unmodified Claude Code CLI, which the studio image installs:
   priced with `prices` and recorded in the ledger (`inputImageTokens`, `outputImageTokens`).
 
 **`fake`** gives deterministic answers and never calls anything. All tests and CI use it.
-`options.responses.<schema name>` sets a fixed answer, and `options.fail` makes calls fail.
+`options.responses.<schema name>` sets a fixed answer, `options.fail` makes calls fail and
+`options.cachedInputTokens` reports prompt cache hits. `card-read` has a fixed fake read (a
+title, a cost, the art window, rules text, two symbols).
 Its agent runs a script registered by the stage (the template agent writes a minimal template
 and sample deck through the real tools and snaps once; `options.agentFiles` replaces files).
 Its pictures are real PNGs of the requested size: a black ring on a transparent canvas for
@@ -532,11 +639,14 @@ provider in `studio/pipeline.default.yaml`.
 - **After the call**, the actual cost is appended to `$CF_STUDIO_DIR/.ledger.jsonl`. The cost
   is what the provider reported, else tokens × price.
   - Each call is one JSON line: time, job, stage, provider, model, billing, estimate, cost,
-    tokens, cached, error.
+    tokens (`inputTokens`, of them `cachedInputTokens` from the prompt cache, `outputTokens`,
+    `inputImageTokens`, `outputImageTokens`), cached, error.
   - Failed calls are logged too.
 - **Months** are calendar months in UTC; a new month starts from zero.
-- **Agent runs** get a cost cap (`maxUsd`, lowered to what is left of the budget) and stop
-  when their usage passes it; the run is one ledger line with its tokens.
+- **Jobs** of an intent with `maxUsd` have their own cap on top: a paid call is refused when
+  the job's spend plus the calls in flight plus its estimate would pass it.
+- **Agent runs** get a cost cap (`maxUsd`, lowered to what is left of the budget and of the
+  job's cap) and stop when their usage passes it; the run is one ledger line with its tokens.
 - **`claude-code` costs** (only when that optional provider is used) are tracked as **Claude
   plan usage**: the `total_cost_usd` that Claude Code reports, a USD equivalent. They never
   count against the USD budget. The header shows this meter only when a `claude-plan`

@@ -365,10 +365,13 @@ prices:
   fake-image: { input: 5, imageInput: 8, imageOutput: 30 }
 router: { provider: fake, model: fake-router, effort: low, fallback: null }
 intents:
+  # The agent as the optional plugin; null drops the default job cap (it caps the run itself).
   template-from-reference:
+    maxUsd: null
     stages:
       - { stage: template-agent, provider: agent, model: fake-agent, params: { maxUsd: 0.5 } }
   frame-from-description:
+    maxUsd: null
     stages:
       - { stage: image-prompt, provider: fake, model: fake-text }
       - { stage: image-gen, provider: paid-image, model: fake-image, params: { size: 256x384, quality: low } }
@@ -594,13 +597,23 @@ describe('OpenAI defaults', () => {
         if (s.fallback) expect(s.fallback.provider).toBe('openai-text');
       }
     }
-    expect(c.intents['template-from-reference']?.stages[0]).toMatchObject({ stage: 'template-agent', provider: 'openai-agent' });
-    expect(c.intents['frame-from-description']?.stages.map((s) => s.stage)).toEqual(['image-prompt', 'image-gen', 'template-agent']);
+    // A fixed pipeline of cheap calls; the template agent and gpt-6.2-sol are an optional plugin only.
+    expect(c.intents['template-from-reference']?.stages.map((s) => s.stage)).toEqual(['card-read', 'image-edit', 'image-gen', 'vectorize', 'template-build']);
+    expect(c.intents['frame-from-description']?.stages.map((s) => s.stage)).toEqual(['image-prompt', 'image-gen', 'card-read', 'image-gen', 'vectorize', 'template-build']);
+    for (const [intent, def] of Object.entries(c.intents)) {
+      for (const s of def!.stages) {
+        expect(s.stage, intent).not.toBe('template-agent');
+        expect([s.model, s.fallback?.model], intent).not.toContain('gpt-6.2-sol');
+        if (s.provider === 'openai-text') expect([s.model, s.fallback?.model].filter(Boolean).every((m) => m === 'gpt-6-luna' || m === 'gpt-5.6-luna' || m === 'gpt-6.1-terra'), `${intent}/${s.stage}`).toBe(true);
+      }
+    }
+    expect(c.intents['template-from-reference']?.maxUsd).toBe(0.15);
+    expect(c.intents['frame-from-description']?.maxUsd).toBe(0.15);
     expect(c.providers['claude-code']).toMatchObject({ type: 'claude-code', billing: 'claude-plan' });
     expect(usesBilling(c, 'claude-plan')).toBe(false);
     expect(usesBilling(c, 'usd')).toBe(true);
     for (const s of [c.router, ...Object.values(c.intents).flatMap((d) => d!.stages)]) if (s.provider !== 'local') expect(c.prices[s.model], s.model).toBeDefined();
-    const model = c.intents['template-from-reference']!.stages[0]!.model;
+    const model = 'gpt-6.2-sol';
     const p = c.prices[model]!;
     expect(priceOf(c, model, { inputTokens: 1_000_000, cachedInputTokens: 600_000, outputTokens: 0 })).toBeCloseTo((400_000 * p.input + 600_000 * p.cachedInput!) / 1e6, 6);
   });

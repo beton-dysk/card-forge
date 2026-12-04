@@ -88,7 +88,12 @@ export class OpenAiTextProvider implements TextProvider {
       text,
       data,
       model: res.model ?? req.model,
-      usage: { inputTokens: res.usage?.input_tokens, outputTokens: res.usage?.output_tokens },
+      usage: {
+        inputTokens: res.usage?.input_tokens,
+        // Prompt cache hits, priced at `cachedInput` and recorded separately in the ledger.
+        cachedInputTokens: res.usage?.input_tokens_details?.cached_tokens,
+        outputTokens: res.usage?.output_tokens,
+      },
     };
   }
 }

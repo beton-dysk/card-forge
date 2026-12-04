@@ -20,12 +20,26 @@ import type { RenderPool } from '../render.ts';
 import { checkPath, extensionOf, StudioError } from '../paths.ts';
 import { studioLibrary } from '../publish.ts';
 import type { Workspace } from '../workspace.ts';
-import { routerStep, usesBilling, type ConfigStatus } from './config.ts';
+import { activeSteps, requestMode, routerStep, usesBilling, type ConfigStatus } from './config.ts';
 import { unifiedDiff } from './diff.ts';
 import { BudgetError, round, type MonthSpend } from './ledger.ts';
 import { routeRequest } from './router.ts';
 import type { CallEvent, PipelineRuntime } from './runtime.ts';
-import { ProviderError, StageError, type AssistantRequest, type Billing, type Effort, type InputImage, type Intent, type RoutedRequest, type StageContext, type StageOutput, type Target } from './types.ts';
+import {
+  ProviderError,
+  StageError,
+  type AssistantRequest,
+  type Billing,
+  type Effort,
+  type EstimateCall,
+  type InputImage,
+  type Intent,
+  type PipelineMode,
+  type RoutedRequest,
+  type StageContext,
+  type StageOutput,
+  type Target,
+} from './types.ts';
 
 export interface PlannedStage {
   stage: string;
@@ -37,6 +51,8 @@ export interface PlannedStage {
   planUsd: number;
   cached: boolean;
   fallback?: { provider: string; model: string };
+  /** The provider calls behind the estimate (e.g. 1 × odczyt karty, 10 × ikona), with their prices. */
+  calls?: EstimateCall[];
 }
 
 export interface CallInfo {
@@ -53,6 +69,10 @@ export interface Plan {
   intent: Intent;
   target: Target;
   params: Record<string, string>;
+  /** The request's mode (template intents: rebuild, trace or frame). */
+  mode?: PipelineMode;
+  /** Cost cap of the job, USD (`intents.<intent>.maxUsd`). */
+  maxUsd?: number;
   /** The assistant needs an answer first; there are no stages. */
   question?: string;
   /** The intent is recognised but has no stages configured (yet). */
@@ -142,6 +162,7 @@ const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'imag
 /** Pictures the diff view shows (the job's changed files). */
 const PICTURE_TYPES: Record<string, string> = { ...IMAGE_TYPES, '.svg': 'image/svg+xml' };
 
+const usd = (n: number) => `${n.toFixed(n > 0 && n < 0.01 ? 4 : 2).replace('.', ',')} $`;
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const isText = (path: string) => /\.(ya?ml|svg|txt|md)$/i.test(path);
 
@@ -258,9 +279,15 @@ export class Assistant {
     const configError = this.runtime.config.status().error;
     if (configError) plan.configError = configError;
     if (route.question) return { ...plan, question: route.question };
-    const steps = config.intents[route.intent]?.stages ?? [];
+    const steps = activeSteps(config, routed);
     if (!steps.length) return { ...plan, unsupported: `Rozpoznano zadanie „${route.intent}”, ale ten rodzaj zadań nie jest jeszcze dostępny.` };
+    const mode = requestMode(routed);
+    if (mode) plan.mode = mode;
+    const maxUsd = config.intents[route.intent]?.maxUsd;
+    if (maxUsd !== undefined) plan.maxUsd = maxUsd;
 
+    // The estimates of one plan share a state, like the stages of a job do.
+    const state: Record<string, unknown> = {};
     for (const step of steps) {
       const stage = this.runtime.registry.stage(step.stage);
       const ctx = this.stageContext({
@@ -272,6 +299,7 @@ export class Assistant {
         workDir: this.workspace.root,
         library: () => Promise.resolve(lib),
         progress: () => {},
+        state,
       });
       let estimate;
       try {
@@ -291,12 +319,15 @@ export class Assistant {
         planUsd: estimate.planUsd,
         cached: estimate.cached,
         fallback: step.fallback ? { provider: step.fallback.provider, model: step.fallback.model } : undefined,
+        ...(estimate.calls?.length ? { calls: estimate.calls } : {}),
       });
       plan.estimate.usd = round(plan.estimate.usd + estimate.usd);
       plan.estimate.planUsd = round(plan.estimate.planUsd + estimate.planUsd);
     }
     if (plan.estimate.usd > 0 && month.usd + plan.estimate.usd > config.budget.monthlyUsd + 1e-9) {
       plan.blocked = new BudgetError(month.usd, plan.estimate.usd, config.budget.monthlyUsd).message;
+    } else if (maxUsd !== undefined && plan.estimate.usd > maxUsd + 1e-9) {
+      plan.blocked = `Szacowany koszt (${usd(plan.estimate.usd)}) przekracza limit jednego zadania (${usd(maxUsd)}, intents.${route.intent}.maxUsd).`;
     }
     this.plans.set(plan.id, { plan, request: routed, at: this.now() });
     return plan;
@@ -373,7 +404,7 @@ export class Assistant {
 
     // Copy what the stages read and change.
     const filesDir = join(dir, 'files');
-    const steps = config.intents[request.intent]?.stages ?? [];
+    const steps = activeSteps(config, request);
     try {
       await mkdir(filesDir, { recursive: true });
       await mkdir(join(dir, 'work'), { recursive: true });
@@ -419,15 +450,21 @@ export class Assistant {
     let costUsd = 0;
     let planUsd = 0;
     const state: Record<string, unknown> = {};
+    // One cost cap for the whole job, across its stages.
+    const budget = { maxUsd: config.intents[job.request.intent]?.maxUsd, spentUsd: 0 };
     try {
       for (const step of steps) {
         const stage = this.runtime.registry.stage(step.stage);
         this.emit(job, { type: 'stage', stage: step.stage, status: 'start' });
-        const runtime = this.runtime.forJob(job.id, (e: CallEvent) => {
-          if (e.billing === 'usd') costUsd += e.costUsd;
-          if (e.billing === 'claude-plan') planUsd += e.costUsd;
-          this.emit(job, { type: 'call', stage: e.stage, call: { provider: e.provider, model: e.model, billing: e.billing, cached: e.cached, costUsd: e.costUsd }, error: e.error });
-        });
+        const runtime = this.runtime.forJob(
+          job.id,
+          (e: CallEvent) => {
+            if (e.billing === 'usd') costUsd += e.costUsd;
+            if (e.billing === 'claude-plan') planUsd += e.costUsd;
+            this.emit(job, { type: 'call', stage: e.stage, call: { provider: e.provider, model: e.model, billing: e.billing, cached: e.cached, costUsd: e.costUsd }, error: e.error });
+          },
+          budget,
+        );
         const out = await stage.run(
           this.stageContext({
             runtime,

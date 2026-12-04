@@ -1,7 +1,8 @@
 /**
  * Runtime: how stages (and the router) call text and image providers. Every call goes through
  *
- *   cache lookup -> budget check (paid providers) -> provider -> ledger -> validation -> cache
+ *   cache lookup -> budget check (paid providers: the month, then the job's own cap)
+ *     -> provider -> ledger -> validation -> cache
  *
  * and, when the provider fails or its answer does not validate, the step's fallback
  * (provider + model) is tried the same way.
@@ -10,7 +11,7 @@ import { cacheKey, fileHash, type StageCache } from './cache.ts';
 import { providerConfig, type ConfigStore, type PipelineConfig, type ProviderConfig } from './config.ts';
 import type { Registry } from './registry.ts';
 import { ProviderError } from './types.ts';
-import { BudgetError, round, type Ledger } from './ledger.ts';
+import { BudgetError, JobBudgetError, round, type Ledger } from './ledger.ts';
 import type {
   AgentCall,
   AgentCallOptions,
@@ -41,6 +42,26 @@ export interface CallEvent {
   costUsd: number;
   /** Set when the call failed; the fallback may follow. */
   error?: string;
+}
+
+/**
+ * The cost cap of one job (`intents.<intent>.maxUsd`): shared by every stage of the job, so
+ * the runtime refuses a paid call once the job's spend plus the call's estimate would pass it.
+ */
+export interface JobBudget {
+  /** The cap, USD; undefined: no cap (only the monthly budget applies). */
+  maxUsd?: number;
+  /** Paid (billing: usd) spend of the job so far, USD. */
+  spentUsd: number;
+  /** Estimates of paid calls still running (concurrent icon calls), counted against the cap too. */
+  reservedUsd?: number;
+}
+
+/** Who a call is for: the job id (ledger), the progress callback and the job's cost cap. */
+export interface JobContext {
+  id?: string;
+  onCall?: (e: CallEvent) => void;
+  budget?: JobBudget;
 }
 
 export interface RuntimeOptions {
@@ -90,14 +111,21 @@ export function priceOf(config: PipelineConfig, model: string, usage: Usage): nu
 export const REF_IMAGE_TOKENS = 600;
 
 /**
- * Rough image output tokens of one picture. OpenAI does not publish the figures of the
- * gpt-image-2.5 models; these are gpt-image-1's (1024x1024: low 272, medium 1056, high 4160)
- * scaled by area. Stages take the step param `outputTokens` instead when it is set.
+ * Rough image output tokens of one 1024x1024 picture per quality, GPT Image 2.5 (flare and
+ * sunburst), from OpenAI's per-image calculator as pricing pages quote it (checked
+ * 2026-12-04; at 30 $/M: low 0.0059 $, medium 0.0132 $, high 0.0527 $, xhigh 0.094 $, max
+ * 0.211 $). Verify on the pricing page before relying on them.
+ */
+export const IMAGE_TOKENS_1024: Record<string, number> = { low: 196, medium: 439, high: 1756, xhigh: 3133, max: 7033 };
+
+/**
+ * Rough image output tokens of one picture: IMAGE_TOKENS_1024 scaled by area (quality auto:
+ * as high). Stages take the step param `outputTokens` instead when it is set.
  */
 export function imageOutputTokens(size: string | undefined, quality: string | undefined): number {
   const m = /^(\d+)x(\d+)$/.exec(size ?? '');
   const area = m ? (Number(m[1]) * Number(m[2])) / (1024 * 1024) : 1.5;
-  const base = quality === 'low' ? 272 : quality === 'medium' ? 1056 : quality === 'xhigh' || quality === 'max' ? 6240 : 4160;
+  const base = IMAGE_TOKENS_1024[quality ?? ''] ?? IMAGE_TOKENS_1024.high!;
   return Math.ceil(base * area);
 }
 
@@ -121,14 +149,18 @@ export class PipelineRuntime {
     this.now = opts.now ?? Date.now;
   }
 
-  /** A StageRuntime for one job: calls are tagged with the job id and reported to `onCall`. */
-  forJob(jobId: string | undefined, onCall: (e: CallEvent) => void = () => {}): StageRuntime {
+  /**
+   * A StageRuntime for one job: calls are tagged with the job id and reported to `onCall`.
+   * Pass the same `budget` to every stage of a job, so its cap covers the whole job.
+   */
+  forJob(jobId: string | undefined, onCall: (e: CallEvent) => void = () => {}, budget?: JobBudget): StageRuntime {
+    const job: JobContext = { id: jobId, onCall, budget };
     return {
-      complete: (step, call, options) => this.complete(step, call, options ?? {}, jobId, onCall),
+      complete: (step, call, options) => this.complete(step, call, options ?? {}, job),
       estimateText: (step, call, outputTokens) => this.estimateText(step, call, outputTokens),
-      image: (step, call, options) => this.image(step, call, options ?? {}, jobId, onCall),
+      image: (step, call, options) => this.image(step, call, options ?? {}, job),
       estimateImages: (step, spec) => this.estimateImages(step, spec),
-      agent: (step, call, options) => this.agent(step, call, options, jobId, onCall),
+      agent: (step, call, options) => this.agent(step, call, options, job),
       estimateAgent: (step, usage) => this.estimateAgent(step, usage),
     };
   }
@@ -196,20 +228,23 @@ export class PipelineRuntime {
    * it. The whole run is one ledger entry, also when it fails (with the usage so far).
    * Agent runs change files in a sandbox, so there is no cache and no fallback.
    */
-  async agent(step: StepConfig, call: AgentCall, options: AgentCallOptions, jobId?: string, onCall: (e: CallEvent) => void = () => {}): Promise<AgentOutcome> {
+  async agent(step: StepConfig, call: AgentCall, options: AgentCallOptions, job: JobContext = {}): Promise<AgentOutcome> {
+    const onCall = job.onCall ?? (() => {});
     const config = this.config.get();
     const pc = providerConfig(config, step.provider);
     const billing = pc.billing;
     const at = new Date(this.now());
-    const base = { at: at.toISOString(), job: jobId, stage: step.stage, provider: step.provider, model: step.model, billing };
+    const base = { at: at.toISOString(), job: job.id, stage: step.stage, provider: step.provider, model: step.model, billing };
     let maxUsd: number | undefined;
     if (billing === 'usd') {
       const { usd } = await this.ledger.month(at);
       const left = round(config.budget.monthlyUsd - usd);
-      maxUsd = Math.min(options.maxUsd, left);
+      const cap = job.budget?.maxUsd;
+      const jobLeft = cap === undefined ? Infinity : round(cap - job.budget!.spentUsd);
+      maxUsd = Math.min(options.maxUsd, left, jobLeft);
       // Not even a few turns fit: refuse before anything is spent.
       if (maxUsd < Math.min(options.maxUsd, 0.01)) {
-        const err = new BudgetError(usd, options.maxUsd, config.budget.monthlyUsd);
+        const err = cap !== undefined && jobLeft < left ? new JobBudgetError(job.budget!.spentUsd, options.maxUsd, cap) : new BudgetError(usd, options.maxUsd, config.budget.monthlyUsd);
         onCall({ stage: step.stage, provider: step.provider, model: step.model, billing, cached: false, costUsd: 0, error: err.message });
         throw err;
       }
@@ -222,6 +257,7 @@ export class PipelineRuntime {
         costUsd,
         cached: false,
         inputTokens: usage?.inputTokens,
+        cachedInputTokens: usage?.cachedInputTokens,
         outputTokens: usage?.outputTokens,
         ...(error ? { error: error.slice(0, 300) } : {}),
       });
@@ -232,11 +268,13 @@ export class PipelineRuntime {
       const usage = (err as { usage?: Usage }).usage;
       const costUsd = usage ? costOf(usage) : 0;
       const message = err instanceof Error ? err.message : String(err);
+      this.spend(job, billing, costUsd);
       await entry(usage, costUsd, message);
       onCall({ stage: step.stage, provider: step.provider, model: step.model, billing, cached: false, costUsd, error: message });
       throw err instanceof ProviderError || err instanceof BudgetError ? err : new ProviderError(step.provider, message);
     }
     const costUsd = costOf(result.usage);
+    this.spend(job, billing, costUsd);
     await entry(result.usage, costUsd);
     onCall({ stage: step.stage, provider: step.provider, model: step.model, billing, cached: false, costUsd });
     return { ...result, provider: step.provider, billing, costUsd };
@@ -246,8 +284,7 @@ export class PipelineRuntime {
     step: StepConfig,
     call: TextCall,
     options: CallOptions & { signal?: AbortSignal; workdir?: string },
-    jobId?: string,
-    onCall: (e: CallEvent) => void = () => {},
+    job: JobContext = {},
   ): Promise<CallOutcome> {
     return this.withFallback(step, options.signal, async (a) =>
       this.attempt<TextResult, TextResult>({
@@ -259,14 +296,13 @@ export class PipelineRuntime {
         validate: options.validate,
         encode: (r) => r,
         decode: (r) => r,
-        jobId,
-        onCall,
+        job,
       }),
     );
   }
 
   /** One image call (generate or edit). */
-  async image(step: StepConfig, call: ImageCall, options: ImageCallOptions = {}, jobId?: string, onCall: (e: CallEvent) => void = () => {}): Promise<ImageOutcome> {
+  async image(step: StepConfig, call: ImageCall, options: ImageCallOptions = {}, job: JobContext = {}): Promise<ImageOutcome> {
     const { op, ...request } = call;
     const outputImageTokens = options.outputImageTokens ?? imageOutputTokens(call.size, call.quality);
     return this.withFallback(step, options.signal, async (a) =>
@@ -285,8 +321,7 @@ export class PipelineRuntime {
         },
         encode: (r) => ({ ...r, images: r.images.map((img) => ({ data: img.data.toString('base64'), mediaType: img.mediaType })) }),
         decode: (c) => ({ ...c, images: c.images.map((img) => ({ data: Buffer.from(img.data, 'base64'), mediaType: img.mediaType })) }),
-        jobId,
-        onCall,
+        job,
       }),
     );
   }
@@ -319,14 +354,14 @@ export class PipelineRuntime {
     /** To and from the JSON stored in the cache. */
     encode: (result: R) => C;
     decode: (stored: C) => R;
-    jobId: string | undefined;
-    onCall: (e: CallEvent) => void;
+    job: JobContext;
   }): Promise<R & { cached: boolean; provider: string; billing: Billing; costUsd: number }> {
-    const { stage, a, key, jobId, onCall } = p;
+    const { stage, a, key, job } = p;
+    const onCall = job.onCall ?? (() => {});
     const config = this.config.get();
     const pc = providerConfig(config, a.provider);
     const billing = pc.billing;
-    const base = { at: new Date(this.now()).toISOString(), job: jobId, stage, provider: a.provider, model: a.model, billing };
+    const base = { at: new Date(this.now()).toISOString(), job: job.id, stage, provider: a.provider, model: a.model, billing };
 
     const stored = await this.cache.get<C>(key);
     if (stored !== undefined) {
@@ -347,24 +382,36 @@ export class PipelineRuntime {
     const estimateUsd = billing === 'free' ? 0 : p.estimateUsd;
     try {
       await this.ledger.check(billing, estimateUsd, config.budget.monthlyUsd, new Date(this.now()));
+      const cap = job.budget?.maxUsd;
+      const held = (job.budget?.spentUsd ?? 0) + (job.budget?.reservedUsd ?? 0);
+      if (billing === 'usd' && cap !== undefined && held + estimateUsd > cap + 1e-9) throw new JobBudgetError(round(held), estimateUsd, cap);
     } catch (err) {
       onCall({ stage, provider: a.provider, model: a.model, billing, cached: false, costUsd: 0, error: (err as BudgetError).message });
       throw err;
     }
 
+    // Held against the job's cap while the call runs, so concurrent calls cannot all pass it.
+    const reserve = (sign: 1 | -1) => {
+      if (job.budget && billing === 'usd') job.budget.reservedUsd = round(Math.max(0, (job.budget.reservedUsd ?? 0) + sign * estimateUsd));
+    };
     let result: R;
+    reserve(1);
     try {
       result = await p.invoke(pc);
     } catch (err) {
+      reserve(-1);
       const usage = (err as { usage?: Usage }).usage;
       const costUsd = usage ? this.cost(config, billing, a.model, usage) : 0;
       const message = err instanceof Error ? err.message : String(err);
+      this.spend(job, billing, costUsd);
       await this.ledger.append({ ...base, estimateUsd, costUsd, cached: false, error: message.slice(0, 300) });
       onCall({ stage, provider: a.provider, model: a.model, billing, cached: false, costUsd, error: message });
       throw err;
     }
 
+    reserve(-1);
     const costUsd = this.cost(config, billing, a.model, result.usage);
+    this.spend(job, billing, costUsd);
     const u = result.usage;
     await this.ledger.append({
       ...base,
@@ -372,6 +419,7 @@ export class PipelineRuntime {
       costUsd,
       cached: false,
       inputTokens: u.inputTokens,
+      cachedInputTokens: u.cachedInputTokens,
       outputTokens: u.outputTokens,
       inputImageTokens: u.inputImageTokens,
       outputImageTokens: u.outputImageTokens,
@@ -386,6 +434,11 @@ export class PipelineRuntime {
     onCall({ stage, provider: a.provider, model: a.model, billing, cached: false, costUsd });
     await this.cache.set(key, p.encode(result));
     return { ...result, cached: false, provider: a.provider, billing, costUsd };
+  }
+
+  /** Adds a paid call's cost to the job's spend (its cap). */
+  private spend(job: JobContext, billing: Billing, costUsd: number): void {
+    if (job.budget && billing === 'usd') job.budget.spentUsd = round(job.budget.spentUsd + costUsd);
   }
 
   /** Actual cost: what the provider reported, else the price list; 0 for free providers. */

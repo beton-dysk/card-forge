@@ -1,13 +1,17 @@
 /**
- * Stage `vectorize` (intent icons): each PNG from image-gen becomes a single-colour SVG icon,
- * locally and for free, with vtracer (the Rust tracer, through the N-API binding
- * @neplex/vectorizer).
+ * Stage `vectorize` (intents icons, template-from-reference, frame-from-description): each PNG
+ * from image-gen becomes a single-colour SVG icon, locally and for free, with vtracer (the Rust
+ * tracer, through the N-API binding @neplex/vectorizer).
  *
  *   PNG -> mask (alpha, or contrast with the corner colour when the picture is opaque)
  *       -> crop to the shape, square canvas with padding, black on white, traceSize px
  *       -> vtracer (binary colour mode; mode, filter_speckle, color_precision, ... from params)
  *       -> normalise: viewBox 0 0 24 24, coordinates scaled into it, fill="currentColor"
- *       -> icons/<name>.svg + an entry in icons/icons.yaml
+ *       -> <dir>/<name>.svg + an entry in <dir>/icons.yaml
+ *
+ * <dir> is `icons` (intent icons) or the new template's own `templates/<id>/icons` (the
+ * template pipeline: card-read sets it). No pictures (a card without symbols): nothing to do.
+ * traceFrame() traces a whole frame picture in colour (image-edit's vectorizeFrame).
  *
  * Step params (all optional): mode (spline | polygon | none), filterSpeckle, colorPrecision,
  * layerDifference, cornerThreshold, lengthThreshold, spliceThreshold, maxIterations,
@@ -17,7 +21,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Document, isMap, parseDocument, YAMLMap } from 'yaml';
 import { StageError, type RoutedRequest, type Stage, type StageContext, type StageEstimate, type StageOutput } from '../types.ts';
-import { iconPath, ICONS_YAML, imageState } from './image-common.ts';
+import { ICONS_YAML, imageState } from './image-common.ts';
 
 export interface VectorizeOptions {
   mode: 'spline' | 'polygon' | 'none';
@@ -217,6 +221,30 @@ export async function vectorizeIcon(png: Buffer, opts: VectorizeOptions = VECTOR
   return normalizeIconSvg(await traceMask(mask, opts), opts.traceSize);
 }
 
+/** vtracer in colour mode on a whole picture (a frame); returns an SVG that scales (viewBox, no fixed size). */
+export async function traceFrame(png: Buffer): Promise<string> {
+  const { default: sharp } = await import('sharp');
+  const { vectorize } = await import('@neplex/vectorizer');
+  const flat = await sharp(png).flatten({ background: '#ffffff' }).png().toBuffer();
+  const { width = 0, height = 0 } = await sharp(flat).metadata();
+  const svg = await vectorize(flat, {
+    colorMode: 0, // ColorMode.Color
+    hierarchical: 0, // Hierarchical.Stacked
+    mode: MODE.spline,
+    filterSpeckle: 4,
+    colorPrecision: 6,
+    layerDifference: 16,
+    cornerThreshold: 60,
+    lengthThreshold: 4,
+    spliceThreshold: 45,
+    maxIterations: 10,
+    pathPrecision: 2,
+  });
+  if (!/<path\b/.test(svg)) throw new StageError('Wektoryzacja ramki nie dała żadnego kształtu.');
+  // Fixed width/height would stop the image layer from scaling it.
+  return svg.replace(/<svg\b[^>]*>/, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">`);
+}
+
 const ICONS_YAML_HEADER = ` Per-icon metrics of the workspace icons (all optional):
    scale: size relative to the font size, em (default 1)
    baseline: vertical offset from the text baseline, em (default -0.14; negative = lower)
@@ -240,8 +268,9 @@ export function addIconEntries(text: string | null, names: string[]): string {
 export const vectorizeStage: Stage = {
   id: 'vectorize',
 
-  inputs(_request: RoutedRequest): string[] {
-    return [ICONS_YAML];
+  inputs(request: RoutedRequest): string[] {
+    // The template pipeline writes into a new template's own icons/ (fresh ids).
+    return request.intent === 'icons' ? [ICONS_YAML] : [];
   },
 
   async estimate(ctx: StageContext): Promise<StageEstimate> {
@@ -251,8 +280,12 @@ export const vectorizeStage: Stage = {
 
   async run(ctx: StageContext): Promise<StageOutput> {
     const opts = vectorizeOptions(ctx.step.params);
-    const generated = imageState(ctx).generated;
-    if (!generated?.length) throw new StageError('Etap vectorize potrzebuje obrazów ikon: dodaj przed nim etap image-gen.');
+    const state = imageState(ctx);
+    const generated = state.generated;
+    if (!generated) throw new StageError('Etap vectorize potrzebuje obrazów ikon: dodaj przed nim etap image-gen.');
+    const dir = state.iconDir ?? 'icons';
+    state.iconNames = [];
+    if (!generated.length) return { summary: 'Brak ikon do wektoryzacji.' };
     const fileCosts: Record<string, number> = {};
     const details: string[] = [];
     const problems: string[] = [];
@@ -261,7 +294,7 @@ export const vectorizeStage: Stage = {
       ctx.progress(`Wektoryzuję ${g.name}…`);
       try {
         const svg = await vectorizeIcon(await readFile(g.file), opts);
-        const path = iconPath(g.name);
+        const path = `${dir}/${g.name}.svg`;
         const file = join(ctx.filesDir, path);
         await mkdir(dirname(file), { recursive: true });
         await writeFile(file, svg);
@@ -272,8 +305,13 @@ export const vectorizeStage: Stage = {
         problems.push(`${g.name}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    if (!done.length) throw new StageError('Żadnej ikony nie udało się zwektoryzować.', problems);
-    const yamlFile = join(ctx.filesDir, ICONS_YAML);
+    if (!done.length) {
+      // A template is still usable without its icons.
+      if (state.iconDir) return { summary: 'Żadnej ikony nie udało się zwektoryzować.', warnings: problems.map((p) => `Ikona pominięta: ${p}`) };
+      throw new StageError('Żadnej ikony nie udało się zwektoryzować.', problems);
+    }
+    state.iconNames = done;
+    const yamlFile = join(ctx.filesDir, `${dir}/icons.yaml`);
     let current: string | null = null;
     try {
       current = await readFile(yamlFile, 'utf8');

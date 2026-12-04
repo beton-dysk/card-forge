@@ -6,7 +6,10 @@
 # file is reported in the assistant panel and this default is used instead.
 #
 # Everything runs on OpenAI by default (env OPENAI_API_KEY): text on openai-text, pictures on
-# openai-image, the template agent on openai-agent. All of it counts against the monthly budget.
+# openai-image. All of it counts against the monthly budget. Templates are built by a fixed
+# pipeline of cheap calls (card-read -> frame -> icons -> vectorize -> template-build), not by an
+# agent loop. The openai-agent provider and the template-agent stage stay available as an
+# optional plugin (see "Optional: the template agent" below); no default intent uses them.
 # The claude-code provider below is optional and unused by default; see its note before using it.
 version: 1
 
@@ -26,13 +29,14 @@ providers:
     type: openai-image
     billing: usd
     timeoutSec: 240
-  # A tool-use loop over the Responses API (env OPENAI_API_KEY): the template agent. timeoutSec
-  # is the whole run; turns and the cost cap per run are step params (maxTurns, maxUsd).
+  # A tool-use loop over the Responses API (env OPENAI_API_KEY) for the optional template-agent
+  # stage (unused by default). timeoutSec is the whole run; turns and the cost cap per run are
+  # step params (maxTurns, maxUsd).
   openai-agent:
     type: openai-agent
     billing: usd
     timeoutSec: 900
-  # Work done in the studio process itself, no model call (the vectorize stage: vtracer).
+  # Work done in the studio process itself, no model call (vectorize: vtracer; template-build).
   local:
     type: local
     billing: free
@@ -62,11 +66,13 @@ prices:
   gpt-6-luna: { input: 0.10, cachedInput: 0.01, output: 0.50 }
   gpt-5.6-luna: { input: 0.20, cachedInput: 0.02, output: 1.20 }
   gpt-6.1-terra: { input: 1.00, cachedInput: 0.05, output: 5.00 }
+  # Not used by default; priced for the optional template agent.
   gpt-6.2-sol: { input: 2.00, cachedInput: 0.10, output: 10.00 }
   haiku: { input: 1.0, output: 5.0 }
   sonnet: { input: 3.0, output: 15.0 }
   opus: { input: 5.0, output: 25.0 }
-  # GPT Image 2.5 (standard tier): text in 5 $/M, image in 8 $/M, image out 30 $/M.
+  # GPT Image 2.5 (standard tier): text in 5 $/M, image in 8 $/M, image out 30 $/M. Per picture
+  # (1024x1024, image out only): low ~0.006 $, medium ~0.013 $, high ~0.053 $.
   gpt-image-2.5-flare: { input: 5.0, imageInput: 8.0, imageOutput: 30.0 }
   gpt-image-2.5-sunburst: { input: 5.0, imageInput: 8.0, imageOutput: 30.0 }
 
@@ -78,16 +84,19 @@ router:
   effort: low
   fallback: { provider: openai-text, model: gpt-5.6-luna, effort: low }
 
-# Intent -> ordered stages.
+# Intent -> ordered stages, and maxUsd: the cost cap of one job (USD). The runtime refuses a
+# paid call once the job's spend plus the call's estimate would pass it; the plan is blocked
+# up front when its estimate does.
+#
+# A step with `modes:` runs only in those modes of the request: template-from-reference is
+# `rebuild` (default: the frame is redrawn) or `trace` (the request says „jak na zdjęciu”,
+# „odrysuj”, „trace”, or the router's param mode: trace; the photo itself is the frame, private);
+# frame-from-description is `frame`.
 #
 # Image steps (image-gen, image-edit) take params size, quality, background, outputFormat,
 # extra (other Image API parameters, passed as they are, e.g. { input_fidelity: high }) and
 # outputTokens (expected image tokens per picture, for the estimate). A null value drops a
 # parameter, e.g. if a model refuses it: params: { background: null }.
-#
-# template-agent takes params maxTurns (model calls per run), maxUsd (cost cap per run; also
-# never more than what is left of the monthly budget), expectedTurns (estimate) and snapWidth.
-# Near a limit (last turn, 80% of maxUsd) the agent gets one wrap-up turn without tools to answer.
 intents:
   edit-cards:
     stages:
@@ -147,16 +156,48 @@ intents:
         model: vtracer
         params: { mode: spline, filterSpeckle: 8, colorPrecision: 6 }
 
-  # An uploaded card picture -> templates/<id>/ + a sample deck (trace or rebuild).
+  # An uploaded card picture -> templates/<id>/ + decks/<id>-sample/, by a fixed pipeline.
+  # rebuild, ~0.09 $ estimated with 9 icons: 1 read (~0.002 $) + 1 frame (~0.03 $) + 1 icon per
+  # symbol (~0.0067 $ each). trace: the read only (~0.002 $).
   template-from-reference:
+    maxUsd: 0.15
     stages:
-      - stage: template-agent
-        provider: openai-agent
-        model: gpt-6.2-sol
-        effort: medium
-        params: { maxTurns: 30, maxUsd: 0.6, expectedTurns: 16 }
-  # A described frame: the image model draws it without text, the agent puts the slots on it.
+      # ONE vision call: slots, palette, fonts, the symbols with their image prompts, and the
+      # instruction to redraw the frame. maxIcons caps the symbols (the plan counts this many).
+      - stage: card-read
+        provider: openai-text
+        model: gpt-6-luna
+        effort: low
+        fallback: { provider: openai-text, model: gpt-5.6-luna, effort: low }
+        params: { maxIcons: 10 }
+      # The frame redrawn from the photo without text: templates/<id>/frame.png, 1024x1536 or
+      # 1536x1024 by the card's orientation (~300 DPI; param size overrides).
+      # vectorizeFrame: true also traces it into frame.svg (a painted frame loses detail).
+      - stage: image-edit
+        provider: openai-image
+        model: gpt-image-2.5-sunburst
+        modes: [rebuild]
+        params: { quality: medium, vectorizeFrame: false }
+      # One icon per symbol, from card-read's prompts; concurrency: calls at a time.
+      - stage: image-gen
+        provider: openai-image
+        model: gpt-image-2.5-flare
+        modes: [rebuild]
+        params: { size: 1024x1024, quality: low, background: transparent, concurrency: 2 }
+      # -> templates/<id>/icons/<name>.svg + icons.yaml (single colour, currentColor).
+      - stage: vectorize
+        provider: local
+        model: vtracer
+        modes: [rebuild]
+        params: { mode: spline, filterSpeckle: 8, colorPrecision: 6 }
+      # template.yaml + the sample deck, in code (free), validated and rendered for the diff view.
+      - stage: template-build
+        provider: local
+        model: code
+  # A described frame: image-prompt writes the prompt, the image model draws it without text,
+  # card-read reads its panels, then the symbols card-read listed (if any) and the template.
   frame-from-description:
+    maxUsd: 0.15
     stages:
       - stage: image-prompt
         provider: openai-text
@@ -166,12 +207,36 @@ intents:
       - stage: image-gen
         provider: openai-image
         model: gpt-image-2.5-flare
-        params: { size: 1024x1536, quality: medium }
-      - stage: template-agent
-        provider: openai-agent
-        model: gpt-6.2-sol
-        effort: medium
-        params: { maxTurns: 30, maxUsd: 0.6, expectedTurns: 16 }
+        params: { subject: frame, size: 1024x1536, quality: medium }
+      - stage: card-read
+        provider: openai-text
+        model: gpt-6-luna
+        effort: low
+        fallback: { provider: openai-text, model: gpt-5.6-luna, effort: low }
+        params: { maxIcons: 6 }
+      - stage: image-gen
+        provider: openai-image
+        model: gpt-image-2.5-flare
+        params: { subject: icons, size: 1024x1024, quality: low, background: transparent, concurrency: 2 }
+      - stage: vectorize
+        provider: local
+        model: vtracer
+        params: { mode: spline, filterSpeckle: 8, colorPrecision: 6 }
+      - stage: template-build
+        provider: local
+        model: code
+
+# Optional: the template agent. An agent loop (openai-agent) that writes the template itself and
+# snaps it to compare with the picture; more thorough but ~0.4 $ a run on gpt-6.2-sol. Params:
+# maxTurns (model calls per run), maxUsd (cost cap per run; also never more than what is left of
+# the monthly budget or of the job's cap), expectedTurns (estimate) and snapWidth. To use it, in
+# pipeline.yaml (and raise the job's cap):
+#
+#   intents:
+#     template-from-reference:
+#       maxUsd: 0.6
+#       stages:
+#         - { stage: template-agent, provider: openai-agent, model: gpt-6.2-sol, effort: medium, params: { maxTurns: 30, maxUsd: 0.6 } }
 
 jobs:
   # Render the changed cards with the server's render session (Chromium) for the diff view.

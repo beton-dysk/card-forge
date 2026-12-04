@@ -11,7 +11,7 @@
  * one, the run just answers.
  *
  * `options.fail: true` makes every call fail (to test fallbacks); `options.costUsd` is
- * reported as the provider's own cost. Every request is kept in `calls` (`imageCalls` for
+ * reported as the provider's own cost; `options.cachedInputTokens` as prompt cache hits of text calls. Every request is kept in `calls` (`imageCalls` for
  * pictures).
  *
  * Pictures are real PNGs of the requested size (sharp): a black ring with a bar on a
@@ -103,7 +103,9 @@ export class FakeProvider implements TextProvider, ImageProvider, AgentProvider 
     else if (req.schema) throw new ProviderError(this.name, `no fake answer for schema "${req.schema.name}"`);
     const text = req.schema ? JSON.stringify(data) : 'ok';
     const input = req.system.length + req.messages.reduce((n, m) => n + m.content.length, 0);
-    return { text, data, model: req.model, usage: { inputTokens: tokens(' '.repeat(input)), outputTokens: tokens(text), costUsd: this.cost() } };
+    const inputTokens = tokens(' '.repeat(input));
+    const cachedInputTokens = typeof this.options.cachedInputTokens === 'number' ? Math.min(inputTokens, this.options.cachedInputTokens) : undefined;
+    return { text, data, model: req.model, usage: { inputTokens, cachedInputTokens, outputTokens: tokens(text), costUsd: this.cost() } };
   }
 
   async generate(req: ImageRequest): Promise<ImageResult> {
