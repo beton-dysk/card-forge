@@ -341,7 +341,10 @@ async function editor(gameId: string, game: GameDef, type: GameType, initial: Ca
         void select(i);
       });
       const copies = h('input', { type: 'number', min: '0', step: '1', value: String(c.count), ariaLabel: `${c.id}: kopie` });
-      copies.addEventListener('change', () => void cellSave(c, { count: Math.max(0, Math.round(Number(copies.value) || 0)) }));
+      copies.addEventListener('change', () => {
+        const n = Math.max(0, Math.round(Number(copies.value) || 0));
+        void cellSave(c, { count: n === 1 ? null : n });
+      });
       row.append(h('td', {}, open), h('td', {}, copies));
       for (const f of type.fields) {
         const v = c.values[f.id];
