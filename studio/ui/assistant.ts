@@ -1,0 +1,34 @@
+/**
+ * Assistant panel slot: every studio view puts one `<aside class="assistant">` next to its
+ * content with the view's context in data attributes. The AI pipeline (a later change)
+ * registers a renderer with setAssistantRenderer and fills the slot; until then it shows a
+ * placeholder.
+ */
+import { h } from './dom.ts';
+
+export interface AssistantContext {
+  view: 'decks' | 'deck' | 'templates' | 'template';
+  deck?: string;
+  card?: string;
+  template?: string;
+  /** Called by the assistant after it changed workspace files, so the view reloads them. */
+  refresh: () => void;
+}
+
+export type AssistantRenderer = (slot: HTMLElement, ctx: AssistantContext) => void;
+
+let renderer: AssistantRenderer | null = null;
+
+export function setAssistantRenderer(fn: AssistantRenderer | null): void {
+  renderer = fn;
+}
+
+export function assistantPanel(ctx: AssistantContext): HTMLElement {
+  const slot = h('aside', { class: 'assistant', ariaLabel: 'Asystent' });
+  slot.dataset.slot = 'assistant';
+  slot.dataset.view = ctx.view;
+  for (const key of ['deck', 'card', 'template'] as const) if (ctx[key]) slot.dataset[key] = ctx[key];
+  if (renderer) renderer(slot, ctx);
+  else slot.append(h('h2', {}, 'Asystent'), h('p', { class: 'muted' }, 'Asystent AI pojawi się tutaj w kolejnej wersji studia.'));
+  return slot;
+}

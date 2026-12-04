@@ -7,16 +7,24 @@ on:
 permissions:
   contents: read
 
-env:
-  IMAGE: ghcr.io/beton-dysk/card-forge
-
 jobs:
   # Build on GitHub-hosted runners and push to GHCR; the NAS only pulls (docker-compose.yml).
+  # Two images: the gallery (nginx) and the studio (docs/studio.md).
   build:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - image: ghcr.io/beton-dysk/card-forge
+            dockerfile: Dockerfile
+            description: "card-forge: card template engine (static app served by nginx)"
+          - image: ghcr.io/beton-dysk/card-forge-studio
+            dockerfile: Dockerfile.studio
+            description: "card-forge studio: password-protected card editor (Node + Chromium)"
     steps:
       - uses: actions/checkout@v4
 
@@ -32,22 +40,23 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE }}
+          images: ${{ matrix.image }}
           tags: |
             type=raw,value=latest
             type=sha,prefix=sha-,format=short
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.description=card-forge: card template engine (static app served by nginx)
+            org.opencontainers.image.description=${{ matrix.description }}
 
       - uses: docker/build-push-action@v6
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.dockerfile }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.dockerfile }}
 
   deploy:
     needs: build
