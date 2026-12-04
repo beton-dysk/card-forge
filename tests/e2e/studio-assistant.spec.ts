@@ -234,5 +234,14 @@ test('assistant: a design from a photo shows its preview, slots and zones, and o
   await expect(page).toHaveURL(/#\/games\?design=karta-testowa$/);
   await expect(page.getByRole('heading', { name: 'Gry', exact: true })).toBeVisible();
   await expect(page.locator('.design-banner')).toContainText('Wybrany wygląd: karta-testowa');
+  // No game yet: create one, then the banner offers a new type with this design picked.
+  await page.locator('form.new-item').getByLabel('Nazwa').fill('Gra testowa');
+  await page.locator('form.new-item').getByRole('button', { name: 'Utwórz grę' }).click();
+  await expect(page).toHaveURL(/#\/game\/gra-testowa$/);
+  await page.goto(`${ORIGIN}/studio/#/games?design=karta-testowa`);
+  await page.locator('.design-banner').getByRole('link', { name: 'Gra testowa: nowy typ karty' }).click();
+  await expect(page).toHaveURL(/#\/game\/gra-testowa\/new-type\?design=karta-testowa$/);
+  await expect(page.locator('.design-pick[data-design="karta-testowa"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.slot-layer .slot').first()).toBeVisible();
   expect(errors).toEqual([]);
 });
