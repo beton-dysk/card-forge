@@ -10,7 +10,11 @@
  * owns the schema drives the stage's tools (AgentRequest.toolset) like a model would; without
  * one, the run just answers.
  *
- * `options.fail: true` makes every call fail (to test fallbacks); `options.costUsd` is
+ * Structured output schemas are checked against OpenAI's strict rules (assertStrictSchema), as
+ * the OpenAI providers do before sending, so a schema OpenAI would refuse fails in tests too.
+ *
+ * `options.fail: true` makes every call fail (to test fallbacks; with `options.permanent: true`
+ * as a permanent error, like a 400, which skips a fallback on the same provider); `options.costUsd` is
  * reported as the provider's own cost; `options.cachedInputTokens` as prompt cache hits of text calls. Every request is kept in `calls` (`imageCalls` for
  * pictures).
  *
@@ -20,6 +24,7 @@
  * output tokens, so price lists can be tested.
  */
 import { ProviderError, type AgentProvider, type AgentRequest, type AgentResult, type ImageProvider, type ImageRequest, type ImageResult, type TextProvider, type TextRequest, type TextResult } from '../types.ts';
+import { assertStrictSchema } from './strict-schema.ts';
 
 export type FakeAnswer = (request: TextRequest) => unknown;
 
@@ -86,7 +91,9 @@ export class FakeProvider implements TextProvider, ImageProvider, AgentProvider 
   }
 
   private check(): void {
-    if (this.options.fail) throw new ProviderError(this.name, String(typeof this.options.fail === 'string' ? this.options.fail : 'fake failure'));
+    if (this.options.fail) {
+      throw new ProviderError(this.name, String(typeof this.options.fail === 'string' ? this.options.fail : 'fake failure'), { permanent: this.options.permanent === true });
+    }
   }
 
   private cost(): number | undefined {
@@ -96,6 +103,7 @@ export class FakeProvider implements TextProvider, ImageProvider, AgentProvider 
   async complete(req: TextRequest): Promise<TextResult> {
     this.calls.push(req);
     this.check();
+    if (req.schema) assertStrictSchema(req.schema, this.name);
     const fixed = (this.options.responses as Record<string, unknown> | undefined) ?? {};
     let data: unknown;
     if (req.schema && Object.hasOwn(fixed, req.schema.name)) data = fixed[req.schema.name];
@@ -129,6 +137,7 @@ export class FakeProvider implements TextProvider, ImageProvider, AgentProvider 
   async run(req: AgentRequest): Promise<AgentResult> {
     this.agentRuns.push(req);
     this.check();
+    if (req.schema) assertStrictSchema(req.schema, this.name);
     const script = req.schema ? agents.get(req.schema.name) : undefined;
     const usage = { inputTokens: tokens(req.task), outputTokens: 1, costUsd: this.cost() };
     if (!script) return { text: `fake agent: ${req.task.slice(0, 40)}`, usage, turns: 1 };
