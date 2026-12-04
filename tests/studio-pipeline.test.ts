@@ -451,6 +451,21 @@ describe('assistant over HTTP (fake provider)', () => {
     expect(assistant.info(job.id).status).toBe('rejected');
   });
 
+  it('runs one job at a time and accepts a result only once, even for simultaneous requests', async () => {
+    const plans = await Promise.all(
+      ['Dodaj kartę', 'Dodaj 2 karty'].map(async (prompt) => ((await (await post('/studio/api/assistant/plan', { prompt, context: { deck: 'test' } })).json()) as Plan).id),
+    );
+    const runs = await Promise.all(plans.map((plan) => post('/studio/api/assistant/run', { plan })));
+    expect(runs.map((r) => r.status).sort()).toEqual([200, 409]);
+    const started = (await runs.find((r) => r.status === 200)!.json()) as JobInfo;
+    await (await call(`/studio/api/assistant/jobs/${started.id}/events`)).text();
+
+    const before = (await ws.history()).length;
+    const accepts = await Promise.all([post(`/studio/api/assistant/jobs/${started.id}/accept`), post(`/studio/api/assistant/jobs/${started.id}/accept`)]);
+    expect(accepts.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await ws.history()).length).toBe(before + 1);
+  });
+
   it('refuses to accept when the file changed in the workspace meanwhile', async () => {
     const { job } = await planAndRun('Dodaj kartę', { deck: 'test' });
     await ws.write('decks/test/deck.yaml', `${DECK}# edited\n`);

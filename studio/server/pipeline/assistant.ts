@@ -144,6 +144,10 @@ export class Assistant {
   private readonly workspace: Workspace;
   private readonly plans = new Map<string, { plan: Plan; request: RoutedRequest; at: number }>();
   private readonly jobs = new Map<string, Job>();
+  /** A job is being set up (between the one-job check and its registration). */
+  private starting = false;
+  /** Jobs whose accept is in progress (a second accept or a reject is refused meanwhile). */
+  private readonly accepting = new Set<string>();
   private readonly now: () => number;
   private readonly log: Pick<Console, 'error' | 'warn' | 'log'>;
 
@@ -324,7 +328,17 @@ export class Assistant {
     const { plan, request } = entry;
     if (plan.question || plan.unsupported || !plan.stages.length) throw new StudioError(409, 'Tego planu nie da się wykonać.');
     if (plan.blocked) throw new StudioError(409, plan.blocked);
-    if ([...this.jobs.values()].some((j) => j.status === 'running')) throw new StudioError(409, 'Inne zadanie jeszcze trwa; poczekaj na nie.');
+    if (this.starting || [...this.jobs.values()].some((j) => j.status === 'running')) throw new StudioError(409, 'Inne zadanie jeszcze trwa; poczekaj na nie.');
+    // Claimed before the first await, so two runs sent together cannot both start.
+    this.starting = true;
+    try {
+      return await this.start(planId, request);
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async start(planId: string, request: RoutedRequest): Promise<JobInfo> {
     this.plans.delete(planId);
 
     const config = this.runtime.config.get();
@@ -511,28 +525,35 @@ export class Assistant {
   /** Writes the job's changes into the workspace (with history snapshots). */
   async accept(id: string): Promise<{ files: string[] }> {
     const job = this.job(id);
-    if (job.status !== 'done' || !job.result) throw new StudioError(409, 'Tego zadania nie można już zachować.');
-    // Refuse when the workspace changed under the job.
-    for (const f of job.result.files) {
-      const original = job.originals.get(f.path) ?? null;
-      let current: string | null = null;
-      if (await this.workspace.has(f.path)) current = sha256((await this.workspace.read(f.path)).data);
-      if (current !== original) throw new StudioError(409, `Plik ${f.path} zmienił się od rozpoczęcia zadania; odrzuć wynik i zaplanuj ponownie.`);
+    if (job.status !== 'done' || !job.result || this.accepting.has(id)) throw new StudioError(409, 'Tego zadania nie można już zachować.');
+    const result = job.result;
+    // Claimed before the first await: a double click or a retried request is refused.
+    this.accepting.add(id);
+    try {
+      // Refuse when the workspace changed under the job.
+      for (const f of result.files) {
+        const original = job.originals.get(f.path) ?? null;
+        let current: string | null = null;
+        if (await this.workspace.has(f.path)) current = sha256((await this.workspace.read(f.path)).data);
+        if (current !== original) throw new StudioError(409, `Plik ${f.path} zmienił się od rozpoczęcia zadania; odrzuć wynik i zaplanuj ponownie.`);
+      }
+      const written: string[] = [];
+      for (const f of result.files) {
+        await this.workspace.write(f.path, await readFile(join(job.dir, 'files', f.path)));
+        written.push(f.path);
+      }
+      job.status = 'accepted';
+      job.finishedAt = this.now();
+      await rm(job.dir, { recursive: true, force: true });
+      return { files: written };
+    } finally {
+      this.accepting.delete(id);
     }
-    const written: string[] = [];
-    for (const f of job.result.files) {
-      await this.workspace.write(f.path, await readFile(join(job.dir, 'files', f.path)));
-      written.push(f.path);
-    }
-    job.status = 'accepted';
-    job.finishedAt = this.now();
-    await rm(job.dir, { recursive: true, force: true });
-    return { files: written };
   }
 
   async reject(id: string): Promise<void> {
     const job = this.job(id);
-    if (job.status === 'accepted') throw new StudioError(409, 'Wynik został już zachowany.');
+    if (job.status === 'accepted' || this.accepting.has(id)) throw new StudioError(409, 'Wynik został już zachowany.');
     if (job.status === 'running') {
       job.abort.abort();
       job.finishedAt = this.now();
