@@ -327,12 +327,17 @@ export class PipelineRuntime {
     );
   }
 
-  /** Runs the step's provider, then its fallback when the first one fails. */
+  /**
+   * Runs the step's provider, then its fallback when the first one fails. A permanent
+   * ProviderError (the request was refused, e.g. an invalid schema: a 400) skips a fallback on
+   * the same provider, which would fail the same way; rate limits, 5xx and timeouts still fall back.
+   */
   private async withFallback<T>(step: StepConfig, signal: AbortSignal | undefined, run: (a: Attempt) => Promise<T>): Promise<T> {
     const attempts: Attempt[] = [{ provider: step.provider, model: step.model, effort: step.effort }];
     if (step.fallback) attempts.push(step.fallback);
     let lastError: unknown;
     for (const a of attempts) {
+      if (lastError instanceof ProviderError && lastError.permanent && lastError.provider === a.provider) break;
       try {
         return await run(a);
       } catch (err) {

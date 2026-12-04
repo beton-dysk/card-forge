@@ -104,7 +104,8 @@ Rules:
   text, the default) and name (a short template name) when the user says them. For
   template-from-reference a picture must be attached; if the card size is not given, ask for it
   in the question and offer the default ("Jaki jest rozmiar karty w mm? Domyślnie 63×88."),
-  unless the user already answered that question (then use 63x88 when they accept the default).
+  unless the user already answered that question: then params size is the size they answered
+  (e.g. "Odpowiedź: 65x100" -> size 65x100), or 63x88 when they accept the default.
 - If the request is ambiguous (several intents fit, or the deck/card it is about is unclear and
   not in the context), set question to one short question in Polish and do not guess.
   Otherwise question is null.`;
@@ -209,7 +210,8 @@ export function fakeRoute(prompt: string, context: Target, games: KnownGame[] = 
   const game = /\bgr(?:a|ę|y)\s+(.+?)\s+(?:ma|mają|składa się|zawiera)\b/i.exec(prompt);
   if (game || /typ(?:y)? kart/.test(text)) return pick('game-setup', game ? [{ name: 'name', value: game[1]!.trim() }] : []);
   if (/\b(dodaj|add)\b|now(e|ych|a) kart/.test(text)) return pick('add-cards', count ? [{ name: 'count', value: count }] : []);
-  const size = /(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*[x×]\s*(\d+(?:[.,]\d+)?)/.exec(text);
+  // The last size wins: an answer („Odpowiedź: 65x100”) follows the question that offered the default.
+  const size = [...text.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*[x×]\s*(\d+(?:[.,]\d+)?)/g)].at(-1);
   const cardParams = [
     ...(size ? [{ name: 'size', value: `${size[1]}x${size[2]}` }] : []),
     ...(/przerys|rebuild|\bsvg\b/.test(text) ? [{ name: 'mode', value: 'rebuild' }] : /trace|odrys|jak na zdj/.test(text) ? [{ name: 'mode', value: 'trace' }] : []),

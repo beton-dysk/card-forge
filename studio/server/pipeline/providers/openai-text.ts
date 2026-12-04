@@ -4,7 +4,8 @@
  * Pictures go in as data URLs. Effort maps to `reasoning.effort` (xhigh and max -> high).
  */
 import { readFile } from 'node:fs/promises';
-import { ProviderError, type Effort, type TextProvider, type TextRequest, type TextResult } from '../types.ts';
+import { isPermanentStatus, ProviderError, type Effort, type TextProvider, type TextRequest, type TextResult } from '../types.ts';
+import { assertStrictSchema } from './strict-schema.ts';
 
 export interface OpenAiTextOptions {
   name: string;
@@ -40,6 +41,8 @@ export class OpenAiTextProvider implements TextProvider {
   }
 
   async complete(req: TextRequest): Promise<TextResult> {
+    // A schema OpenAI would refuse fails here, before anything is paid.
+    if (req.schema) assertStrictSchema(req.schema, this.name);
     const client = await this.getClient();
     const images = await Promise.all(
       (req.images ?? []).map(async (img) => ({
@@ -70,7 +73,7 @@ export class OpenAiTextProvider implements TextProvider {
         { signal: req.signal },
       );
     } catch (err) {
-      throw new ProviderError(this.name, `OpenAI request failed: ${err instanceof Error ? err.message : String(err)}`);
+      throw new ProviderError(this.name, `OpenAI request failed: ${err instanceof Error ? err.message : String(err)}`, { permanent: isPermanentStatus((err as { status?: unknown }).status) });
     }
     if (res.status && res.status !== 'completed') {
       throw new ProviderError(this.name, `OpenAI response ${res.status}${res.incomplete_details?.reason ? ` (${res.incomplete_details.reason})` : ''}`);

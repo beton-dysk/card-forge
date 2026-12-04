@@ -24,7 +24,8 @@
  *   structured output (`text.format = json_schema`, strict).
  */
 import { readFile } from 'node:fs/promises';
-import { ProviderError, type AgentProvider, type AgentRequest, type AgentResult, type AgentTool, type AgentToolOutput, type Usage } from '../types.ts';
+import { isPermanentStatus, ProviderError, type AgentProvider, type AgentRequest, type AgentResult, type AgentTool, type AgentToolOutput, type Usage } from '../types.ts';
+import { assertStrictSchema } from './strict-schema.ts';
 
 /** The part of the SDK client the loop uses (tests pass a stub). */
 export interface ResponsesClient {
@@ -94,12 +95,14 @@ export class OpenAiAgentProvider implements AgentProvider {
   }
 
   async run(req: AgentRequest): Promise<AgentResult> {
+    // A schema OpenAI would refuse fails here, before anything is paid.
+    if (req.schema) assertStrictSchema(req.schema, this.name);
     const client = await this.getClient();
     const tools = new Map((req.toolset ?? []).map((t) => [t.name, t]));
     const usage: Usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
     const maxTurns = req.maxTurns ?? this.opts.maxTurns ?? DEFAULT_TURNS;
-    const fail = (message: string): never => {
-      const err = new ProviderError(this.name, message) as ProviderError & { usage?: Usage };
+    const fail = (message: string, permanent = false): never => {
+      const err = new ProviderError(this.name, message, { permanent }) as ProviderError & { usage?: Usage };
       err.usage = { ...usage };
       throw err;
     };
@@ -150,7 +153,7 @@ export class OpenAiAgentProvider implements AgentProvider {
           );
         } catch (err) {
           if (signal.aborted) fail(stopped());
-          fail(`OpenAI request failed: ${err instanceof Error ? err.message : String(err)}`);
+          fail(`OpenAI request failed: ${err instanceof Error ? err.message : String(err)}`, isPermanentStatus((err as { status?: unknown }).status));
           throw err; // unreachable
         }
         usage.inputTokens! += res.usage?.input_tokens ?? 0;

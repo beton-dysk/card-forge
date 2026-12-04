@@ -25,7 +25,7 @@ import { pipelinePlugin, STAGES } from '../studio/server/pipeline/plugin.ts';
 import { OpenAiAgentProvider, type AgentResponse, type ResponsesClient } from '../studio/server/pipeline/providers/openai-agent.ts';
 import { createRegistry } from '../studio/server/pipeline/registry.ts';
 import { priceOf, type PipelineRuntime } from '../studio/server/pipeline/runtime.ts';
-import { agentMode, cardSize, createTemplateAgentStage, pickIds } from '../studio/server/pipeline/stages/template-agent.ts';
+import { agentMode, cardSize, createTemplateAgentStage, pickIds, TEMPLATE_AGENT_SCHEMA } from '../studio/server/pipeline/stages/template-agent.ts';
 import { ProviderError, StageError, type AgentTool, type RoutedRequest } from '../studio/server/pipeline/types.ts';
 import { Library } from '../src/library.ts';
 
@@ -127,7 +127,7 @@ describe('openai-agent provider', () => {
     parameters: { type: 'object', properties: {} },
     run: async () => ({ text: 'problems: none', images: [{ data: Buffer.from('png!'), mediaType: 'image/png' }] }),
   };
-  const schema = { name: 'template-agent', schema: { type: 'object' } };
+  const schema = TEMPLATE_AGENT_SCHEMA;
   const base = { task: 'build it', workdir: dir, tools: [], model: 'gpt-x', schema };
 
   it('runs the tool loop: tools described, outputs (with pictures) sent back, usage summed', async () => {

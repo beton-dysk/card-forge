@@ -430,6 +430,30 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     expect((await post('/studio/api/assistant/run', { plan: p.id })).status).toBe(409);
   });
 
+  it('style and layout wishes reach the card read; the answered card size (65x100) becomes the template size', async () => {
+    await setup(FAKE_PROVIDERS());
+    const prompt = 'zrób szablon z tej karty w stylu anime, układ bliższy 7 Cudom Świata\n\nPytanie asystenta: Jaki jest rozmiar karty w mm? Domyślnie 63×88.\nOdpowiedź: 65x100';
+    const p = await plan(prompt, ['uploads/karta.png']);
+    expect(p.intent).toBe('template-from-reference');
+    const job = await run(p);
+    expect(job.status, JSON.stringify(job.error)).toBe('done');
+
+    const text = runtime.registry.text('openai-text', runtime.config.get().providers['openai-text']!) as unknown as FakeProvider;
+    const read = text.calls.find((c) => c.schema?.name === 'card-read')!;
+    const input = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(read.messages.at(-1)!.content)![1]!) as { request: string; cardSizeMm: unknown };
+    expect(input.request).toContain('w stylu anime');
+    expect(input.request).toContain('układ bliższy 7 Cudom Świata');
+    expect(input.cardSizeMm).toEqual({ width: 65, height: 100 });
+    // The rules tell the model to apply the wishes to the frame redraw, every icon prompt and the slots.
+    expect(read.system).toMatch(/frameEditPrompt and into EVERY component imagePrompt/);
+    expect(read.system).toMatch(/give the slots the boxes of that NEW layout/);
+
+    expect((await post(`/studio/api/assistant/jobs/${job.id}/accept`)).status).toBe(200);
+    const yaml = parse(readFileSync(join(ws.root, 'templates/karta-testowa/template.yaml'), 'utf8')) as { size: unknown };
+    expect(yaml.size).toEqual({ width: 65, height: 100 });
+    expect(job.result!.warnings.join('\n')).not.toMatch(/Przyjęto rozmiar karty/);
+  });
+
   it('frame from a description: draws the frame, reads it, draws its symbols, builds the template', async () => {
     await setup(FAKE_PROVIDERS());
     const p = await plan('nowa ramka karty w stylu art deco, bez tekstu');

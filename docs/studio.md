@@ -770,7 +770,14 @@ Every text and image call goes through the runtime (`pipeline/runtime.ts`):
     cache lookup -> budget check -> provider -> ledger -> validation -> cache
 
 When the provider fails, or its answer does not validate, the step's `fallback` is tried the
-same way. Agent runs go through `runtime.agent`: budget check and cost cap, then one ledger
+same way. A permanent error (a 4xx other than 408, 409 and 429: OpenAI refused the request,
+e.g. an invalid schema) skips a fallback on the same provider, since it would fail the same
+way; rate limits, 5xx and timeouts still fall back. The OpenAI providers (and the fake one)
+check every structured output schema against OpenAI's strict rules before sending
+(`pipeline/providers/strict-schema.ts`: every object has `additionalProperties: false` and
+lists every property in `required`, only supported keywords), so a bad schema fails locally
+for free; `tests/studio-strict-schema.test.ts` runs the check over every schema of the
+studio. Agent runs go through `runtime.agent`: budget check and cost cap, then one ledger
 entry for the whole run (also when it fails); no cache and no fallback, since they act on a
 sandbox.
 

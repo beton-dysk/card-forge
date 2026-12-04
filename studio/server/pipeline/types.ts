@@ -178,14 +178,29 @@ export interface AgentProvider {
   run(request: AgentRequest): Promise<AgentResult>;
 }
 
-/** A provider failed (not configured, network, bad output, timeout). The runtime may try the fallback. */
+/**
+ * A provider failed (not configured, network, bad output, timeout). The runtime may try the fallback.
+ * `permanent`: the request itself was refused (a 400 such as an invalid schema, a local schema
+ * check): the same request fails the same way on any model of this provider, so the runtime
+ * skips a fallback on the same provider. Rate limits, 5xx and timeouts are not permanent.
+ */
 export class ProviderError extends Error {
   readonly provider: string;
-  constructor(provider: string, message: string) {
+  readonly permanent: boolean;
+  constructor(provider: string, message: string, opts: { permanent?: boolean } = {}) {
     super(message);
     this.name = 'ProviderError';
     this.provider = provider;
+    this.permanent = opts.permanent ?? false;
   }
+}
+
+/**
+ * True for an HTTP status of a request error that a retry or another model will not fix: 4xx
+ * other than 408 (timeout), 409 (conflict) and 429 (rate limit).
+ */
+export function isPermanentStatus(status: unknown): boolean {
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 409 && status !== 429;
 }
 
 /* ------------------------------------------------------------------ stages */
