@@ -77,6 +77,9 @@ test('login, new deck, edit with live preview, save, publish', async ({ page }) 
   await expect(page.locator('.login .error')).toHaveText('Nieprawidłowe hasło.');
   await page.getByLabel('Hasło').fill(PASSWORD);
   await page.getByRole('button', { name: 'Zaloguj' }).click();
+  // Home: games and designs; the raw decks are under „Zaawansowane”.
+  await expect(page.getByRole('heading', { name: 'Studio kart' })).toBeVisible();
+  await page.locator('header.top').getByRole('link', { name: 'Talie' }).click();
   await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
   await expect(page.locator('aside.assistant[data-view="decks"]')).toBeVisible();
 
@@ -119,7 +122,7 @@ test('login, new deck, edit with live preview, save, publish', async ({ page }) 
   expect(index.files.map((f) => f.path)).toContain('decks/e2e-talia/deck.yaml');
 
   // Back on the list the deck has the "published" badge.
-  await page.getByRole('link', { name: 'Talie' }).click();
+  await page.locator('header.top').getByRole('link', { name: 'Talie' }).click();
   await expect(page.locator('.decks li', { hasText: 'Talia E2E' })).toContainText('opublikowana');
   expect(errors).toEqual([]);
 });
@@ -129,8 +132,8 @@ test('template editor: copy a template, live validation, debug preview, undo', a
   await page.goto(`${ORIGIN}/studio/login`);
   await page.getByLabel('Hasło').fill(PASSWORD);
   await page.getByRole('button', { name: 'Zaloguj' }).click();
-  await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
-  await page.getByRole('link', { name: 'Szablony' }).click();
+  await expect(page.getByRole('heading', { name: 'Studio kart' })).toBeVisible();
+  await page.locator('header.top').getByRole('link', { name: 'Szablony' }).click();
   await expect(page.getByRole('heading', { name: 'Szablony studia' })).toBeVisible();
   const form = page.locator('form.new-item');
   await form.getByLabel('Id').fill('e2e-ramka');

@@ -26,6 +26,27 @@ describe('RenderPool', () => {
     await pool.close();
   });
 
+  it('reloads the render page when the library changed since it loaded (useFresh)', async () => {
+    const reload = vi.fn(async () => {});
+    const open = vi.fn(async () => ({ close: async () => {} }) as unknown as RenderSession);
+    const pool = new RenderPool({ open, reload, idleMs: 10_000, log: quiet });
+    // Opened by this call: the page has the current library.
+    await pool.useFresh('a', async () => 1);
+    expect(reload).not.toHaveBeenCalled();
+    await pool.useFresh('a', async () => 2);
+    expect(reload).not.toHaveBeenCalled();
+    // The workspace changed: reload once, then the page is current again.
+    await pool.useFresh('b', async () => 3);
+    await pool.useFresh('b', async () => 4);
+    expect(reload).toHaveBeenCalledTimes(1);
+    // A session opened by a plain use (e.g. assistant previews) may be older than the next key.
+    await pool.close();
+    await pool.use(async () => 5);
+    await pool.useFresh('c', async () => 6);
+    expect(reload).toHaveBeenCalledTimes(2);
+    await pool.close();
+  });
+
   it('runs calls one at a time and survives a failed open', async () => {
     let fail = true;
     const open = vi.fn(async () => {

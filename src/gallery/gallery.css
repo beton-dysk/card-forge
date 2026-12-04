@@ -25,6 +25,13 @@ h2 { margin: 1.25rem 0 0.5rem; font-size: 1rem; }
 .crumbs { display: flex; gap: 0.5rem; align-items: baseline; flex-wrap: wrap; font-weight: 600; }
 .crumbs .sep { color: var(--muted); font-weight: 400; }
 .tag { font-size: 0.8rem; background: #fde68a; padding: 0.1rem 0.5rem; border-radius: 0.3rem; }
+.top .spacer { flex: 1 1 auto; }
+.studio-link, .studio-edit {
+  display: inline-flex; align-items: center; padding: 0.35rem 0.8rem; border-radius: 0.4rem; font-weight: 600;
+  background: var(--accent); color: #fff;
+}
+.studio-link:hover, .studio-edit:hover { text-decoration: none; filter: brightness(1.1); }
+.studio-edit { margin-left: 0.75rem; font-size: 0.85rem; vertical-align: 0.1em; }
 
 .page { padding: clamp(1rem, 3vw, 2rem); max-width: 1600px; margin: 0 auto; box-sizing: border-box; }
 .lead, .muted { color: var(--muted); }

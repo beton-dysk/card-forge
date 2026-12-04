@@ -62,7 +62,62 @@ studio deck or template must not reuse a committed id.
 
 ### UI views
 
-- **Talie** (`#/`): the studio decks, and „Nowa talia z szablonu”, which creates a deck from
+The gallery's header links to the studio („Studio”), and a published deck's page has
+„Edytuj w studio” (a card type's deck opens in its card editor; the link hides when the
+studio answers 404 for the deck). The studio header links back („Galeria”).
+
+Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
+
+- **Home** (`#/`, `home.ts`): „Gry” (each game with its type and card counts and a preview
+  card; „Nowa gra”) and „Wygląd kart” (design thumbnails; „Nowy wygląd ze zdjęcia” and „Nowy
+  wygląd z opisu” fill the assistant's prompt for that intent, the first also opens the
+  picture picker). „Zaawansowane” links to the raw views below.
+- **Game** (`#/game/<game>`, `game-view.ts`): the card types with a preview card each
+  („Karty”, „Ustawienia typu”, „Usuń typ”), „Nowy typ karty”, the variables (values with a
+  colour picker and a hex field; a new variable takes its values as a list, and colour names
+  such as „Żółty” get a matching starting colour), the name and the private flag, „Eksport”,
+  „Publikuj” (refused for a private game) and „Opisz grę asystentowi” (prompt for
+  `game-setup`).
+- **Type wizard** (`#/game/<game>/new-type`, `#/game/<game>/type/<type>`, `type-wizard.ts`):
+  1. name the type and pick a design (thumbnails);
+  2. tap a slot on the design's debug preview (or in the list under it) to give it a field:
+     label (the id follows it), kind („tekst”, „tekst z ikonami”, „liczba”, „koszt /
+     wartość”, „ikony”, „ilustracja”, „wybór ze zmiennej”; only the kinds the slot accepts),
+     required, „Dłuższy tekst poszerza element” (as in the design, sideways, downwards, both,
+     not), the number range and a hint. Fields without a slot (a colour choice) are listed
+     separately;
+  3. give each colour zone (and hex var) of the design its fixed colour or a game variable;
+     choosing a variable adds the choice field it needs;
+  4. the live preview compiles the type in the browser with the server's own compiler
+     (`compileType`) and shows it with sample values you can edit; problems appear live.
+
+  „Zapisz” sends the whole game (`PUT /studio/api/games/<game>`, with `renames` for changed
+  field ids); a removal that would drop card values asks first and then sends
+  `confirmRemove`.
+- **Card editor** (`#/game/<game>/type/<type>/cards`, `cards-view.ts`, form in `type-form.ts`):
+  card thumbnails (tap to select; „Nowa karta”, „Duplikuj”, ↑/↓, „Usuń”), a form generated
+  from the type's fields (choices as colour buttons), the copies count and the card id; every
+  keystroke updates the live preview and the card saves itself 0.6 s later through the games
+  API, whose Polish messages show under the fields. „Tabela”: one row per card, one column per
+  field, edited in place; „Wklej wiele kart z arkusza” takes tab-, semicolon- or
+  comma-separated rows (an optional header row names the columns, „Kopie” included; choices
+  may be keys or labels). Reordering edits `deck.yaml` through the file API. The assistant
+  panel carries the game and the type.
+- **Export** (`#/game/<game>/export`, `export-view.ts`), without publishing: PNG of each card
+  (`POST /studio/api/render/snap`, 600 px; tap to open, „Pobierz”), Tabletop Simulator
+  sheets composed in the browser from those PNGs (`ttsSheets`; the last slot is a plain
+  back), and a print view at real size with crop marks on A4 or Letter (`printPages`;
+  „Drukuj / zapisz PDF” opens the print dialog). The render page reads the workspace once, so
+  the snap route reloads it when the workspace index changed since (`RenderPool.useFresh`).
+
+After an assistant job, „Zachowaj i otwórz …” keeps the result and opens what it created or
+changed (`job-target.ts`: a game, a type's cards, a deck or a design); after a plain
+„Zachowaj” an „Otwórz …” button stays in the panel. Result previews are large and open the
+full-size PNG when tapped.
+
+Raw views („Zaawansowane”):
+
+- **Talie** (`#/decks`): the studio decks, and „Nowa talia z szablonu”, which creates a deck from
   any bundled, published or studio template. The new deck gets one sample card with
   placeholders for the required fields.
 - **Deck editor** (`#/deck/<id>`):
@@ -91,10 +146,9 @@ studio deck or template must not reuse a committed id.
   - It shows a debug preview with the reference-opacity slider.
   - „Wgraj wzorzec” stores a reference picture as `templates/<id>/reference.<ext>` and sets
     the `reference:` key.
-- **Gry** (`#/games`, `#/games?design=<id>`): the games with their card types (design, cards;
-  a type's cards open in the deck editor). With `?design=` (where „Użyj w grze” of a new
-  design lands) it says how to give that design to a card type. A stopgap until the game
-  workspace with the type wizard replaces it.
+- `#/games?design=<id>` (where „Użyj w grze” of a new design lands) shows the home page with
+  a banner: one „<gra>: nowy typ karty” button per game, which opens the type wizard with that
+  design already picked (`#/game/<game>/new-type?design=<id>`).
 - **Header**:
   - the spend meter (`GET /studio/api/spend`): USD spent of the monthly budget (Claude plan
     usage separately, only when the optional `claude-code` provider is in use), and a warning
@@ -489,8 +543,8 @@ assistant panel then shows, instead of the plain diff:
   the zones with a colour swatch;
 - the cost, the warnings, and the files and steps folded away;
 - **„Zachowaj i otwórz wygląd”**: accepts and opens the design (`#/template/<id>`);
-  **„Zachowaj i użyj w grze”**: accepts and goes to `#/games?design=<id>` (the type wizard
-  of the game workspace takes this link over); „Odrzuć”. After accepting, the panel keeps
+  **„Zachowaj i użyj w grze”**: accepts and goes to `#/games?design=<id>` (the home page's
+  banner leads to the type wizard with the design picked); „Odrzuć”. After accepting, the panel keeps
   „Otwórz wygląd” and „Użyj w grze” links.
 
 **Cost cap per job.** Each template intent has `maxUsd: 0.15`. The runtime refuses a paid
@@ -961,6 +1015,33 @@ their types:
   variables and types as lists). It may pick a listed design and slots; a design that does
   not fit is dropped with a warning, and the user picks it in the type wizard. „Zachowaj”
   writes the file; the types compile once they have a design.
+
+### Walkthrough: a game from scratch
+
+The flow `tests/e2e/studio-games.spec.ts` runs (Bomb Busters is someone else's game, so it
+stays private):
+
+1. In the gallery, „Studio”; log in. The home page lists games and designs.
+2. Make the look once: „Nowy wygląd ze zdjęcia” (attach a photo) or „Nowy wygląd z opisu”,
+   then „Zaplanuj”, „Wykonaj”, „Zachowaj i otwórz wygląd”. The design has slots (where text
+   goes) and colour zones.
+3. „Nowa gra”: name „Bomb Busters”, tick „Cudza gra (prywatna)”, „Utwórz grę”.
+4. On the game page add the variable „Kolor” with values „Niebieski, Żółty, Czerwony” (the
+   colours are pre-filled; adjust them with the pickers), „Zapisz grę”.
+5. „Nowy typ karty” → „Kabel”: pick the design, tap the title slot → „Przypisz nowe pole”:
+   label „Numer”, kind „liczba”, range 1–12, grows „poziomo”. Under „Kolory stref” set the
+   band zone to „zmienna gry: Kolor” (this adds the „Kolor” choice field). The preview shows
+   a blue card 1. „Zapisz i przejdź do kart”.
+6. In the card editor, „Nowa karta”, tap „Czerwony”: the band turns red at once; type the
+   number. Cards save themselves. „Tabela” edits many cards at once or takes rows pasted from
+   a spreadsheet.
+7. Back on the game page, „Nowy typ karty” → „Wyposażenie”: title slot „Nazwa” (tekst,
+   grows „poziomo”), value slot „Numer” (liczba), rules slot „Efekt” (tekst z ikonami,
+   optional: an empty effect hides its box). A long name widens the plate behind it.
+8. Ask the assistant on the type's page („dodaj 3 karty wyposażenia”) or on the game page;
+   „Zachowaj i otwórz karty” shows them.
+9. „Eksport”: PNG of every card, TTS sheets, or the print view for a PDF. „Publikuj” is
+   refused for a private game; your own game goes to the gallery with it.
 
 ## Security
 

@@ -96,6 +96,17 @@ export function deleteCard(doc: Document, index: number): void {
   seq.items.splice(index, 1);
 }
 
+/** Moves a card from one position to another (comments travel with it); returns the new index. */
+export function moveCard(doc: Document, from: number, to: number): number {
+  const seq = cardsSeq(doc);
+  const n = seq.items.length;
+  if (from < 0 || from >= n) throw new Error(`no card at ${from}`);
+  const target = Math.max(0, Math.min(to, n - 1));
+  const [item] = seq.items.splice(from, 1);
+  seq.items.splice(target, 0, item);
+  return target;
+}
+
 /** A starting card for a template: placeholders for the fields a card must have. */
 export function sampleCard(fields: ReadonlyMap<string, FieldUsage>, icons: readonly string[], varsBy: VarsBy = {}, id = 'karta-1'): Record<string, unknown> {
   const card: Record<string, unknown> = { id };

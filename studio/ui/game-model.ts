@@ -1,0 +1,333 @@
+/**
+ * Pure helpers of the game workspace UI (no DOM, unit-tested in tests/studio-game-ui.test.ts):
+ * the raw game.yaml object the views edit, field kinds and their Polish labels, slot geometry
+ * of the type wizard's clickable preview, and pasting rows from a spreadsheet.
+ *
+ * The views edit the game as written (`parse(game.yaml)`), not the validated GameDef, so a
+ * save does not write every default (`required: false`, `colorBy: {}`) back into the file.
+ */
+import type { GameFieldKind } from '../../src/schema.ts';
+import type { DesignSlot } from '../server/game-compile.ts';
+
+/** A value of a game variable as written: a colour shorthand or an object. */
+export type RawValue = string | { label?: string; color?: string; [cssVar: string]: unknown };
+
+export interface RawVariable {
+  label?: string;
+  values: Record<string, RawValue>;
+}
+
+export interface RawField {
+  id: string;
+  label: string;
+  kind: GameFieldKind;
+  variable?: string;
+  slot?: string;
+  required?: boolean;
+  grow?: 'x' | 'y' | 'both' | 'none';
+  max?: number | [number, number];
+  plate?: string;
+  range?: [number, number];
+  help?: string;
+}
+
+export interface RawType {
+  id: string;
+  name: string;
+  description?: string;
+  design?: string;
+  fields: RawField[];
+  colorBy?: Record<string, string>;
+  back?: string;
+}
+
+export interface RawGame {
+  name: string;
+  description?: string;
+  private?: boolean;
+  variables?: Record<string, RawVariable>;
+  types?: RawType[];
+  [key: string]: unknown;
+}
+
+/** Field kinds as the user sees them (in the order the wizard offers them). */
+export const KIND_OPTIONS: { kind: GameFieldKind; label: string }[] = [
+  { kind: 'text', label: 'tekst' },
+  { kind: 'richtext', label: 'tekst z ikonami' },
+  { kind: 'number', label: 'liczba' },
+  { kind: 'value', label: 'koszt / wartość' },
+  { kind: 'icons', label: 'ikony' },
+  { kind: 'art', label: 'ilustracja' },
+  { kind: 'choice', label: 'wybór ze zmiennej' },
+];
+
+export const kindLabel = (kind: GameFieldKind): string => KIND_OPTIONS.find((k) => k.kind === kind)?.label ?? kind;
+
+/** Field kinds that can make their element grow with the content. */
+export const GROWING_KINDS: readonly GameFieldKind[] = ['text', 'richtext', 'number', 'value', 'choice'];
+
+export const GROW_OPTIONS: { grow: RawField['grow'] | undefined; label: string }[] = [
+  { grow: undefined, label: 'jak w wyglądzie' },
+  { grow: 'x', label: 'poziomo' },
+  { grow: 'y', label: 'pionowo' },
+  { grow: 'both', label: 'w obu kierunkach' },
+  { grow: 'none', label: 'nie rośnie' },
+];
+
+/** Lowercase ASCII slug (Polish letters folded) that starts with a letter: „Żółty kabel” -> zolty-kabel. */
+export function asciiId(raw: string, fallback = 'pole', max = 32): string {
+  const s = raw
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/ł/g, 'l')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^[^a-z]+/, '')
+    .slice(0, max)
+    .replace(/-+$/, '');
+  return s || fallback;
+}
+
+/** `base`, `base-2`, `base-3`, … whichever is not taken yet. */
+export function uniqueId(base: string, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  if (!used.has(base)) return base;
+  for (let n = 2; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
+}
+
+/** Field id from its label: lowercase ASCII, no reserved card keys, unique in the type. */
+export function fieldIdFor(label: string, type: Pick<RawType, 'fields'>, except?: RawField): string {
+  let base = asciiId(label, 'pole', 30);
+  if (['id', 'count', 'vars', 'back'].includes(base)) base = `${base}-pola`;
+  return uniqueId(base, type.fields.filter((f) => f !== except).map((f) => f.id));
+}
+
+/** The kinds a slot accepts, in the wizard's order. */
+export function kindsForSlot(slot: Pick<DesignSlot, 'accepts'>): GameFieldKind[] {
+  return KIND_OPTIONS.map((k) => k.kind).filter((k) => slot.accepts.includes(k));
+}
+
+/** A sensible kind for a fresh field in a slot (the slot's own kind first). */
+export function defaultKind(slot: Pick<DesignSlot, 'accepts' | 'type'>): GameFieldKind {
+  const preferred: Record<string, GameFieldKind> = { text: 'text', richtext: 'richtext', badge: 'value', icon: 'icons', row: 'icons', art: 'art', image: 'choice' };
+  const want = preferred[slot.type];
+  if (want && slot.accepts.includes(want)) return want;
+  return kindsForSlot(slot)[0] ?? 'text';
+}
+
+/** A label from a design field name: `title` -> „Title”, `cost_value` -> „Cost value”. */
+export function labelFromName(name: string): string {
+  const s = name.replace(/[-_]+/g, ' ').trim();
+  return s ? s[0]!.toUpperCase() + s.slice(1) : name;
+}
+
+/** A new field in a slot of a design. */
+export function newSlotField(slot: DesignSlot, type: Pick<RawType, 'fields'>): RawField {
+  const kind = defaultKind(slot);
+  const label = labelFromName(slot.field);
+  const field: RawField = { id: fieldIdFor(label, type), label, kind, slot: slot.slot };
+  if (!slot.optional) field.required = true;
+  return field;
+}
+
+/** Cleans a field after its kind changed: drops keys the kind does not allow. */
+export function normalizeField(field: RawField, variables: Record<string, RawVariable>): RawField {
+  const f = { ...field };
+  if (f.kind === 'choice') f.variable ??= Object.keys(variables)[0];
+  else delete f.variable;
+  if (f.kind !== 'number') delete f.range;
+  if (!GROWING_KINDS.includes(f.kind)) {
+    delete f.grow;
+    delete f.max;
+  }
+  if (f.grow === undefined || f.grow === 'none') delete f.max;
+  if (f.required === false) delete f.required;
+  for (const key of ['help', 'plate'] as const) if (f[key] === '') delete f[key];
+  return f;
+}
+
+/** The type's choice field picking `variable`, created when there is none (a colour needs one). */
+export function ensureChoiceField(type: RawType, variable: string, variables: Record<string, RawVariable>): RawField {
+  const existing = type.fields.find((f) => f.kind === 'choice' && f.variable === variable);
+  if (existing) return existing;
+  const label = variables[variable]?.label ?? labelFromName(variable);
+  const field: RawField = { id: fieldIdFor(variable, type), label, kind: 'choice', variable, required: true };
+  type.fields.push(field);
+  return field;
+}
+
+/** Sets the colour source of a zone or design var: a game variable, or the design's fixed colour (null). */
+export function setZoneColor(type: RawType, target: string, variable: string | null, variables: Record<string, RawVariable>): void {
+  const colorBy = { ...(type.colorBy ?? {}) };
+  if (variable === null) delete colorBy[target];
+  else {
+    colorBy[target] = variable;
+    ensureChoiceField(type, variable, variables);
+  }
+  if (Object.keys(colorBy).length) type.colorBy = colorBy;
+  else delete type.colorBy;
+}
+
+/** A design changed under a type: fields whose slot the new design lacks lose the slot; colorBy keeps known targets. */
+export function retargetType(type: RawType, slots: readonly Pick<DesignSlot, 'slot' | 'accepts'>[], targets: readonly string[]): string[] {
+  const lost: string[] = [];
+  for (const f of type.fields) {
+    if (f.slot === undefined) continue;
+    const slot = slots.find((s) => s.slot === f.slot);
+    if (!slot || !slot.accepts.includes(f.kind)) {
+      delete f.slot;
+      lost.push(f.label);
+    }
+  }
+  if (type.colorBy) {
+    for (const t of Object.keys(type.colorBy)) if (!targets.includes(t)) delete type.colorBy[t];
+    if (!Object.keys(type.colorBy).length) delete type.colorBy;
+  }
+  return lost;
+}
+
+/** Fields that would block saving with a design: a non-choice field must have a slot. */
+export function fieldsWithoutSlot(type: RawType): RawField[] {
+  return type.design === undefined ? [] : type.fields.filter((f) => f.slot === undefined && f.kind !== 'choice');
+}
+
+/** Starting colours for values named after a colour („Żółty” -> #e6b800); grey otherwise. */
+const COLOR_NAMES: [RegExp, string][] = [
+  [/^czerw/, '#c62828'],
+  [/^niebiesk|^granat/, '#1e5bb8'],
+  [/^zol/, '#e6b800'],
+  [/^ziel/, '#2e7d32'],
+  [/^czarn/, '#222222'],
+  [/^bial/, '#f5f5f5'],
+  [/^fiolet/, '#6a1b9a'],
+  [/^pomaran/, '#ef6c00'],
+  [/^roz/, '#d81b60'],
+  [/^braz/, '#6d4c41'],
+  [/^szar/, '#888888'],
+];
+
+export function guessColor(label: string): string {
+  const key = asciiId(label, '');
+  return COLOR_NAMES.find(([re]) => re.test(key))?.[1] ?? '#888888';
+}
+
+/** Values of a new variable from „Niebieski, Żółty, Czerwony”: keys, labels and starting colours. */
+export function valuesFromList(text: string): Record<string, { label: string; color: string }> {
+  const out: Record<string, { label: string; color: string }> = {};
+  for (const label of text.split(/[,;\n]/).map((s) => s.trim()).filter(Boolean)) {
+    const key = uniqueId(asciiId(label, 'wartosc'), Object.keys(out));
+    out[key] = { label, color: guessColor(label) };
+  }
+  return out;
+}
+
+/** The colour of a variable value as written (`"#c62828"` or `{color}`). */
+export function valueColor(v: RawValue | undefined): string | undefined {
+  if (typeof v === 'string') return v;
+  return typeof v?.color === 'string' ? v.color : undefined;
+}
+
+export function valueLabel(key: string, v: RawValue | undefined): string {
+  return typeof v === 'object' && typeof v.label === 'string' && v.label ? v.label : key;
+}
+
+/* ------------------------------------------------------------------ slot geometry */
+
+/** A slot's rectangle in percent of the rendered card (debug and bleed modes include the bleed). */
+export function slotRect(
+  box: readonly number[],
+  size: { width: number; height: number },
+  bleed: number,
+  mode: 'trim' | 'bleed' | 'debug',
+): { left: number; top: number; width: number; height: number } {
+  const offset = mode === 'trim' ? 0 : bleed;
+  const w = size.width + 2 * offset;
+  const h = size.height + 2 * offset;
+  const pct = (n: number, total: number) => Math.round((n / total) * 10000) / 100;
+  const [x = 0, y = 0, bw = 0, bh = 0] = box;
+  return { left: pct(x + offset, w), top: pct(y + offset, h), width: pct(bw, w), height: pct(bh, h) };
+}
+
+/* ------------------------------------------------------------------ pasting rows */
+
+export interface PasteField {
+  id: string;
+  label: string;
+  kind: GameFieldKind;
+}
+
+export interface PasteChoice {
+  key: string;
+  label: string;
+}
+
+export interface PastedRows {
+  /** Card values per row (strings stay strings; the server normalises numbers). */
+  rows: Record<string, unknown>[];
+  /** Copies per row, when a „kopie”/count column was given. */
+  counts: (number | undefined)[];
+  /** The fields of the columns, in order. */
+  columns: string[];
+  problems: string[];
+}
+
+const fold = (s: string) =>
+  s
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/ł/g, 'l')
+    .trim();
+
+const COUNT_NAMES = ['count', 'kopie', 'liczba kopii', 'ilosc', 'egzemplarze'];
+
+/**
+ * Rows pasted from a spreadsheet (tab separated; `;` or `,` when there is no tab). The first
+ * row names the columns when it matches field labels or ids; otherwise the columns are the
+ * type's fields in order. Choice values may be keys or labels („Żółty” -> zolty).
+ */
+export function parsePastedRows(text: string, fields: readonly PasteField[], choices: Record<string, readonly PasteChoice[]> = {}): PastedRows {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim() !== '');
+  const problems: string[] = [];
+  if (!lines.length) return { rows: [], counts: [], columns: [], problems: ['Wklej co najmniej jeden wiersz.'] };
+  const sep = lines.some((l) => l.includes('\t')) ? '\t' : lines.some((l) => l.includes(';')) ? ';' : ',';
+  const split = (l: string) => l.split(sep).map((c) => c.trim());
+  const byName = (name: string) => {
+    const n = fold(name);
+    if (COUNT_NAMES.includes(n)) return 'count';
+    return fields.find((f) => fold(f.label) === n || f.id === n)?.id;
+  };
+  const first = split(lines[0]!);
+  const header = first.map(byName);
+  const hasHeader = header.filter(Boolean).length > 0 && header.filter(Boolean).length >= Math.ceil(first.length / 2);
+  const columns = hasHeader ? header.map((c, i) => c ?? `?${i}`) : fields.map((f) => f.id);
+  if (hasHeader) header.forEach((c, i) => c === undefined && problems.push(`Kolumna „${first[i]}” nie pasuje do żadnego pola; pomijam ją.`));
+  const rows: Record<string, unknown>[] = [];
+  const counts: (number | undefined)[] = [];
+  for (const [n, line] of (hasHeader ? lines.slice(1) : lines).entries()) {
+    const cells = split(line);
+    const row: Record<string, unknown> = {};
+    let count: number | undefined;
+    cells.forEach((cell, i) => {
+      const col = columns[i];
+      if (!col || col.startsWith('?') || cell === '') return;
+      if (col === 'count') {
+        const c = Number(cell);
+        if (Number.isInteger(c) && c >= 0) count = c;
+        else problems.push(`Wiersz ${n + 1}: liczba kopii „${cell}” nie jest liczbą.`);
+        return;
+      }
+      const field = fields.find((f) => f.id === col)!;
+      if (field.kind === 'choice') {
+        const options = choices[field.id] ?? [];
+        const hit = options.find((o) => o.key === cell || fold(o.label) === fold(cell) || o.key === fold(cell));
+        row[col] = hit ? hit.key : cell;
+      } else if (field.kind === 'icons') row[col] = cell.split(/[,\s]+/).filter(Boolean);
+      else row[col] = cell;
+    });
+    if (cells.length > columns.length) problems.push(`Wiersz ${n + 1}: więcej komórek niż kolumn (${columns.length}); nadmiar pominięty.`);
+    rows.push(row);
+    counts.push(count);
+  }
+  return { rows, counts, columns, problems };
+}

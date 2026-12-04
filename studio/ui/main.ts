@@ -2,10 +2,13 @@
  * card-forge studio: the password-protected editor served by studio/server under /studio.
  * Hash routing like the gallery (src/gallery/main.ts):
  *
- * - `#/`: studio decks and „Nowa talia z szablonu”,
- * - `#/deck/<id>`: deck editor (deck-editor.ts),
- * - `#/templates`, `#/template/<id>`: templates and the template editor (template-editor.ts),
- * - `#/games` (`?design=<id>`: a design to use in a game): games and their card types (games-view.ts).
+ * - `#/` (`#/games?design=<id>`: „Użyj w grze” of a new design): home: games and designs (home.ts),
+ * - `#/game/<game>`: a game: variables, card types, export, publish (game-view.ts),
+ * - `#/game/<game>/new-type`, `#/game/<game>/type/<type>`: the type wizard (type-wizard.ts),
+ * - `#/game/<game>/type/<type>/cards`: the card editor of a type (cards-view.ts),
+ * - `#/game/<game>/export`: PNG, TTS sheets and print/PDF of a game (export-view.ts),
+ * - „Zaawansowane”: `#/decks` (studio decks and „Nowa talia z szablonu”), `#/deck/<id>` (deck
+ *   editor, deck-editor.ts), `#/templates`, `#/template/<id>` (template editor).
  *
  * Without a session the login page is shown instead. UI strings are Polish (the users' language).
  */
@@ -14,12 +17,16 @@ import { templateFields } from '../../src/fields.ts';
 import { loadDeck, loadTemplate } from '../../src/loader.ts';
 import { api, setUnauthorizedHandler, type SessionInfo } from './api.ts';
 import { assistantPanel, setDirtyProbe } from './assistant.ts';
-import { installAssistantPanel, money } from './assistant-panel.ts';
+import { installAssistantPanel, money, setKnownTypes } from './assistant-panel.ts';
+import { cardsView } from './cards-view.ts';
 import { ID_RE, newDeckYaml, sampleCard } from './deck-doc.ts';
 import { deckView } from './deck-editor.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
-import { gamesView } from './games-view.ts';
+import { exportView } from './export-view.ts';
+import { gameView } from './game-view.ts';
+import { homeView } from './home.ts';
 import { loadStudioLibrary } from './library.ts';
+import { typeWizardView } from './type-wizard.ts';
 import { templatesView, templateSelect, templateView } from './template-editor.ts';
 import type { ViewContext } from './view.ts';
 import './studio.css';
@@ -103,9 +110,12 @@ function header(): HTMLElement {
   return h(
     'header',
     { class: 'top' },
-    h('nav', { class: 'crumbs' }, h('strong', {}, 'card-forge studio'), nav('#/', 'Talie', !route.startsWith('template') && !route.startsWith('games')),
-      nav('#/templates', 'Szablony', route.startsWith('template')),
-      nav('#/games', 'Gry', route.startsWith('games')),
+    h(
+      'nav',
+      { class: 'crumbs' },
+      h('strong', {}, 'card-forge studio'),
+      nav('#/', 'Gry i wyglądy', route === '' || route.startsWith('game')),
+      h('span', { class: 'nav-group' }, h('span', { class: 'muted small' }, 'Zaawansowane:'), nav('#/decks', 'Talie', route.startsWith('deck')), nav('#/templates', 'Szablony', route.startsWith('template'))),
     ),
     h('span', { class: 'grow' }),
     spend,
@@ -226,7 +236,32 @@ async function decksView(): Promise<HTMLElement> {
   );
 }
 
+/** Tells the assistant which decks belong to card types (so „Otwórz” opens the card editor). */
+function refreshKnownTypes(): void {
+  api
+    .games()
+    .then((games) => setKnownTypes(Object.fromEntries(games.map((g) => [g.id, g.types.map((t) => t.id)]))))
+    .catch(() => undefined);
+}
+
 /* ---------------------------------------------------------------- router */
+
+function routeView(route: string[], params: URLSearchParams): Promise<HTMLElement> {
+  const [head, a, b, c, d] = route;
+  const design = params.get('design') ?? undefined;
+  if (head === 'game' && a) {
+    if (b === 'new-type') return typeWizardView(a, null, ctx, design);
+    if (b === 'export') return exportView(a, ctx);
+    if (b === 'type' && c) return d === 'cards' ? cardsView(a, c, ctx) : typeWizardView(a, c, ctx);
+    return gameView(a, ctx);
+  }
+  if (head === 'decks') return decksView();
+  if (head === 'deck' && a) return deckView(a, ctx);
+  if (head === 'templates') return templatesView(ctx);
+  if (head === 'template' && a) return templateView(a, ctx);
+  // `#/games` was the games list before the game workspace; „Użyj w grze” still links to it.
+  return homeView(ctx, head === 'games' ? design : undefined);
+}
 
 let generation = 0;
 let shownHash = location.hash;
@@ -235,22 +270,14 @@ async function render(): Promise<void> {
   const gen = ++generation;
   dirtyCheck = null;
   delete document.body.dataset.ready;
-  // `#/games?design=x`: the query is not part of the route.
+  // `#/games?design=x`, `#/game/<g>/new-type?design=x`: the query is not part of the route.
   const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split('?');
   const route = path.split('/').map(decodeURIComponent);
   const params = new URLSearchParams(query);
+  refreshKnownTypes();
   let view: HTMLElement;
   try {
-    view =
-      route[0] === 'deck' && route[1]
-        ? await deckView(route[1], ctx)
-        : route[0] === 'templates'
-          ? await templatesView(ctx)
-          : route[0] === 'template' && route[1]
-            ? await templateView(route[1], ctx)
-            : route[0] === 'games'
-              ? await gamesView(ctx, params.get('design') ?? undefined)
-              : await decksView();
+    view = await routeView(route, params);
   } catch (err) {
     console.error(err);
     view = h('main', { class: 'page' }, h('pre', { class: 'error' }, errorText(err)));

@@ -1,10 +1,10 @@
 /** Calls to the studio server (studio/server/app.ts). Errors carry the server's Polish message. */
+import type { CardsView, CardView, DesignInfo, GameSummary, GameView, SaveResult } from '../server/games.ts';
 import type { JobInfo, Plan } from '../server/pipeline/assistant.ts';
-import type { GameSummary } from '../server/games.ts';
 
 export type { FileChange, JobEvent, JobInfo, JobResult, Plan, PlannedStage } from '../server/pipeline/assistant.ts';
 export type { DesignSummary } from '../server/pipeline/types.ts';
-export type { GameSummary } from '../server/games.ts';
+export type { CardsView, CardView, DesignInfo, GameSummary, GameView, SaveResult, TypeStatus } from '../server/games.ts';
 
 export const BASE = '/studio';
 
@@ -92,6 +92,21 @@ export interface PlanRequest {
   context: { view?: string; deck?: string; card?: string; template?: string; game?: string; type?: string };
 }
 
+/** Body of a card change: `null` removes a value. */
+export interface CardInput {
+  values?: Record<string, unknown>;
+  id?: string;
+  count?: number | null;
+  after?: string;
+}
+
+/** Body of a game save (see docs/studio.md, „Changing fields”). */
+export interface GameSaveInput {
+  game: unknown;
+  renames?: Record<string, Record<string, string>>;
+  confirmRemove?: boolean;
+}
+
 export const api = {
   session: async (): Promise<SessionInfo> => (await request('GET', '/api/session')).json(),
   login: async (password: string): Promise<void> => {
@@ -119,8 +134,27 @@ export const api = {
   undo: async (): Promise<HistoryEntry> => ((await (await request('POST', '/api/undo')).json()) as { undone: HistoryEntry }).undone,
   publish: async (deck: string): Promise<{ deck: string; templates: string[]; files: string[] }> =>
     (await request('POST', '/api/publish', ...jsonBody({ deck }))).json(),
-  spend: async (): Promise<Spend> => (await request('GET', '/api/spend')).json(),
   games: async (): Promise<GameSummary[]> => ((await (await request('GET', '/api/games')).json()) as { games: GameSummary[] }).games,
+  game: async (id: string): Promise<GameView> => (await request('GET', `/api/games/${encodeURIComponent(id)}`)).json(),
+  createGame: async (game: unknown, id?: string): Promise<SaveResult> => (await request('POST', '/api/games', ...jsonBody({ game, ...(id ? { id } : {}) }))).json(),
+  saveGame: async (id: string, body: GameSaveInput): Promise<SaveResult> => (await request('PUT', `/api/games/${encodeURIComponent(id)}`, ...jsonBody(body))).json(),
+  deleteGame: async (id: string): Promise<{ removed: string[] }> => (await request('DELETE', `/api/games/${encodeURIComponent(id)}`)).json(),
+  publishGame: async (id: string): Promise<{ game: string; decks: string[]; templates: string[]; files: string[] }> =>
+    (await request('POST', `/api/games/${encodeURIComponent(id)}/publish`)).json(),
+  designs: async (): Promise<DesignInfo[]> => ((await (await request('GET', '/api/designs')).json()) as { designs: DesignInfo[] }).designs,
+  cards: async (game: string, type: string): Promise<CardsView> => (await request('GET', typePath(game, type, '/cards'))).json(),
+  addCard: async (game: string, type: string, body: CardInput): Promise<{ card: CardView; view: CardsView }> =>
+    (await request('POST', typePath(game, type, '/cards'), ...jsonBody(body))).json(),
+  updateCard: async (game: string, type: string, card: string, body: CardInput): Promise<{ card: CardView; view: CardsView }> =>
+    (await request('PUT', typePath(game, type, `/cards/${encodeURIComponent(card)}`), ...jsonBody(body))).json(),
+  deleteCard: async (game: string, type: string, card: string): Promise<CardsView> =>
+    (await request('DELETE', typePath(game, type, `/cards/${encodeURIComponent(card)}`))).json(),
+  duplicateCard: async (game: string, type: string, card: string): Promise<{ card: CardView; view: CardsView }> =>
+    (await request('POST', typePath(game, type, `/cards/${encodeURIComponent(card)}/duplicate`))).json(),
+  /** A card rendered to PNG by the server's render session. */
+  snap: async (body: { deck: string; card?: string; mode?: 'trim' | 'bleed' | 'debug'; width?: number }): Promise<Blob> =>
+    (await request('POST', '/api/render/snap', ...jsonBody(body))).blob(),
+  spend: async (): Promise<Spend> => (await request('GET', '/api/spend')).json(),
   plan: async (body: PlanRequest): Promise<Plan> => (await request('POST', '/api/assistant/plan', ...jsonBody(body))).json(),
   run: async (plan: string): Promise<JobInfo> => (await request('POST', '/api/assistant/run', ...jsonBody({ plan }))).json(),
   job: async (id: string): Promise<JobInfo> => (await request('GET', `/api/assistant/jobs/${encodeURIComponent(id)}`)).json(),
@@ -129,6 +163,8 @@ export const api = {
     await request('POST', `/api/assistant/jobs/${encodeURIComponent(id)}/reject`);
   },
 };
+
+const typePath = (game: string, type: string, rest: string) => `/api/games/${encodeURIComponent(game)}/types/${encodeURIComponent(type)}${rest}`;
 
 /** URLs the browser opens itself (EventSource, <img>). */
 export const jobEventsUrl = (id: string) => `${BASE}/api/assistant/jobs/${encodeURIComponent(id)}/events`;
