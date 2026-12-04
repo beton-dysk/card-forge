@@ -113,7 +113,16 @@ export function fitSlot(slot: HTMLElement, ctx: FitContext, minScale: number, ma
   const key = [ctx.templateId, ctx.lang, ctx.rootStyle, slot.className, slot.getAttribute('style'), minScale, maxLines, shrink, slot.innerHTML].join('\u0000');
   const hit = cache.get(key);
   if (hit) return hit;
+  const result = withClone(slot, ctx, (clone) =>
+    shrink ? fitSearch((s) => slotFits(clone, s, maxLines), minScale) : { scale: 1, overflow: !slotFits(clone, 1, maxLines) },
+  );
+  if (cache.size >= CACHE_LIMIT) cache.clear();
+  cache.set(key, result);
+  return result;
+}
 
+/** Runs `fn` on a clone of the slot placed at 0,0 in the offscreen measuring host. */
+function withClone<T>(slot: HTMLElement, ctx: FitContext, fn: (clone: HTMLElement) => T): T {
   const doc = slot.ownerDocument;
   const wrapper = doc.createElement('div');
   wrapper.setAttribute('data-cf-template', ctx.templateId);
@@ -129,15 +138,39 @@ export function fitSlot(slot: HTMLElement, ctx: FitContext, minScale: number, ma
   wrapper.append(clone);
   measuringHost(doc).append(wrapper);
   try {
-    const result = shrink
-      ? fitSearch((s) => slotFits(clone, s, maxLines), minScale)
-      : { scale: 1, overflow: !slotFits(clone, 1, maxLines) };
-    if (cache.size >= CACHE_LIMIT) cache.clear();
-    cache.set(key, result);
-    return result;
+    return fn(clone);
   } finally {
     wrapper.remove();
   }
+}
+
+/** Extra room (mm) given to measured content, so rounding at other render sizes never wraps it. */
+const MEASURE_SLACK_MM = 0.05;
+
+/**
+ * Natural size (mm) of a slot's content at the style's full size, for growing boxes. With
+ * `width` null the content is not wrapped (a text slot's longest line, a badge value);
+ * otherwise a text slot is wrapped at `width` mm. Measured offscreen at 10 px/mm, so the
+ * result does not depend on the render size.
+ */
+export function measureSlot(slot: HTMLElement, ctx: FitContext, width: number | null): { width: number; height: number } {
+  return withClone(slot, ctx, (clone) => {
+    clone.style.setProperty('--fit', '1');
+    clone.style.height = 'auto';
+    let target = clone.querySelector<HTMLElement>('.cf-text-inner');
+    if (target) clone.style.width = width === null ? 'max-content' : `${width * CANONICAL_PX_PER_MM}px`;
+    else {
+      // Badge: the value is centred over the icon; measure the value on its own.
+      target = clone.querySelector<HTMLElement>('.cf-badge-value') ?? clone;
+      Object.assign(target.style, { position: 'absolute', inset: 'auto', left: '0', top: '0', width: 'max-content', height: 'auto' });
+    }
+    const box = target.getBoundingClientRect();
+    const range = clone.ownerDocument.createRange();
+    range.selectNodeContents(target);
+    const content = range.getBoundingClientRect();
+    const mm = (px: number) => Math.ceil((px / CANONICAL_PX_PER_MM) * 100) / 100 + MEASURE_SLACK_MM;
+    return { width: mm(Math.max(box.width, content.width)), height: mm(box.height) };
+  });
 }
 
 export function clearFitCache(): void {

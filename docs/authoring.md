@@ -109,6 +109,59 @@ of it.
    `plate: { color: "var(--band)", radius: 1.5, padding: 0.8 }` (mm). The plate covers only
    the items the card has, so it grows with the cost; `direction: vertical` works the same.
 
+   **Recipe: a frame recoloured by a card field.** For a generated or traced frame (a
+   picture, not an SVG you can edit), keep one neutral copy and recolour it with zones:
+
+   1. Make the frame neutral: the parts that change colour in grey, with their light and
+      shade (desaturate them).
+   2. Draw a mask per area that changes colour, with the same size as the frame: opaque (or
+      white, with `maskMode: luminance`) where the colour goes, transparent (black) elsewhere.
+      Save it next to the frame, e.g. `masks/band.png`.
+   3. Declare the colour as a var with a neutral default, choose it with `varsBy` and paint
+      the zone with it:
+
+      ```yaml
+      vars: { kolor: "#888" }
+      varsBy:
+        kolor:
+          niebieski: { kolor: "#1e5bb8" }
+          zolty: { kolor: "#e6b800" }
+          czerwony: { kolor: "#c62828" }
+      layers:
+        - id: frame
+          type: image
+          src: frame.png
+          box: [-3, -3, 69, 94]
+          zones: [{ mask: masks/band.png, color: "var(--kolor)" }]
+      ```
+
+   A card with `kolor: czerwony` gets a red band, `kolor: niebieski` a blue one, from the same
+   frame; the studio form offers `kolor` as a choice of the preset names. `blend: color` (the
+   default) keeps the frame's shading; use `multiply` for a darker, inked look and `normal`
+   for a flat colour. In debug mode the zones are listed on a magenta box over the frame.
+
+   **Recipe: a plate that widens with the card name.** A name plate is a picture behind the
+   name that must cover long names too:
+
+   ```yaml
+   layers:
+     - { id: plate, type: image, src: plate.svg, fit: fill, box: [18, 5, 27, 9],
+         follow: { layer: name } }
+     - { id: name, type: text, field: nazwa, style: title, align: center, valign: middle,
+         box: [20, 6, 23, 7], grow: { axis: x, max: 55 } }
+   ```
+
+   Draw the plate around the shortest name you expect and give the name box the plate's
+   inner size. `grow` widens the name box up to `max` (55 mm) around its centre (from
+   `align: center`); the plate follows with the margins it was drawn with (or set
+   `pad: 1.5` for 1.5 mm on every side, or `edges: [left, right]` to keep its height). Use
+   `fit: fill` and a plate picture that stretches well (flat middle, ends in the corners), or
+   an SVG with `preserveAspectRatio="none"`. Names longer than `max` shrink as usual.
+   Other cases: `grow: { axis: y, max: 30, anchor: end }` for a rules box that grows upwards
+   from the bottom of the card, and `follow: { layer: title, edges: [bottom], move: true }`
+   for a line that moves down when the title wraps. In debug mode the grown box is dashed
+   orange and the follower's box dashed purple, over their faded designed boxes.
+
 8. **Icons.** Draw icons as 24×24 SVGs filled with `currentColor` (monochrome) into
    `icons/` or `templates/<id>/icons/`. Use `icons.yaml` to tune `scale` and `baseline`
    so inline icons sit on the text baseline, and `keepColors: true` for multicolour icons.
@@ -294,7 +347,8 @@ wide; `back` is the only or first back, `back-<key>` one of several) or
 
 `npm run test:e2e` (or `scripts/export-docker.sh test:e2e`) renders the demo deck in
 Chromium: no overflow, identical line breaks at 150 and 300 DPI, and screenshot comparisons
-of two demo cards (1 % tolerance). The baselines in `tests/e2e/__screenshots__/` come from
+of two demo cards (1 % tolerance). `tests/e2e/zones-grow.spec.ts` checks the pixels of a
+zone recoloured through `varsBy`, a name box growing with its plate, and the debug overlay. The baselines in `tests/e2e/__screenshots__/` come from
 the Docker image; after an intended visual change, refresh them with
 `scripts/export-docker.sh test:e2e --update-snapshots` and review the new PNGs. These tests
 are not part of `npm test` (CI does not run them).

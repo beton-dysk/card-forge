@@ -51,6 +51,8 @@ export interface LoadedTemplate {
    * `{field}` placeholders, every matching file's `src` with the values filled in.
    */
   images: ReadonlyMap<string, TemplateImage>;
+  /** Zone masks of image layers: `mask` as written -> URL. */
+  masks: ReadonlyMap<string, string>;
   reference?: { url: string; box: Box; opacity: number };
   fontFaces: FontFaceSource[];
   /** Non-fatal problems (e.g. a local font without a license file). */
@@ -164,6 +166,16 @@ export async function loadTemplate(lib: Library, id: string): Promise<LoadedTemp
     }
     for (const { src, path } of placeholderMatches(lib, dir, layer.src)) await addImage(src, path, layer.inline);
   }
+  // Zone masks of image layers: every mask must exist.
+  const masks = new Map<string, string>();
+  for (const [i, layer] of def.layers.entries()) {
+    if (layer.type !== 'image') continue;
+    for (const [j, zone] of layer.zones.entries()) {
+      const path = joinPath(dir, zone.mask);
+      if (!lib.has(path)) problems.push({ path: `layers[${i}].zones[${j}].mask`, message: `mask not found: ${path}` });
+      else masks.set(zone.mask, lib.url(path));
+    }
+  }
   for (const [i, layer] of def.layers.entries()) {
     if ((layer.type === 'icon' && layer.name) || layer.type === 'badge' || layer.type === 'row') {
       const name = layer.type === 'icon' ? layer.name : layer.type === 'badge' ? layer.icon : layer.icon;
@@ -213,7 +225,7 @@ export async function loadTemplate(lib: Library, id: string): Promise<LoadedTemp
   }
 
   if (problems.length) throw new CardForgeError(file, problems);
-  return { id, dir, origin: lib.origin(file)!, def, layers, icons, images, reference, fontFaces, warnings };
+  return { id, dir, origin: lib.origin(file)!, def, layers, icons, images, masks, reference, fontFaces, warnings };
 }
 
 /* ------------------------------------------------------------------ decks */
