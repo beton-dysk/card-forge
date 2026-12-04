@@ -132,8 +132,8 @@ describe('image helpers', () => {
       // 100 text tokens, 600 image tokens in, 1000 image tokens out.
       expect(priceOf(c, model, { inputTokens: 100, inputImageTokens: 600, outputImageTokens: 1000 })).toBeCloseTo(0.0005 + 0.0048 + 0.03, 6);
     }
-    expect(imageOutputTokens('1024x1536', 'low')).toBe(408);
-    expect(imageOutputTokens('1024x1024', 'medium')).toBe(1056);
+    expect(imageOutputTokens('1024x1536', 'low')).toBe(294);
+    expect(imageOutputTokens('1024x1024', 'medium')).toBe(439);
   });
 
   it('ships the image intents in the default config (flare for references and icons, sunburst for art)', () => {

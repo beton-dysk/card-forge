@@ -8,8 +8,20 @@
  *   provider, model, params). Defaults: 1024x1536, quality medium.
  * - icons: one transparent PNG per icon into the job's work directory, for `vectorize`.
  *   Defaults: 1024x1024, quality low, background transparent.
- * - frame-from-description: one empty card frame (no text) into the job's work directory, for
- *   `template-agent`. Defaults: 1024x1536, quality medium.
+ * - frame-from-description (step param subject: frame, the default there): one empty card
+ *   frame (no text) into the job's work directory, for card-read and template-build.
+ *   Defaults: 1024x1536, quality medium.
+ * - template icons (template-from-reference, or frame-from-description with subject: icons):
+ *   one transparent PNG per component card-read listed, from its prompts (no image-prompt
+ *   stage), for `vectorize`. Defaults: 1024x1024, quality low, background transparent; step
+ *   param concurrency (default 2) calls at a time.
+ *
+ * image-edit (template-from-reference, mode rebuild): the frame redraw. The upload (cropped to
+ *   the card by card-read, scaled to fit 1024x1536) is the input picture, card-read's
+ *   frameEditPrompt the instruction; the result is templates/<id>/frame.png. Defaults: size
+ *   from the card's orientation (1024x1536 or 1536x1024), quality medium. Step param
+ *   vectorizeFrame (default false) also traces it in colour into frame.svg, which the template
+ *   then uses; a painted frame traced by vtracer loses detail, and the PNG is ~300 DPI anyway.
  *
  * image-edit (art)
  * - The deck's style reference, scaled to 512x768 (sharp), is the input picture; the result
@@ -24,8 +36,10 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Document } from 'yaml';
 import { cardIds, mergedCard, parseDeck, setCardValue } from '../../../ui/deck-doc.ts';
+import { requestMode } from '../config.ts';
 import { imageOutputTokens } from '../runtime.ts';
 import { StageError, type ImageOutcome, type RoutedRequest, type Stage, type StageContext, type StageEstimate, type StageOutput } from '../types.ts';
+import { DEFAULT_MAX_ICONS } from './card-read.ts';
 import { deckPath } from './deck-edit.ts';
 import {
   artPath,
@@ -47,12 +61,62 @@ import {
   type ImagePrompt,
 } from './image-common.ts';
 import { expectedImages } from './image-prompt.ts';
+import { cardSize } from './template-agent.ts';
+import { traceFrame } from './vectorize.ts';
 
 /** Rough prompt length for plan-time estimates (the prompt is written by image-prompt). */
 const PROMPT_CHARS = 900;
+/** Rough length of a component prompt from card-read, with ICON_RULE. */
+const ICON_PROMPT_CHARS = 500;
 
-function genDefaults(request: RoutedRequest): ImageParams {
-  return request.intent === 'icons' ? { size: '1024x1024', quality: 'low', background: 'transparent' } : { size: '1024x1536', quality: 'medium' };
+/** What an image-gen step draws. */
+export type GenSubject = 'style' | 'icons' | 'frame' | 'template-icons';
+
+/** The subject of an image-gen step: from the intent, or the step param `subject` (frame-from-description). */
+export function genSubject(request: RoutedRequest, params: Record<string, unknown>): GenSubject {
+  switch (request.intent) {
+    case 'style-reference':
+      return 'style';
+    case 'icons':
+      return 'icons';
+    case 'template-from-reference':
+      return 'template-icons';
+    case 'frame-from-description':
+      return params.subject === 'icons' ? 'template-icons' : 'frame';
+    default:
+      throw new StageError(`Etap image-gen nie obsługuje zadania „${request.intent}”.`);
+  }
+}
+
+function genDefaults(subject: GenSubject): ImageParams {
+  return subject === 'icons' || subject === 'template-icons' ? { size: '1024x1024', quality: 'low', background: 'transparent' } : { size: '1024x1536', quality: 'medium' };
+}
+
+/** Appended to the prompts of template icons: a shape vectorize can trace as one colour. */
+export const ICON_RULE =
+  'Draw it as one bold, solid black silhouette glyph on a fully transparent background, centred, filling about 80% of the canvas: thick simple shapes, no thin outlines, no shading, no gradients, no background, no text.';
+
+/**
+ * Runs `fn` over `items`, at most `limit` at a time, keeping the order of the results. After a
+ * failure no further item is started (the calls are paid), and the first error is thrown.
+ */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        out[i] = await fn(items[i]!, i);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return out;
 }
 
 const EDIT_DEFAULTS: ImageParams = { size: 'match-art', quality: 'low' };
@@ -98,15 +162,23 @@ export const imageGenStage: Stage = {
   },
 
   async estimate(ctx: StageContext): Promise<StageEstimate> {
-    if (ctx.request.intent !== 'style-reference' && ctx.request.intent !== 'icons' && ctx.request.intent !== 'frame-from-description') throw new StageError(`Etap image-gen nie obsługuje zadania „${ctx.request.intent}”.`);
-    const params = imageParams(ctx.step, genDefaults(ctx.request));
-    return ctx.runtime.estimateImages(ctx.step, { count: expectedImages(ctx.request), promptChars: PROMPT_CHARS, refs: 0, outputImageTokens: estimateTokens(params, params.size) });
+    const subject = genSubject(ctx.request, ctx.step.params);
+    const params = imageParams(ctx.step, genDefaults(subject));
+    const icons = subject === 'template-icons';
+    // Template icons: as many as card-read may list (its maxIcons), counted at plan time.
+    const count = icons ? (imageState(ctx).plannedIcons ?? DEFAULT_MAX_ICONS) : expectedImages(ctx.request);
+    if (count <= 0) return { usd: 0, planUsd: 0, cached: false, calls: [] };
+    const est = ctx.runtime.estimateImages(ctx.step, { count, promptChars: icons ? ICON_PROMPT_CHARS : PROMPT_CHARS, refs: 0, outputImageTokens: estimateTokens(params, params.size) });
+    const label = subject === 'frame' ? 'ramka' : subject === 'style' ? 'grafika stylu' : 'ikona';
+    return { ...est, calls: [{ label, model: ctx.step.model, count, usd: est.usd }] };
   },
 
   async run(ctx: StageContext): Promise<StageOutput> {
     const intent = ctx.request.intent;
-    const params = imageParams(ctx.step, genDefaults(ctx.request));
+    const subject = genSubject(ctx.request, ctx.step.params);
+    const params = imageParams(ctx.step, genDefaults(subject));
     const size = concreteSize(params.size, undefined);
+    if (subject === 'template-icons') return templateIcons(ctx, params, size);
     const list = prompts(ctx);
     const outcomes: { prompt: ImagePrompt; out: ImageOutcome }[] = [];
     for (const [i, p] of list.entries()) {
@@ -147,8 +219,11 @@ export const imageGenStage: Stage = {
       const file = join(ctx.workDir, 'frame.png');
       await mkdir(dirname(file), { recursive: true });
       await writeFile(file, await asPng(out.images[0]!.data, out.images[0]!.mediaType));
-      imageState(ctx).generated = [{ name: 'frame', file, prompt: prompt.prompt, costUsd: out.costUsd }];
-      return { summary: 'Ramka narysowana; szablon w następnym etapie.', details: [`frame.png (${out.cached ? 'z cache' : cost(out.costUsd)})`] };
+      const state = imageState(ctx);
+      state.frame = { file, costUsd: out.costUsd };
+      // The optional template-agent plugin finds the frame here.
+      state.generated = [{ name: 'frame', file, prompt: prompt.prompt, costUsd: out.costUsd }];
+      return { summary: 'Ramka narysowana; szablon w następnych etapach.', details: [`frame.png (${out.cached ? 'z cache' : cost(out.costUsd)})`] };
     }
 
     if (intent === 'icons') {
@@ -174,7 +249,7 @@ export const imageEditStage: Stage = {
 
   inputs(request: RoutedRequest): string[] {
     const deck = targetDeck(request);
-    if (!deck) return [];
+    if (!deck || request.intent !== 'art') return [];
     const out = [deckPath(deck), styleReferencePath(deck), styleYamlPath(deck)];
     const card = targetCard(request);
     if (card) out.push(artPath(deck, card));
@@ -182,6 +257,11 @@ export const imageEditStage: Stage = {
   },
 
   async estimate(ctx: StageContext): Promise<StageEstimate> {
+    if (ctx.request.intent === 'template-from-reference') {
+      // Trace keeps the photo as the frame: nothing to redraw (normally the step's modes skip it).
+      if (requestMode(ctx.request) !== 'rebuild') return { usd: 0, planUsd: 0, cached: false };
+      return frameEstimate(ctx);
+    }
     if (ctx.request.intent !== 'art') throw new StageError(`Etap image-edit nie obsługuje zadania „${ctx.request.intent}”.`);
     const deck = targetDeck(ctx.request);
     if (!deck) throw new StageError('Której talii dotyczy prośba? Otwórz talię albo podaj jej id.');
@@ -193,6 +273,10 @@ export const imageEditStage: Stage = {
   },
 
   async run(ctx: StageContext): Promise<StageOutput> {
+    if (ctx.request.intent === 'template-from-reference') {
+      if (requestMode(ctx.request) !== 'rebuild') return { summary: 'Tryb trace: ramki nie przerysowuję.' };
+      return frameRedraw(ctx);
+    }
     const deck = targetDeck(ctx.request);
     const card = targetCard(ctx.request);
     if (!deck || !card) throw new StageError('Do której karty zrobić ilustrację? Otwórz kartę albo podaj jej id.');
@@ -244,6 +328,102 @@ export const imageEditStage: Stage = {
     };
   },
 };
+
+/** Template icons: one picture per component card-read listed, `concurrency` calls at a time. */
+async function templateIcons(ctx: StageContext, params: ImageParams, size: string | undefined): Promise<StageOutput> {
+  const state = imageState(ctx);
+  if (!state.cardRead) throw new StageError('Etap image-gen (ikony szablonu) potrzebuje odczytu karty: dodaj przed nim etap card-read.');
+  const components = state.cardRead.components;
+  state.generated = [];
+  if (!components.length) return { summary: 'Karta nie ma symboli do narysowania.' };
+  const concurrency = typeof ctx.step.params.concurrency === 'number' ? Math.min(4, Math.max(1, Math.round(ctx.step.params.concurrency))) : 2;
+  let started = 0;
+  const outcomes = await mapLimit(components, concurrency, async (c) => {
+    ctx.progress(`Rysuję ikonę ${++started}/${components.length}: ${c.name}…`);
+    const out = await ctx.runtime.image(
+      ctx.step,
+      { op: 'generate', prompt: `${c.prompt}\n\n${ICON_RULE}`, size, quality: params.quality, background: params.background, outputFormat: params.outputFormat, extra: params.extra },
+      { outputImageTokens: estimateTokens(params, size), signal: ctx.signal },
+    );
+    const file = join(ctx.workDir, 'icons', `${c.name}.png`);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, await asPng(out.images[0]!.data, out.images[0]!.mediaType));
+    return { name: c.name, file, prompt: c.prompt, costUsd: out.costUsd, cached: out.cached };
+  });
+  state.generated = outcomes.map(({ cached: _c, ...g }) => g);
+  return {
+    summary: `Narysowano ${outcomes.length} ${outcomes.length === 1 ? 'ikonę' : 'ikony'}; wektoryzacja w następnym etapie.`,
+    details: outcomes.map((o) => `${o.name} (${o.cached ? 'z cache' : cost(o.costUsd)})`),
+  };
+}
+
+/* ------------------------------------------------------------------ frame redraw (image-edit) */
+
+/** The API size of the frame redraw: the card's orientation (from the router's size param; default portrait). */
+function frameSize(request: RoutedRequest, landscape?: boolean): string {
+  const s = cardSize(request.params);
+  return (landscape ?? (s ? s.width > s.height : false)) ? '1536x1024' : '1024x1536';
+}
+
+const FRAME_EDIT_DEFAULTS: ImageParams = { quality: 'medium' };
+
+/** Appended to card-read's frameEditPrompt. */
+export const FRAME_EDIT_RULE =
+  'Keep the frame design exactly, but leave no text, letters, numbers, symbols, icons, logos or illustration anywhere: every panel and the art window stay empty. Fill the whole picture with the card, edge to edge, flat and straight.';
+
+async function frameEstimate(ctx: StageContext): Promise<StageEstimate> {
+  if (!ctx.images.length) throw new StageError('Załącz zdjęcie albo skan karty (przycięte do krawędzi), z którego mam zrobić szablon.');
+  const params = imageParams(ctx.step, FRAME_EDIT_DEFAULTS);
+  const size = params.size && params.size !== 'match-art' ? params.size : frameSize(ctx.request);
+  // The upload goes in at up to 1024x1536: about two 512x768 reference pictures.
+  const est = ctx.runtime.estimateImages(ctx.step, { count: 1, promptChars: PROMPT_CHARS, refs: 2, outputImageTokens: estimateTokens(params, size) });
+  return { ...est, calls: [{ label: 'ramka (przerysowanie)', model: ctx.step.model, count: 1, usd: est.usd }] };
+}
+
+async function frameRedraw(ctx: StageContext): Promise<StageOutput> {
+  const state = imageState(ctx);
+  if (!state.cardRead || !state.reference || !state.templateIds || !state.templateSize) throw new StageError('Etap image-edit (ramka) potrzebuje odczytu karty: dodaj przed nim etap card-read.');
+  const params = imageParams(ctx.step, FRAME_EDIT_DEFAULTS);
+  const s = state.templateSize;
+  const size = params.size && params.size !== 'match-art' ? params.size : frameSize(ctx.request, s.width > s.height);
+  const { default: sharp } = await import('sharp');
+  const input = join(ctx.workDir, 'frame-input.png');
+  const [w, h] = size === '1536x1024' ? [1536, 1024] : [1024, 1536];
+  await writeFile(input, await sharp(state.reference).resize(w, h, { fit: 'inside', withoutEnlargement: true }).png().toBuffer());
+
+  ctx.progress('Przerysowuję ramkę bez tekstów…');
+  const out = await ctx.runtime.image(
+    ctx.step,
+    {
+      op: 'edit',
+      prompt: `${state.cardRead.frameEditPrompt}\n\n${FRAME_EDIT_RULE}`,
+      refs: [{ path: input, name: 'reference.png', mediaType: 'image/png' }],
+      size,
+      quality: params.quality,
+      background: params.background,
+      outputFormat: params.outputFormat,
+      extra: params.extra,
+    },
+    { outputImageTokens: estimateTokens(params, size), signal: ctx.signal },
+  );
+  const tdir = `templates/${state.templateIds.template}`;
+  const png = await asPng(out.images[0]!.data, out.images[0]!.mediaType);
+  await put(ctx, `${tdir}/frame.png`, png);
+  state.frame = { file: join(ctx.filesDir, tdir, 'frame.png'), costUsd: out.costUsd };
+  const details = [`${tdir}/frame.png (${out.cached ? 'z cache' : cost(out.costUsd)})`];
+  const warnings: string[] = [];
+  if (ctx.step.params.vectorizeFrame === true) {
+    ctx.progress('Wektoryzuję ramkę…');
+    try {
+      await put(ctx, `${tdir}/frame.svg`, await traceFrame(png));
+      state.frame.svg = 'frame.svg';
+      details.push(`${tdir}/frame.svg (wektoryzacja)`);
+    } catch (err) {
+      warnings.push(`Wektoryzacja ramki nie powiodła się; szablon użyje frame.png (${err instanceof Error ? err.message : String(err)}).`);
+    }
+  }
+  return { summary: 'Ramka przerysowana bez tekstów i symboli.', details, warnings, fileCosts: { [`${tdir}/frame.png`]: out.costUsd } };
+}
 
 /** The deck's style reference (job copy). */
 async function reference(ctx: StageContext, deck: string): Promise<Buffer> {

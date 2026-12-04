@@ -203,6 +203,14 @@ export const INTENTS = [
 ] as const;
 export type Intent = (typeof INTENTS)[number];
 
+/**
+ * How an intent runs (config.ts requestMode): template-from-reference redraws the frame
+ * (`rebuild`, default) or keeps the picture as the frame (`trace`); frame-from-description is
+ * `frame`. Steps with `modes:` in the config run only in those modes.
+ */
+export const PIPELINE_MODES = ['trace', 'rebuild', 'frame'] as const;
+export type PipelineMode = (typeof PIPELINE_MODES)[number];
+
 export interface Target {
   deck?: string;
   card?: string;
@@ -232,6 +240,19 @@ export interface StepConfig {
   effort?: Effort;
   params: Record<string, unknown>;
   fallback?: { provider: string; model: string; effort?: Effort };
+  /** Run only in these request modes (see PipelineMode); omitted: always. */
+  modes?: PipelineMode[];
+}
+
+/** One kind of provider call in a stage's estimate (e.g. „9 × ikona”), for the plan card. */
+export interface EstimateCall {
+  /** What the call makes, Polish (e.g. „odczyt karty”, „ramka”, „ikona”). */
+  label: string;
+  model: string;
+  /** How many such calls (an upper bound when it depends on an earlier stage's answer). */
+  count: number;
+  /** USD of all `count` calls together. */
+  usd: number;
 }
 
 /** Cost estimate of a stage (USD for paid providers; Claude plan usage separately). */
@@ -240,6 +261,8 @@ export interface StageEstimate {
   planUsd: number;
   /** The answer is already in the cache: running costs nothing. */
   cached: boolean;
+  /** The calls behind `usd`, listed in the plan. */
+  calls?: EstimateCall[];
 }
 
 export interface StageProgress {
@@ -332,7 +355,10 @@ export interface StageContext {
   /** The request's attached pictures. */
   images: InputImage[];
   progress: StageProgress;
-  /** Values earlier stages left for later ones. */
+  /**
+   * Values earlier stages left for later ones. During planning the estimates of one plan
+   * share it too (e.g. card-read leaves the planned icon count for image-gen's estimate).
+   */
   state: Record<string, unknown>;
   signal?: AbortSignal;
 }

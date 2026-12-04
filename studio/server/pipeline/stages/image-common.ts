@@ -66,7 +66,85 @@ export interface ImageState {
   imagePrompts?: ImagePrompt[];
   /** Style description written by image-prompt (style-reference). */
   styleDescription?: string;
+  /** Pictures for `vectorize` (icons); an empty list: nothing to trace. */
   generated?: GeneratedImage[];
+
+  /* The template pipeline (card-read -> image-edit / image-gen -> vectorize -> template-build). */
+
+  /** What card-read read from the picture (card-read.ts). */
+  cardRead?: CardReadResult;
+  /** Ids of the new template and its sample deck. */
+  templateIds?: { template: string; deck: string };
+  /** Card size (trim), mm. */
+  templateSize?: { width: number; height: number };
+  /** The size was not given: the default was assumed. */
+  templateSizeAssumed?: boolean;
+  /** The uploaded picture as PNG, cropped to the card (absolute path in the job's work directory). */
+  reference?: string;
+  /** The frame picture: drawn by image-gen (frame-from-description) or redrawn by image-edit (rebuild). */
+  frame?: {
+    /** Absolute path of the PNG. */
+    file: string;
+    costUsd: number;
+    /** File name of a traced copy in the template directory (vectorizeFrame), used instead of the PNG. */
+    svg?: string;
+  };
+  /** Where vectorize writes icons (default `icons`; the template pipeline: templates/<id>/icons). */
+  iconDir?: string;
+  /** Icons vectorize wrote (names). */
+  iconNames?: string[];
+  /** Icons card-read may list at most: image-gen's plan estimate counts this many. */
+  plannedIcons?: number;
+}
+
+/** A text slot kind card-read may report. */
+export const SLOT_KINDS = ['text', 'richtext', 'value', 'icon', 'art', 'list'] as const;
+export type SlotKind = (typeof SLOT_KINDS)[number];
+
+/** One slot of the card, as card-read normalised it. */
+export interface CardSlot {
+  /** Field name (valid for the engine, unique). */
+  field: string;
+  kind: SlotKind;
+  /** [x, y, w, h] as fractions 0..1 of the card. */
+  box: [number, number, number, number];
+  align: 'left' | 'center' | 'right';
+  valign: 'top' | 'middle' | 'bottom';
+  role: 'title' | 'body' | 'number';
+  /** #rrggbb. */
+  color: string;
+  /** The text as printed on the card (may be empty). */
+  sampleText: string;
+}
+
+/** An icon or symbol of the card to draw (image-gen) and vectorise. */
+export interface CardComponent {
+  /** Icon name (ICON_NAME_RE, unique). */
+  name: string;
+  kind: 'icon' | 'symbol';
+  description: string;
+  /** English prompt for the image model. */
+  prompt: string;
+}
+
+export interface CardReadResult {
+  /** A short name for the template. */
+  name: string;
+  /** Width / height of the card as seen. */
+  aspect: number;
+  /** The picture shows only the card, cut at its edge. */
+  croppedToEdge: boolean;
+  /** Where the card is in the picture, fractions [x, y, w, h]. */
+  cardBox: [number, number, number, number];
+  slots: CardSlot[];
+  /** #rrggbb colours of the card. */
+  palette: string[];
+  fontsMood: 'serif' | 'sans' | 'display';
+  components: CardComponent[];
+  /** Components left out by the maxIcons cap (names). */
+  dropped: string[];
+  /** Instruction for the image model to redraw the frame without text and symbols. */
+  frameEditPrompt: string;
 }
 
 export const imageState = (ctx: StageContext): ImageState => ctx.state as ImageState;

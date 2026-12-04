@@ -83,8 +83,9 @@ Rules:
   context's deck/card/template apply unless the user names another one. Use null when unknown.
 - params: what the request specifies, as name/value strings (e.g. count=5, subjects=sword,shield).
 - template-from-reference and frame-from-description: params size (real card size in mm, e.g.
-  "63x88"), mode ("trace": use the picture itself as the frame, private; "rebuild": redraw the
-  frame as original SVG) and name (a short template name) when the user says them. For
+  "63x88"), mode ("trace": use the picture itself as the frame, private, when the user wants it
+  exactly as in the picture, e.g. "jak na zdjęciu", "odrysuj"; "rebuild": redraw the frame without
+  text, the default) and name (a short template name) when the user says them. For
   template-from-reference a picture must be attached; if the card size is not given, ask for it
   in the question and offer the default ("Jaki jest rozmiar karty w mm? Domyślnie 63×88."),
   unless the user already answered that question (then use 63x88 when they accept the default).
@@ -171,7 +172,7 @@ export function fakeRoute(prompt: string, context: Target): z.input<typeof Route
   const size = /(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*[x×]\s*(\d+(?:[.,]\d+)?)/.exec(text);
   const cardParams = [
     ...(size ? [{ name: 'size', value: `${size[1]}x${size[2]}` }] : []),
-    ...(/przerys|rebuild|\bsvg\b/.test(text) ? [{ name: 'mode', value: 'rebuild' }] : /trace|odrys/.test(text) ? [{ name: 'mode', value: 'trace' }] : []),
+    ...(/przerys|rebuild|\bsvg\b/.test(text) ? [{ name: 'mode', value: 'rebuild' }] : /trace|odrys|jak na zdj/.test(text) ? [{ name: 'mode', value: 'trace' }] : []),
   ];
   if (/ramk|frame/.test(text)) return pick('frame-from-description', cardParams);
   if (/szablon|template/.test(text)) return pick('template-from-reference', cardParams);

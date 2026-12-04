@@ -9,7 +9,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
 import { z } from 'zod';
-import { INTENTS, type Billing, type StepConfig } from './types.ts';
+import { INTENTS, PIPELINE_MODES, type Billing, type PipelineMode, type RoutedRequest, type StepConfig } from './types.ts';
 
 export const DEFAULT_CONFIG_FILE = resolve(import.meta.dirname, '../../pipeline.default.yaml');
 export const OVERRIDE_FILE = 'pipeline.yaml';
@@ -53,6 +53,14 @@ export const StepSchema = z.strictObject({
   effort: EffortSchema.optional(),
   params: z.record(z.string(), z.unknown()).default({}),
   fallback: FallbackSchema.optional(),
+  /** Run the step only in these modes of the request (requestMode); omitted: always. */
+  modes: z.array(z.enum(PIPELINE_MODES)).min(1).optional(),
+});
+
+export const IntentSchema = z.strictObject({
+  stages: z.array(StepSchema),
+  /** Cost cap of one job of this intent, USD: the runtime refuses a paid call that would pass it. */
+  maxUsd: z.number().positive().optional(),
 });
 
 export const PipelineConfigSchema = z
@@ -71,7 +79,7 @@ export const PipelineConfigSchema = z
       effort: EffortSchema.optional(),
       fallback: FallbackSchema.optional(),
     }),
-    intents: z.partialRecord(z.enum(INTENTS), z.strictObject({ stages: z.array(StepSchema) })).default({}),
+    intents: z.partialRecord(z.enum(INTENTS), IntentSchema).default({}),
     jobs: z
       .strictObject({
         /** Render previews of changed cards with the server's render session. */
@@ -233,6 +241,27 @@ export function billingOf(config: PipelineConfig, provider: string): Billing {
 export function routerStep(config: PipelineConfig): StepConfig {
   const r = config.router;
   return { stage: 'router', provider: r.provider, model: r.model, effort: r.effort, params: {}, fallback: r.fallback };
+}
+
+/**
+ * The mode of a request, which picks the steps that run (`modes:` of a step):
+ * - frame-from-description: `frame`;
+ * - template-from-reference: `trace` when the router's param says so or the request asks to
+ *   keep the picture („jak na zdjęciu”, „odrysuj”, „trace”); otherwise `rebuild`;
+ * - other intents: none (steps with `modes:` never run there).
+ */
+export function requestMode(request: Pick<RoutedRequest, 'intent' | 'params' | 'prompt'>): PipelineMode | undefined {
+  if (request.intent === 'frame-from-description') return 'frame';
+  if (request.intent !== 'template-from-reference') return undefined;
+  const p = (request.params.mode ?? '').toLowerCase();
+  if (p === 'trace' || p === 'rebuild') return p;
+  return /jak na zdj|\btrace\b|odrys|obrys/i.test(request.prompt) ? 'trace' : 'rebuild';
+}
+
+/** The steps of a request's intent that run in its mode. */
+export function activeSteps(config: PipelineConfig, request: Pick<RoutedRequest, 'intent' | 'params' | 'prompt'>): StepConfig[] {
+  const mode = requestMode(request);
+  return (config.intents[request.intent]?.stages ?? []).filter((s) => !s.modes || (mode !== undefined && s.modes.includes(mode)));
 }
 
 /** Whether the router or any stage (or fallback) uses a provider billed as `billing`. */
