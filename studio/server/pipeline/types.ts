@@ -199,6 +199,7 @@ export const INTENTS = [
   'icons',
   'template-from-reference',
   'frame-from-description',
+  'game-setup',
   'unknown',
 ] as const;
 export type Intent = (typeof INTENTS)[number];
@@ -215,6 +216,9 @@ export interface Target {
   deck?: string;
   card?: string;
   template?: string;
+  /** A game (games/<game>/game.yaml) and one of its card types: their deck is decks/<game>-<type>/. */
+  game?: string;
+  type?: string;
 }
 
 /** The user's request as the stages see it. */

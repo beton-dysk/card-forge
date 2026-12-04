@@ -112,6 +112,16 @@ intents:
         model: gpt-6.1-terra
         effort: medium
         fallback: { provider: openai-text, model: gpt-6-luna, effort: medium }
+  # A described game -> a draft of games/<id>/game.yaml (variables, card types, their fields),
+  # one call (~0,01 $). In a card type, add-cards and edit-cards above work on that type's deck.
+  game-setup:
+    maxUsd: 0.05
+    stages:
+      - stage: game-setup
+        provider: openai-text
+        model: gpt-6.1-terra
+        effort: high
+        fallback: { provider: openai-text, model: gpt-6-luna, effort: high }
 
   style-reference:
     stages:

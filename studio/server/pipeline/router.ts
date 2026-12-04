@@ -25,8 +25,8 @@ export const ROUTER_SCHEMA: JsonSchema = {
       target: {
         type: 'object',
         additionalProperties: false,
-        required: ['deck', 'card', 'template'],
-        properties: { deck: nullableString, card: nullableString, template: nullableString },
+        required: ['deck', 'card', 'template', 'game', 'type'],
+        properties: { deck: nullableString, card: nullableString, template: nullableString, game: nullableString, type: nullableString },
       },
       params: {
         type: 'array',
@@ -46,7 +46,7 @@ export const ROUTER_SCHEMA: JsonSchema = {
 const RouterAnswerSchema = z.object({
   intent: z.enum(INTENTS),
   target: z
-    .object({ deck: z.string().nullish(), card: z.string().nullish(), template: z.string().nullish() })
+    .object({ deck: z.string().nullish(), card: z.string().nullish(), template: z.string().nullish(), game: z.string().nullish(), type: z.string().nullish() })
     .default({}),
   params: z.array(z.object({ name: z.string(), value: z.union([z.string(), z.number(), z.boolean()]) })).default([]),
   question: z.string().nullish(),
@@ -60,11 +60,20 @@ export interface RouteResult {
   question?: string;
 }
 
+/** A game of the studio and its card types (for the router and the deck of a type). */
+export interface KnownGame {
+  id: string;
+  name: string;
+  types: { id: string; name: string }[];
+}
+
 /** What the router may refer to. */
 export interface RouterKnown {
   /** Decks of the studio workspace (the ones the assistant may change). */
   decks: string[];
   templates: string[];
+  /** Games of the studio; a card type's deck is decks/<game>-<type> (it may not exist yet). */
+  games?: KnownGame[];
 }
 
 export const SYSTEM_PROMPT = `You are the request router of card-forge studio, a tool for making playing cards.
@@ -76,11 +85,18 @@ Classify the user's request (usually Polish) into exactly one intent:
 - icons: make icons (e.g. sword, shield, coin).
 - template-from-reference: build a card template from an attached photo or scan of a card.
 - frame-from-description: design a new card frame from a description.
+- game-setup: describe a game and its card types (variables such as colours, which fields each
+  card type has), e.g. "gra Bomb Busters ma karty kabli 1-12 w trzech kolorach i karty
+  wyposażenia z nazwą, numerem i efektem". Not for making single cards.
 - unknown: none of these.
 
 Rules:
 - target.deck, target.card, target.template: ids from the context or the lists given; the
   context's deck/card/template apply unless the user names another one. Use null when unknown.
+- target.game, target.type: a game id and one of its card type ids from the games list (the
+  context's game/type apply unless the user names another type, e.g. "karty wyposażenia" ->
+  the type named Wyposażenie). add-cards and edit-cards in a card type work on that type's cards.
+- game-setup: params name (the game's name) when the user says it.
 - params: what the request specifies, as name/value strings (e.g. count=5, subjects=sword,shield).
 - template-from-reference and frame-from-description: params size (real card size in mm, e.g.
   "63x88"), mode ("trace": use the picture itself as the frame, private, when the user wants it
@@ -100,6 +116,7 @@ export function routerCall(request: AssistantRequest, known: RouterKnown): TextC
     attachments: request.attachments,
     studioDecks: known.decks,
     templates: known.templates,
+    games: known.games ?? [],
   };
   return {
     system: SYSTEM_PROMPT,
@@ -116,12 +133,22 @@ export function parseRouterAnswer(data: unknown, request: AssistantRequest, know
   const a = RouterAnswerSchema.parse(data);
   const clean = (v: string | null | undefined) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
   const target: Target = {};
-  const deck = clean(a.target.deck) ?? (CARD_INTENTS.includes(a.intent) ? request.context.deck : undefined);
+  // A card type (named, or the one in context) means its deck.
+  const games = known?.games ?? [];
+  const gameId = clean(a.target.game) ?? request.context.game;
+  const game = games.find((g) => g.id === gameId);
+  const namedType = clean(a.target.type);
+  const typeId = namedType ?? (gameId === request.context.game ? request.context.type : undefined);
+  const type = game?.types.find((t) => t.id === typeId);
+  const typeDeck = CARD_INTENTS.includes(a.intent) && game && type ? `${game.id}-${type.id}` : undefined;
+  const deck = typeDeck && !clean(a.target.deck) ? typeDeck : clean(a.target.deck) ?? (CARD_INTENTS.includes(a.intent) ? request.context.deck : undefined);
   const card = clean(a.target.card) ?? (deck && deck === request.context.deck ? request.context.card : undefined);
   const template = clean(a.target.template) ?? request.context.template;
   if (deck) target.deck = deck;
   if (card) target.card = card;
   if (template) target.template = template;
+  if (gameId && (game || !known)) target.game = gameId;
+  if (type && target.deck === `${gameId}-${type.id}`) target.type = type.id;
   const params: Record<string, string> = {};
   for (const p of a.params) if (p.name.trim()) params[p.name.trim()] = String(p.value);
 
@@ -133,7 +160,8 @@ export function parseRouterAnswer(data: unknown, request: AssistantRequest, know
   }
   if (CARD_INTENTS.includes(a.intent)) {
     if (!target.deck) return { ...result, question: 'Której talii dotyczy prośba? Otwórz talię albo podaj jej id.' };
-    if (known && !known.decks.includes(target.deck)) {
+    // A card type's deck may not exist yet: its first cards create it.
+    if (known && !known.decks.includes(target.deck) && !target.type) {
       return { ...result, question: `Nie ma talii „${target.deck}” w studiu. Której talii dotyczy prośba?` };
     }
   }
@@ -162,12 +190,24 @@ export async function routeRequest(
 /* ------------------------------------------------------------------ fake answer */
 
 /** Deterministic keyword router for the fake provider (tests, CI, e2e). */
-export function fakeRoute(prompt: string, context: Target): z.input<typeof RouterAnswerSchema> {
+export function fakeRoute(prompt: string, context: Target, games: KnownGame[] = []): z.input<typeof RouterAnswerSchema> {
   const text = prompt.toLowerCase();
-  const target = { deck: context.deck ?? null, card: context.card ?? null, template: context.template ?? null };
+  const target = { deck: context.deck ?? null, card: context.card ?? null, template: context.template ?? null, game: context.game ?? null, type: context.type ?? null };
+  // A card type named in the request („karty wyposażenia”): the first five letters of its name or id.
+  const folded = fold(text);
+  for (const g of games.filter((x) => !context.game || x.id === context.game)) {
+    const t = g.types.find((x) => [fold(x.name), x.id].some((n) => n.length >= 3 && folded.includes(n.slice(0, 5))));
+    if (t) {
+      target.game = g.id;
+      target.type = t.id;
+      break;
+    }
+  }
   const count = /\d+/.exec(text)?.[0];
   const pick = (intent: Intent, params: { name: string; value: string }[] = []) => ({ intent, target, params, question: null });
   if (!text.trim() || text.includes('??')) return { intent: 'unknown', target, params: [], question: 'O co dokładnie chodzi?' };
+  const game = /\bgr(?:a|ę|y)\s+(.+?)\s+(?:ma|mają|składa się|zawiera)\b/i.exec(prompt);
+  if (game || /typ(?:y)? kart/.test(text)) return pick('game-setup', game ? [{ name: 'name', value: game[1]!.trim() }] : []);
   if (/\b(dodaj|add)\b|now(e|ych|a) kart/.test(text)) return pick('add-cards', count ? [{ name: 'count', value: count }] : []);
   const size = /(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*[x×]\s*(\d+(?:[.,]\d+)?)/.exec(text);
   const cardParams = [
@@ -183,7 +223,12 @@ export function fakeRoute(prompt: string, context: Target): z.input<typeof Route
   return { intent: 'unknown', target, params: [], question: 'Nie wiem, co zrobić. Czy chodzi o zmianę kart, nowe karty czy grafikę?' };
 }
 
+/** Lowercase ASCII (Polish letters folded), for the fake router's name matching. */
+function fold(s: string): string {
+  return s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/ł/g, 'l');
+}
+
 registerFakeAnswer(ROUTER_SCHEMA.name, (req) => {
-  const block = jsonBlocks(req.messages.at(-1)?.content ?? '')[0] as { request?: string; context?: Target } | undefined;
-  return fakeRoute(block?.request ?? '', block?.context ?? {});
+  const block = jsonBlocks(req.messages.at(-1)?.content ?? '')[0] as { request?: string; context?: Target; games?: KnownGame[] } | undefined;
+  return fakeRoute(block?.request ?? '', block?.context ?? {}, block?.games ?? []);
 });

@@ -495,3 +495,187 @@ export const FontRegistrySchema = z.strictObject({
   ),
 });
 export type FontRegistry = z.output<typeof FontRegistrySchema>;
+
+/* ------------------------------------------------------------------ games and card types */
+
+/*
+ * games/<game>/game.yaml (studio, docs/studio.md "Gry i typy kart"): a game names its
+ * variables (e.g. kolor: niebieski, zolty, czerwony) and its card types. A card type is one
+ * design (a template) plus a fixed set of fields mapped to the design's slots (layer ids).
+ * The studio compiles each type into a derived template templates/<game>-<type>/ and keeps
+ * its cards in decks/<game>-<type>/deck.yaml. Messages are Polish: the studio shows them.
+ */
+
+/** Game, type and variable ids: lowercase ASCII (they become template and deck ids `<game>-<type>`). */
+const GAME_ID_RE = /^[a-z][a-z0-9_-]*$/;
+/** Keys of variable values (the card values of choice fields). */
+const VALUE_KEY_RE = /^[a-z0-9][a-z0-9_-]*$/;
+const HEX_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+const CSS_VAR_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+export const GameIdSchema = z
+  .string({ error: 'musi być tekstem' })
+  .max(40, 'najwyżej 40 znaków')
+  .regex(GAME_ID_RE, 'identyfikator: małe litery bez polskich znaków, cyfry, _ lub -, na początku litera');
+
+const gameFieldId = z
+  .string({ error: 'musi być tekstem' })
+  .regex(FIELD_RE, 'identyfikator pola: litery bez polskich znaków, cyfry, _ lub -, na początku litera')
+  .refine((s) => !(RESERVED_CARD_KEYS as readonly string[]).includes(s), {
+    message: `ta nazwa jest zarezerwowana (${RESERVED_CARD_KEYS.join(', ')})`,
+  });
+const gameLabel = z.string({ error: 'musi być tekstem' }).trim().min(1, 'nie może być puste').max(80, 'najwyżej 80 znaków');
+const layerRef = z.string().regex(ID_RE, 'identyfikator warstwy wyglądu');
+
+/**
+ * One value of a game variable: a label, an optional colour and any other CSS vars it sets
+ * (e.g. `tekst: "#fff"`). A plain colour string is a shorthand: `czerwony: "#c62828"`.
+ */
+export const GameValueSchema = z.preprocess(
+  (v) => (typeof v === 'string' ? { color: v } : v),
+  z
+    .object({
+      label: gameLabel.optional(),
+      color: z.string({ error: 'musi być tekstem' }).regex(HEX_RE, 'kolor zapisz jako #rrggbb').optional(),
+    })
+    .catchall(z.union([z.string(), z.number()], { error: 'wartość zmiennej CSS musi być tekstem albo liczbą' }).transform(String)),
+);
+
+export const GameVariableSchema = z.strictObject({
+  label: gameLabel.optional(),
+  values: z
+    .record(z.string().regex(VALUE_KEY_RE, 'klucz wartości: małe litery bez polskich znaków, cyfry, _ lub -'), GameValueSchema)
+    .refine((v) => Object.keys(v).length > 0, 'zmienna potrzebuje co najmniej jednej wartości'),
+});
+
+/** What a field holds; `choice` picks one value of a game variable (`variable`). */
+export const GAME_FIELD_KINDS = ['text', 'richtext', 'number', 'value', 'icons', 'art', 'choice'] as const;
+export type GameFieldKind = (typeof GAME_FIELD_KINDS)[number];
+
+/** Field kinds whose content can grow its element. */
+export const GROWABLE_KINDS: readonly GameFieldKind[] = ['text', 'richtext', 'number', 'value', 'choice'];
+
+export const GameFieldSchema = z
+  .strictObject({
+    id: gameFieldId,
+    label: gameLabel,
+    kind: z.enum(GAME_FIELD_KINDS, { error: `rodzaj pola: jeden z ${GAME_FIELD_KINDS.join(', ')}` }),
+    /** For `choice`: the game variable whose values the field picks. */
+    variable: z.string().regex(GAME_ID_RE, 'identyfikator zmiennej: małe litery, cyfry, _ lub -').optional(),
+    /**
+     * Layer id of the design that shows the field (`<layer>:icon` for a badge's icon). Optional
+     * for `choice` (a colour variable needs no slot) and while the type has no design yet.
+     */
+    slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*(?::icon)?$/, 'miejsce: identyfikator warstwy wyglądu').optional(),
+    /** A card must have a value. An optional field hides its element (`when`) when empty. */
+    required: z.boolean().default(false),
+    /** Longer content widens (x), heightens (y) or both its element; `none` keeps the box fixed; omitted: as in the design. */
+    grow: z.enum(['x', 'y', 'both', 'none'], { error: 'grow: x, y, both albo none' }).optional(),
+    /** Largest size of a growing element in mm: a number or [szerokość, wysokość] (default: up to the safe area). */
+    max: z.union([z.number().positive(), z.tuple([z.number().positive(), z.number().positive()])], { error: 'max: rozmiar w mm albo [szerokość, wysokość]' }).optional(),
+    /** Layer of the design behind the element that grows with it; `none`: no plate; omitted: found from the boxes. */
+    plate: layerRef.optional(),
+    /** For `number`: the allowed range [od, do]. */
+    range: z.tuple([z.number(), z.number()], { error: 'range: [od, do]' }).optional(),
+    /** A hint shown next to the field in the card form. */
+    help: z.string().max(200, 'najwyżej 200 znaków').optional(),
+  })
+  .superRefine((f, ctx) => {
+    if (f.kind === 'choice' && f.variable === undefined) ctx.addIssue({ code: 'custom', path: ['variable'], message: 'pole wyboru (choice) potrzebuje zmiennej gry (variable)' });
+    if (f.kind !== 'choice' && f.variable !== undefined) ctx.addIssue({ code: 'custom', path: ['variable'], message: 'zmienną ma tylko pole wyboru (choice)' });
+    if (f.range !== undefined && f.kind !== 'number') ctx.addIssue({ code: 'custom', path: ['range'], message: 'zakres (range) ma tylko pole liczbowe (number)' });
+    if (f.range !== undefined && f.range[0] > f.range[1]) ctx.addIssue({ code: 'custom', path: ['range'], message: 'początek zakresu jest większy niż koniec' });
+    if (f.grow !== undefined && f.grow !== 'none' && !GROWABLE_KINDS.includes(f.kind)) {
+      ctx.addIssue({ code: 'custom', path: ['grow'], message: 'rosnąć może tylko pole z tekstem albo wartością' });
+    }
+    if (f.max !== undefined && (f.grow === undefined || f.grow === 'none')) ctx.addIssue({ code: 'custom', path: ['max'], message: 'max działa tylko z grow: x, y albo both' });
+    if (f.slot?.endsWith(':icon') && f.kind !== 'icons' && f.kind !== 'choice') ctx.addIssue({ code: 'custom', path: ['slot'], message: 'miejsce „:icon” przyjmuje tylko ikonę (icons albo choice)' });
+  });
+
+export const GameTypeSchema = z
+  .strictObject({
+    id: GameIdSchema,
+    name: gameLabel,
+    description: z.string().optional(),
+    /** Template id of the design (look only). A type without a design cannot be compiled yet. */
+    design: z.string().regex(ID_RE, 'identyfikator wyglądu (szablonu)').optional(),
+    fields: z.array(GameFieldSchema).min(1, 'typ karty potrzebuje co najmniej jednego pola'),
+    /** Design var or zone name -> game variable: the zone (var) takes the colour of the card's value. */
+    colorBy: z.record(z.string().regex(CSS_VAR_RE, 'nazwa strefy albo zmiennej wyglądu'), z.string().regex(GAME_ID_RE, 'identyfikator zmiennej gry')).default({}),
+    /** Card back: a template id (design) or an image path in the type's deck directory. */
+    back: z.string().min(1).optional(),
+  })
+  .superRefine((t, ctx) => {
+    const ids = new Map<string, number>();
+    const slots = new Map<string, number>();
+    t.fields.forEach((f, i) => {
+      if (ids.has(f.id)) ctx.addIssue({ code: 'custom', path: ['fields', i, 'id'], message: `pole „${f.id}” występuje dwa razy (także fields[${ids.get(f.id)}])` });
+      ids.set(f.id, i);
+      if (f.slot !== undefined) {
+        if (slots.has(f.slot)) ctx.addIssue({ code: 'custom', path: ['fields', i, 'slot'], message: `miejsce „${f.slot}” ma już pole „${t.fields[slots.get(f.slot)!]!.id}”` });
+        slots.set(f.slot, i);
+      }
+      if (t.design !== undefined && f.slot === undefined && f.kind !== 'choice') {
+        ctx.addIssue({ code: 'custom', path: ['fields', i, 'slot'], message: `pole „${f.id}” nie ma miejsca na karcie (slot)` });
+      }
+    });
+    for (const [target, variable] of Object.entries(t.colorBy)) {
+      if (!t.fields.some((f) => f.kind === 'choice' && f.variable === variable)) {
+        ctx.addIssue({ code: 'custom', path: ['colorBy', target], message: `żadne pole wyboru tego typu nie wybiera zmiennej „${variable}”` });
+      }
+    }
+  });
+
+export const GameSchema = z
+  .strictObject({
+    name: gameLabel,
+    description: z.string().optional(),
+    /** A third-party game (e.g. cards of a published game): it is never published. */
+    private: z.boolean().default(false),
+    variables: z.record(z.string().regex(GAME_ID_RE, 'identyfikator zmiennej: małe litery bez polskich znaków, cyfry, _ lub -'), GameVariableSchema).default({}),
+    types: z.array(GameTypeSchema).default([]),
+  })
+  .superRefine((g, ctx) => {
+    const ids = new Map<string, number>();
+    g.types.forEach((t, i) => {
+      if (ids.has(t.id)) ctx.addIssue({ code: 'custom', path: ['types', i, 'id'], message: `typ „${t.id}” występuje dwa razy (także types[${ids.get(t.id)}])` });
+      ids.set(t.id, i);
+      t.fields.forEach((f, j) => {
+        if (f.variable !== undefined && !Object.hasOwn(g.variables, f.variable)) {
+          ctx.addIssue({ code: 'custom', path: ['types', i, 'fields', j, 'variable'], message: `nie ma zmiennej „${f.variable}” (zmienne: ${Object.keys(g.variables).join(', ') || 'brak'})` });
+        }
+      });
+      for (const [target, variable] of Object.entries(t.colorBy)) {
+        if (!Object.hasOwn(g.variables, variable)) ctx.addIssue({ code: 'custom', path: ['types', i, 'colorBy', target], message: `nie ma zmiennej „${variable}”` });
+      }
+    });
+    for (const [id, v] of Object.entries(g.variables)) {
+      for (const [key, value] of Object.entries(v.values)) {
+        for (const name of Object.keys(value)) {
+          if (name !== 'label' && name !== 'color' && !CSS_VAR_RE.test(name)) {
+            ctx.addIssue({ code: 'custom', path: ['variables', id, 'values', key, name], message: 'nazwa zmiennej CSS: litery, cyfry, _ lub - (bez --)' });
+          }
+        }
+      }
+    }
+  });
+
+export type GameDef = z.output<typeof GameSchema>;
+export type GameInput = z.input<typeof GameSchema>;
+export type GameType = z.output<typeof GameTypeSchema>;
+export type GameField = z.output<typeof GameFieldSchema>;
+export type GameVariable = z.output<typeof GameVariableSchema>;
+export type GameValue = z.output<typeof GameValueSchema>;
+
+/** Polish messages for zod's built-in checks (types, enums, missing keys) of the game schema. */
+const GAME_ERROR_MAP = z.locales.pl().localeError;
+
+/** Validates a game definition; problems as `path: message` lines in Polish. */
+export function parseGame(raw: unknown): { ok: true; game: GameDef } | { ok: false; problems: string[] } {
+  const r = GameSchema.safeParse(raw, { error: GAME_ERROR_MAP });
+  if (r.success) return { ok: true, game: r.data };
+  return { ok: false, problems: r.error.issues.map((i) => `${i.path.length ? i.path.join('.') : 'gra'}: ${i.message}`) };
+}
+
+/** Template and deck id of a compiled card type. */
+export const typeAssetId = (game: string, type: string): string => `${game}-${type}`;

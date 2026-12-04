@@ -103,6 +103,11 @@ export class Library {
     return this.ids('decks/', 'deck.yaml', origin);
   }
 
+  /** Ids of all games (directories with a game.yaml). */
+  gameIds(origin?: Origin): string[] {
+    return this.ids('games/', 'game.yaml', origin);
+  }
+
   private ids(prefix: string, file: string, origin?: Origin): string[] {
     const out: string[] = [];
     for (const [path, f] of this.files) {
@@ -136,8 +141,11 @@ export function dirname(path: string): string {
 
 /* ------------------------------------------------------- published library */
 
-/** Top-level directories a library root may contribute. */
-export const LIBRARY_DIRS = ['templates', 'decks', 'icons', 'fonts'] as const;
+/**
+ * Top-level directories a library root may contribute. `games/` holds the studio's game
+ * definitions (games/<id>/game.yaml); the loader itself does not read them.
+ */
+export const LIBRARY_DIRS = ['templates', 'decks', 'icons', 'fonts', 'games'] as const;
 
 /** Files whose text the loader reads (the rest is only loaded by URL). */
 export const TEXT_EXT = /\.(ya?ml|svg|txt|md)$/i;
