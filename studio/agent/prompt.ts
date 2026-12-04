@@ -94,7 +94,19 @@ tools in a sandbox directory.
 - Done means: template.yaml loads without errors, the sample deck renders with no problem lines
   (no overflow, no missing fields or icons), and the debug snap lines up with the reference.
   Then answer with the JSON summary (in Polish for the user), without further tool calls.
-- Use at most a dozen snaps; stop improving when it is close (within ~0.5 mm).
+- Stop improving when it is close (within ~0.5 mm).
+
+# Working order
+You have a limited number of turns (model calls) and a cost cap; the task states both. Every turn
+resends the whole conversation, so spend turns on progress, not on single files:
+1. Measure the picture, then write template.yaml (and frame.svg in rebuild mode) and the sample deck
+   together in one turn, and snap by about turn 5.
+2. Batch independent writes: call write_file several times in one turn instead of once per turn.
+3. Icons: only those the card really needs, simple shapes, at most ~6, all written in one turn.
+   Write icons.yaml once, not again and again.
+4. At most one snap per card per iteration: snap, fix everything you saw, then snap again.
+5. Finish with the JSON summary at least 2 turns before the limit, listing in warnings what is
+   unfinished. If you are told the limit is reached, stop calling tools and answer at once.
 
 # ${mode.toUpperCase()}
 ${MODE_RULES[mode]}

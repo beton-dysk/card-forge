@@ -87,6 +87,7 @@ router:
 #
 # template-agent takes params maxTurns (model calls per run), maxUsd (cost cap per run; also
 # never more than what is left of the monthly budget), expectedTurns (estimate) and snapWidth.
+# Near a limit (last turn, 80% of maxUsd) the agent gets one wrap-up turn without tools to answer.
 intents:
   edit-cards:
     stages:
@@ -153,7 +154,7 @@ intents:
         provider: openai-agent
         model: gpt-6.2-sol
         effort: medium
-        params: { maxTurns: 24, maxUsd: 0.6, expectedTurns: 14 }
+        params: { maxTurns: 30, maxUsd: 0.6, expectedTurns: 16 }
   # A described frame: the image model draws it without text, the agent puts the slots on it.
   frame-from-description:
     stages:
@@ -170,7 +171,7 @@ intents:
         provider: openai-agent
         model: gpt-6.2-sol
         effort: medium
-        params: { maxTurns: 24, maxUsd: 0.6, expectedTurns: 14 }
+        params: { maxTurns: 30, maxUsd: 0.6, expectedTurns: 16 }
 
 jobs:
   # Render the changed cards with the server's render session (Chromium) for the diff view.

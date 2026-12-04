@@ -11,6 +11,7 @@
 import { api, jobEventsUrl, jobFileUrl, previewUrl, type FileChange, type JobEvent, type JobInfo, type Plan, type PlannedStage } from './api.ts';
 import { setAssistantRenderer, viewIsDirty, type AssistantContext } from './assistant.ts';
 import { button, errorText, h } from './dom.ts';
+import { compactProgress, counted, stepsLabel, type ProgressItem } from './progress.ts';
 
 const INTENT_LABELS: Record<string, string> = {
   'edit-cards': 'Zmiana kart',
@@ -56,9 +57,11 @@ interface PanelState {
   job?: JobInfo;
   events: JobEvent[];
   message?: { text: string; kind: 'ok' | 'error' | 'info'; details?: string[] };
+  /** Agent step groups of the progress list the user opened (by position), kept across redraws. */
+  openGroups: Set<number>;
 }
 
-const state: PanelState = { prompt: '', attachments: [], excluded: new Set(), contextKey: '', busy: false, events: [] };
+const state: PanelState = { prompt: '', attachments: [], excluded: new Set(), contextKey: '', busy: false, events: [], openGroups: new Set() };
 let slot: HTMLElement | null = null;
 let context: AssistantContext | null = null;
 let source: EventSource | null = null;
@@ -110,6 +113,7 @@ async function runPlan(): Promise<void> {
   try {
     state.job = await api.run(state.plan.id);
     state.events = [];
+    state.openGroups.clear();
     follow(state.job.id);
   } catch (err) {
     state.message = { text: errorText(err), kind: 'error' };
@@ -187,6 +191,7 @@ function reset(): void {
   state.job = undefined;
   state.events = [];
   state.message = undefined;
+  state.openGroups.clear();
 }
 
 /* ---------------------------------------------------------------- views */
@@ -308,21 +313,39 @@ function planCard(plan: Plan): HTMLElement {
   return card;
 }
 
-function eventLine(e: JobEvent): HTMLElement | null {
+function eventLine(e: JobEvent, count = 1): HTMLElement | null {
   switch (e.type) {
     case 'stage':
-      return h('li', {}, e.status === 'start' ? `Etap ${STAGE_LABELS[e.stage] ?? e.stage}…` : `✓ ${e.message ?? e.stage}`);
+      return h('li', {}, counted(e.status === 'start' ? `Etap ${STAGE_LABELS[e.stage] ?? e.stage}…` : `✓ ${e.message ?? e.stage}`, count));
     case 'progress':
-      return h('li', { class: 'muted' }, e.message);
+      return h('li', { class: 'muted' }, counted(e.message, count));
     case 'call': {
       const cost = e.call.cached ? 'z cache' : e.call.billing === 'usd' ? money(e.call.costUsd) : e.call.billing === 'claude-plan' ? `plan Claude ${money(e.call.costUsd)}` : 'bez kosztów';
-      return h('li', { class: e.error ? 'warn' : 'muted' }, `${e.call.provider} / ${e.call.model}: ${e.error ? `błąd (${e.error.slice(0, 160)})` : cost}`);
+      return h('li', { class: e.error ? 'warn' : 'muted' }, counted(`${e.call.provider} / ${e.call.model}: ${e.error ? `błąd (${e.error.slice(0, 160)}), ${cost}` : cost}`, count));
     }
     case 'error':
-      return h('li', { class: 'error' }, e.message);
+      return h('li', { class: 'error' }, counted(e.message, count));
     default:
       return null;
   }
+}
+
+/** One item of the compact progress list; agent steps fold into a <details> showing the latest line. */
+function progressItem(item: ProgressItem, index: number): HTMLElement | null {
+  if (item.kind === 'event') return eventLine(item.event, item.count);
+  const latest = item.lines.at(-1)!;
+  const details = h(
+    'details',
+    { class: 'agent-steps' },
+    h('summary', {}, h('strong', {}, `Agent: ${stepsLabel(item.steps)}`), h('span', { class: 'muted' }, ` · ${counted(latest.message, latest.count)}`)),
+    h('ol', {}, ...item.lines.map((l) => h('li', { class: 'muted' }, counted(l.message, l.count)))),
+  );
+  details.open = state.openGroups.has(index);
+  details.addEventListener('toggle', () => {
+    if (details.open) state.openGroups.add(index);
+    else state.openGroups.delete(index);
+  });
+  return h('li', {}, details);
 }
 
 /** A generated picture with its cost (PNG art, style reference, SVG icon). */
@@ -361,8 +384,10 @@ function diffPre(diff: string): HTMLElement {
 
 function jobView(job: JobInfo): HTMLElement {
   const box = h('section', { class: 'job', ariaLabel: 'Zadanie' });
-  const lines = state.events.length ? state.events : job.events;
-  box.append(h('ol', { class: 'progress' }, ...lines.map(eventLine).filter((x): x is HTMLElement => x !== null)));
+  const events = state.events.length ? state.events : job.events;
+  // A failed job shows its error below the list, so the list leaves it out.
+  const items = compactProgress(events, { hideError: job.status === 'failed' });
+  box.append(h('ol', { class: 'progress' }, ...items.map(progressItem).filter((x): x is HTMLElement => x !== null)));
   if (job.status === 'running') {
     box.append(h('p', { class: 'muted' }, 'Trwa…'), h('div', { class: 'row' }, button('Przerwij', () => reject())));
     return box;
