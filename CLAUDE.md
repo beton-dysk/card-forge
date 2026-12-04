@@ -10,7 +10,7 @@ Part of the beton-dysk homelab. `main` deploys to `https://card-forge.${DOMAIN}`
 - `.github/workflows/`:
   - `validate`: PR check (static checks + `[test] cmd`),
   - `preview`: label `preview` → `card-forge-prN.osabosa.pl`,
-  - `deploy`: `main` → production.
+  - `deploy`: `main` → build and push `ghcr.io/beton-dysk/card-forge` (`latest`, `sha-<short>`) → production.
 
 ## Rules
 - Persistent data lives under `/share/Container/stacks/ops/${APP_NAME}/` on the NAS, owned by `1000:100`. Never commit it.
@@ -19,6 +19,7 @@ Part of the beton-dysk homelab. `main` deploys to `https://card-forge.${DOMAIN}`
 
 ## Development notes
 - **Stack:** TypeScript (strict), Vite, vanilla custom elements (`<cf-card>`), zod, yaml, Vitest. Node 22+. Relative imports use `.ts` extensions.
+- **Deploy = GHCR image:** GitHub Actions builds the `Dockerfile` and pushes `ghcr.io/beton-dysk/card-forge` (`latest` + `sha-<short>` from `main`, `pr-<N>` from previews). `docker-compose.yml` has no `build:`; it pulls `${IMAGE_TAG:-latest}` with `pull_policy: always`, so the NAS never compiles. The package is public: nothing private may enter the image (`.dockerignore`; card art and runtime data stay in NAS bind mounts).
 - **Commands:** `npm run dev` (dev page, includes the private library), `npm test`, `npm run typecheck`, `npm run build` (static `dist/`, served by nginx in the Dockerfile).
 - **Docs:** `docs/design.md` (spec: template/deck format, markup, scaling, fitting, modes, API), `docs/authoring.md` (how to turn a picture of a card into a template; follow it).
 - **Layout:** `src/` engine (`schema`, `loader`, `markup`, `render`, `fit`, `element`; `src/node/` and `src/vite/` are Node-only), `templates/`, `decks/`, `icons/`, `fonts/fonts.yaml` (OFL `@fontsource/*` registry, always with `latin-ext`).

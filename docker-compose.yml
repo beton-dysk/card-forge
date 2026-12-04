@@ -1,6 +1,9 @@
 services:
   app:
-    build: .
+    # Built by GitHub Actions (.github/workflows/deploy.yml, preview.yml); the NAS only pulls.
+    # IMAGE_TAG: latest on main, pr-<N> for previews, sha-<short> to pin a build.
+    image: ghcr.io/beton-dysk/card-forge:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: ${APP_NAME}
     restart: unless-stopped
     env_file:
