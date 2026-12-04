@@ -75,6 +75,10 @@ export interface FileChange {
   /** Unified diff (text files). */
   diff?: string;
   binary?: boolean;
+  /** A picture (PNG, JPG, WebP, SVG): GET /studio/api/assistant/jobs/<id>/files/<path>. */
+  image?: boolean;
+  /** What making this file cost (generated pictures), USD. */
+  costUsd?: number;
 }
 
 export interface JobResult {
@@ -134,6 +138,9 @@ const MAX_PROMPT = 4000;
 const MAX_ATTACHMENTS = 6;
 const ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const IMAGE_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
+
+/** Pictures the diff view shows (the job's changed files). */
+const PICTURE_TYPES: Record<string, string> = { ...IMAGE_TYPES, '.svg': 'image/svg+xml' };
 
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const isText = (path: string) => /\.(ya?ml|svg|txt|md)$/i.test(path);
@@ -434,7 +441,8 @@ export class Assistant {
         this.emit(job, { type: 'stage', stage: step.stage, status: 'done', message: out.summary });
       }
       if (job.abort.signal.aborted) return;
-      const files = await this.changes(job);
+      const fileCosts = Object.assign({}, ...outputs.map((o) => o.fileCosts ?? {})) as Record<string, number>;
+      const files = (await this.changes(job)).map((f) => (Object.hasOwn(fileCosts, f.path) ? { ...f, costUsd: round(fileCosts[f.path]!) } : f));
       const warnings = outputs.flatMap((o) => o.warnings ?? []);
       const previews = await this.previews(job, outputs, config.jobs.previews ? config.jobs.maxPreviews : 0, warnings);
       const result: JobResult = {
@@ -483,12 +491,13 @@ export class Assistant {
       const original = job.originals.get(path);
       if (original && original === sha256(data)) continue;
       const action = original ? 'update' : 'create';
+      const image = Boolean(PICTURE_TYPES[extensionOf(path)]);
       if (!isText(path)) {
-        out.push({ path, action, binary: true });
+        out.push({ path, action, binary: true, ...(image ? { image } : {}) });
         continue;
       }
       const before = original ? (await this.workspace.read(path)).data.toString('utf8') : null;
-      out.push({ path, action, diff: unifiedDiff(path, before, data.toString('utf8')) });
+      out.push({ path, action, diff: unifiedDiff(path, before, data.toString('utf8')), ...(image ? { image } : {}) });
     }
     return out;
   }
@@ -514,6 +523,14 @@ export class Assistant {
       }
     }
     return out;
+  }
+
+  /** A picture among the job's changed files (for the diff view). */
+  async file(id: string, path: string): Promise<{ data: Buffer; mediaType: string }> {
+    const job = this.job(id);
+    const change = job.status === 'done' ? job.result?.files.find((f) => f.path === path && f.image) : undefined;
+    if (!change) throw new StudioError(404, 'Nie ma takiego pliku w wyniku zadania.');
+    return { data: await readFile(join(job.dir, 'files', change.path)), mediaType: PICTURE_TYPES[extensionOf(change.path)]! };
   }
 
   async preview(id: string, n: number): Promise<Buffer> {

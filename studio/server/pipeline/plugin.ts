@@ -10,6 +10,7 @@
  * | GET  /assistant/jobs/:id | job state and result |
  * | GET  /assistant/jobs/:id/events | progress (Server-Sent Events) |
  * | GET  /assistant/jobs/:id/previews/:n.png | rendered card preview |
+ * | GET  /assistant/jobs/:id/files/<path> | a picture the job produced (PNG, SVG), for the diff view |
  * | POST /assistant/jobs/:id/accept | applies the result to the workspace |
  * | POST /assistant/jobs/:id/reject | discards the job |
  */
@@ -25,6 +26,9 @@ import { BudgetError, Ledger } from './ledger.ts';
 import { createRegistry, type Registry } from './registry.ts';
 import { PipelineRuntime } from './runtime.ts';
 import { deckEditStage } from './stages/deck-edit.ts';
+import { imageEditStage, imageGenStage } from './stages/image-gen.ts';
+import { imagePromptStage } from './stages/image-prompt.ts';
+import { vectorizeStage } from './stages/vectorize.ts';
 import { ProviderError } from './types.ts';
 
 export interface PipelineOptions {
@@ -41,7 +45,7 @@ export interface PipelineOptions {
 }
 
 /** The stages this build knows. */
-export const STAGES = [deckEditStage];
+export const STAGES = [deckEditStage, imagePromptStage, imageGenStage, imageEditStage, vectorizeStage];
 
 export function createPipeline(ctx: StudioContext, opts: PipelineOptions = {}): { assistant: Assistant; runtime: PipelineRuntime } {
   const registry = opts.registry ?? createRegistry({ env: opts.env ?? process.env, tmpRoot: opts.tmpRoot }, STAGES);
@@ -138,6 +142,28 @@ export function pipelinePlugin(opts: PipelineOptions = {}): StudioPlugin {
       if (!m) throw new StudioError(404, 'Nie ma takiego podglądu.');
       const png = await assistant.preview(c.req.param('id'), Number(m[1]));
       return new Response(new Uint8Array(png), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' } });
+    });
+
+    api.get('/assistant/jobs/:id/files/*', async (c) => {
+      const prefix = `/assistant/jobs/${c.req.param('id')}/files/`;
+      const rest = c.req.path.slice(c.req.path.indexOf(prefix) + prefix.length);
+      let path: string;
+      try {
+        path = decodeURIComponent(rest);
+      } catch {
+        throw new StudioError(404, 'Nie ma takiego pliku w wyniku zadania.');
+      }
+      // Only an exact path among the job's changed pictures is served (Assistant.file).
+      const { data, mediaType } = await assistant.file(c.req.param('id'), path);
+      return new Response(new Uint8Array(data), {
+        headers: {
+          'Content-Type': mediaType,
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+          // SVGs from a model are shown as pictures only: no scripts, no external loads.
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        },
+      });
     });
 
     api.post('/assistant/jobs/:id/accept', async (c) => c.json(await assistant.accept(c.req.param('id')), 200, noStore));

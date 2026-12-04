@@ -6,6 +6,7 @@
 import type { ProviderConfig } from './config.ts';
 import { ClaudeCodeProvider } from './providers/claude-code.ts';
 import { FakeProvider } from './providers/fake.ts';
+import { OpenAiImageProvider } from './providers/openai-image.ts';
 import { OpenAiTextProvider } from './providers/openai-text.ts';
 import type { AgentProvider, ImageProvider, Stage, TextProvider } from './types.ts';
 
@@ -92,6 +93,15 @@ export const PROVIDER_TYPES: Record<string, ProviderFactory> = {
   'openai-text': {
     capabilities: ['text'],
     create: (name, c, e) => new OpenAiTextProvider({ name, timeoutMs: c.timeoutSec * 1000, env: e.env, baseURL: str(c.options.baseURL) }),
+  },
+  'openai-image': {
+    capabilities: ['image'],
+    create: (name, c, e) => new OpenAiImageProvider({ name, timeoutMs: c.timeoutSec * 1000, env: e.env, baseURL: str(c.options.baseURL) }),
+  },
+  /** Stages that work in the studio process (vectorize); never called as a provider. */
+  local: {
+    capabilities: [],
+    create: (name) => ({ name }),
   },
   fake: {
     capabilities: ['text', 'image', 'agent'],

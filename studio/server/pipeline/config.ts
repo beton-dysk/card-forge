@@ -32,6 +32,10 @@ export const PriceSchema = z.strictObject({
   input: z.number().min(0).default(0),
   /** USD per million output tokens. */
   output: z.number().min(0).default(0),
+  /** USD per million image input tokens (image models: reference pictures). */
+  imageInput: z.number().min(0).default(0),
+  /** USD per million image output tokens (image models: generated pictures). */
+  imageOutput: z.number().min(0).default(0),
   /** USD per generated image (image models). */
   image: z.number().min(0).default(0),
   /** USD per call, on top of the rest. */

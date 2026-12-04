@@ -101,7 +101,8 @@ export function routerCall(request: AssistantRequest, known: RouterKnown): TextC
   };
 }
 
-const CARD_INTENTS: readonly Intent[] = ['edit-cards', 'add-cards'];
+/** Intents that change a studio deck: the deck in context applies, and it must exist in the studio. */
+const CARD_INTENTS: readonly Intent[] = ['edit-cards', 'add-cards', 'style-reference', 'art'];
 
 /** Validates and normalises a router answer. Throws on a malformed answer (the fallback is tried then). */
 export function parseRouterAnswer(data: unknown, request: AssistantRequest, known?: RouterKnown): RouteResult {

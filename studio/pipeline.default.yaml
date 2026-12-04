@@ -14,6 +14,7 @@
 #   intents:
 #     edit-cards: { stages: [{ stage: deck-edit, provider: openai-text, model: gpt-5-mini, effort: medium }] }
 #     add-cards:  { stages: [{ stage: deck-edit, provider: openai-text, model: gpt-5-mini, effort: medium }] }
+#   (and the `image-prompt` step of style-reference, art and icons, the same way).
 version: 1
 
 budget:
@@ -34,13 +35,24 @@ providers:
     type: openai-text
     billing: usd
     timeoutSec: 120
+  # OpenAI Image API (official SDK), env OPENAI_API_KEY: images.generate / images.edit.
+  openai-image:
+    type: openai-image
+    billing: usd
+    timeoutSec: 240
+  # Work done in the studio process itself, no model call (the vectorize stage: vtracer).
+  local:
+    type: local
+    billing: free
+    timeoutSec: 60
   # Deterministic answers for tests and CI; never calls anything.
   fake:
     type: fake
     billing: free
     timeoutSec: 10
 
-# USD per million tokens (input/output), per image (image), per call (call).
+# USD per million tokens: text input/output, imageInput/imageOutput (image models); per image
+# (image) and per call (call).
 # Check before relying on them: https://openai.com/api/pricing, https://claude.com/pricing.
 # Claude prices only turn Claude Code's reported usage into the "plan usage" figure.
 prices:
@@ -49,6 +61,9 @@ prices:
   haiku: { input: 1.0, output: 5.0 }
   sonnet: { input: 3.0, output: 15.0 }
   opus: { input: 5.0, output: 25.0 }
+  # GPT Image 2.5 (standard tier): text in 5 $/M, image in 8 $/M, image out 30 $/M.
+  gpt-image-2.5-flare: { input: 5.0, imageInput: 8.0, imageOutput: 30.0 }
+  gpt-image-2.5-sunburst: { input: 5.0, imageInput: 8.0, imageOutput: 30.0 }
 
 # The router reads the request and returns {intent, target, params, question?}.
 # When the request is ambiguous it asks a question instead of guessing.
@@ -59,7 +74,12 @@ router:
   fallback: { provider: openai-text, model: gpt-5-mini, effort: low }
 
 # Intent -> ordered stages. Intents without stages here are recognised but not offered yet
-# (style-reference, art, icons, template-from-reference, frame-from-description).
+# (template-from-reference, frame-from-description).
+#
+# Image steps (image-gen, image-edit) take params size, quality, background, outputFormat,
+# extra (other Image API parameters, passed as they are, e.g. { input_fidelity: high }) and
+# outputTokens (expected image tokens per picture, for the estimate). A null value drops a
+# parameter, e.g. if a model refuses it: params: { background: null }.
 intents:
   edit-cards:
     stages:
@@ -75,6 +95,49 @@ intents:
         model: sonnet
         effort: medium
         fallback: { provider: openai-text, model: gpt-5-mini, effort: medium }
+
+  style-reference:
+    stages:
+      - stage: image-prompt
+        provider: claude-code
+        model: haiku
+        effort: low
+        fallback: { provider: openai-text, model: gpt-5-mini, effort: low }
+      - stage: image-gen
+        provider: openai-image
+        model: gpt-image-2.5-flare
+        params: { size: 1024x1536, quality: medium }
+  art:
+    stages:
+      - stage: image-prompt
+        provider: claude-code
+        model: haiku
+        effort: low
+        fallback: { provider: openai-text, model: gpt-5-mini, effort: low }
+      # Input: the deck's style reference scaled to 512x768. match-art: the API size closest to
+      # the template's art box (1024x1536, 1536x1024 or 1024x1024). quality: low or medium.
+      - stage: image-edit
+        provider: openai-image
+        model: gpt-image-2.5-sunburst
+        params: { size: match-art, quality: low }
+  icons:
+    stages:
+      - stage: image-prompt
+        provider: claude-code
+        model: haiku
+        effort: low
+        fallback: { provider: openai-text, model: gpt-5-mini, effort: low }
+      - stage: image-gen
+        provider: openai-image
+        model: gpt-image-2.5-flare
+        params: { size: 1024x1024, quality: low, background: transparent }
+      # Local vtracer (free). mode: spline | polygon | none; filterSpeckle drops specks smaller
+      # than N px; colorPrecision, cornerThreshold, lengthThreshold, spliceThreshold, ... as in
+      # vtracer; threshold (mask cut-off), padding and traceSize shape the traced mask.
+      - stage: vectorize
+        provider: local
+        model: vtracer
+        params: { mode: spline, filterSpeckle: 8, colorPrecision: 6 }
 
 jobs:
   # Render the changed cards with the server's render session (Chromium) for the diff view.

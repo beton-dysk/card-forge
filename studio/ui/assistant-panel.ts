@@ -8,7 +8,7 @@
  * The state lives in this module, so a running job survives a re-render or a view change.
  * UI strings are Polish.
  */
-import { api, jobEventsUrl, previewUrl, type FileChange, type JobEvent, type JobInfo, type Plan, type PlannedStage } from './api.ts';
+import { api, jobEventsUrl, jobFileUrl, previewUrl, type FileChange, type JobEvent, type JobInfo, type Plan, type PlannedStage } from './api.ts';
 import { setAssistantRenderer, viewIsDirty, type AssistantContext } from './assistant.ts';
 import { button, errorText, h } from './dom.ts';
 
@@ -25,6 +25,10 @@ const INTENT_LABELS: Record<string, string> = {
 
 const STAGE_LABELS: Record<string, string> = {
   'deck-edit': 'Edycja talii',
+  'image-prompt': 'Opis obrazu',
+  'image-gen': 'Generowanie obrazu',
+  'image-edit': 'Ilustracja w stylu talii',
+  vectorize: 'Wektoryzacja ikon',
 };
 
 /** 0,0123 $ for small amounts, 1,25 $ otherwise. */
@@ -320,18 +324,38 @@ function eventLine(e: JobEvent): HTMLElement | null {
   }
 }
 
-/** A unified diff with coloured lines. */
-function diffView(change: FileChange): HTMLElement {
+/** A generated picture with its cost (PNG art, style reference, SVG icon). */
+function pictureView(jobId: string, change: FileChange, title: string): HTMLElement {
+  const cost = change.costUsd === undefined ? '' : change.costUsd > 0 ? ` · ${money(change.costUsd)}` : ' · bez kosztów (cache lub lokalnie)';
+  const svg = change.path.endsWith('.svg');
+  return h(
+    'figure',
+    { class: `generated${svg ? ' icon' : ''}` },
+    h('img', { src: jobFileUrl(jobId, change.path), alt: title, loading: 'lazy' }),
+    h('figcaption', {}, title, h('span', { class: 'muted' }, cost)),
+  );
+}
+
+/** A unified diff with coloured lines; pictures are shown as pictures. */
+function diffView(jobId: string, change: FileChange): HTMLElement {
   const title = `${change.action === 'create' ? 'Nowy plik' : 'Zmiana'}: ${change.path}`;
+  if (change.image && (change.binary || change.path.endsWith('.svg'))) {
+    const figure = pictureView(jobId, change, title);
+    if (!change.diff) return figure;
+    return h('div', {}, figure, h('details', {}, h('summary', {}, 'Kod SVG'), diffPre(change.diff)));
+  }
   if (change.binary || !change.diff) return h('p', {}, title, change.binary ? ' (plik binarny)' : '');
+  return h('details', { open: true }, h('summary', {}, title), diffPre(change.diff));
+}
+
+function diffPre(diff: string): HTMLElement {
   const pre = h('pre', { class: 'diff' });
-  for (const line of change.diff.split('\n')) {
+  for (const line of diff.split('\n')) {
     if (!line) continue;
     const kind = line.startsWith('+++') || line.startsWith('---') ? 'meta' : line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : line.startsWith('@@') ? 'hunk' : 'ctx';
     pre.append(h('span', { class: kind }, `${line}\n`));
   }
-  const details = h('details', { open: true }, h('summary', {}, title), pre);
-  return details;
+  return pre;
 }
 
 function jobView(job: JobInfo): HTMLElement {
@@ -364,7 +388,7 @@ function jobView(job: JobInfo): HTMLElement {
       ),
     );
   }
-  box.append(...(result.files.length ? result.files.map(diffView) : [h('p', { class: 'muted' }, 'Brak zmian w plikach.')]));
+  box.append(...(result.files.length ? result.files.map((f) => diffView(job.id, f)) : [h('p', { class: 'muted' }, 'Brak zmian w plikach.')]));
   box.append(h('div', { class: 'row' }, button('Zachowaj', () => accept(), { class: 'primary' }), button('Odrzuć', () => reject())));
   return box;
 }
