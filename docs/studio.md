@@ -91,6 +91,10 @@ studio deck or template must not reuse a committed id.
   - It shows a debug preview with the reference-opacity slider.
   - „Wgraj wzorzec” stores a reference picture as `templates/<id>/reference.<ext>` and sets
     the `reference:` key.
+- **Gry** (`#/games`, `#/games?design=<id>`): the games with their card types (design, cards;
+  a type's cards open in the deck editor). With `?design=` (where „Użyj w grze” of a new
+  design lands) it says how to give that design to a card type. A stopgap until the game
+  workspace with the type wizard replaces it.
 - **Header**:
   - the spend meter (`GET /studio/api/spend`): USD spent of the monthly budget (Claude plan
     usage separately, only when the optional `claude-code` provider is in use), and a warning
@@ -200,7 +204,11 @@ vendor is a config change, not a code change. By default everything runs on Open
    - a unified diff of every changed file;
    - PNG previews of the changed cards, rendered by the server's render session
      (`jobs.previews`; Chromium starts lazily), or rendered by the stage itself (template-build's
-     trim and debug previews of a template that exists only in the job).
+     trim and debug previews of a template that exists only in the job; each preview has a
+     `mode`: `trim`, `debug` or `zones`);
+   - for a new design (`result.design`, see [Template pipeline](#template-pipeline)) the
+     design view instead: the big preview first, then the slots and zones, with „Zachowaj i
+     otwórz wygląd” and „Zachowaj i użyj w grze”.
 4. **„Zachowaj”** (`POST …/jobs/<id>/accept`) writes the changed files into the workspace
    through the normal file API.
    - Each write snapshots the previous version into `.history/`, so „Cofnij ostatnią
@@ -219,8 +227,8 @@ Plans live 30 minutes in memory, finished jobs one hour. One job runs at a time.
 | `style-reference` | a style reference picture for a deck | `image-prompt` → `image-gen` |
 | `art` | an illustration for a card, in the deck's style | `image-prompt` → `image-edit` |
 | `icons` | icons, vectorised | `image-prompt` → `image-gen` → `vectorize` |
-| `template-from-reference` | a template from a photo or scan of a card | `card-read` → `image-edit` → `image-gen` → `vectorize` → `template-build` (mode `rebuild`); `card-read` → `template-build` (mode `trace`) |
-| `frame-from-description` | a new frame from a description | `image-prompt` → `image-gen` (frame) → `card-read` → `image-gen` (icons) → `vectorize` → `template-build` |
+| `template-from-reference` | a design (wygląd) from a photo or scan of a card | `card-read` → `image-edit` → `image-gen` → `vectorize` → `zones` → `template-build` (mode `rebuild`); `card-read` → `template-build` (mode `trace`) |
+| `frame-from-description` | a new design from a description | `image-prompt` → `image-gen` (frame) → `card-read` → `image-gen` (icons) → `vectorize` → `zones` → `template-build` |
 | `game-setup` | a game described in words → a draft of `games/<id>/game.yaml` | `game-setup` (one call, `gpt-6.1-terra`, effort high) |
 | `unknown` | none of these; the router asks a question | – |
 
@@ -336,30 +344,39 @@ API returns.
 
 ### Template pipeline
 
-Templates are built by a **fixed pipeline of cheap calls**, not by an agent loop. A card is a
-schema (the frame and the slot layout) plus elements (icons and symbols): the schema costs one
-read of the picture and one image call, each element one image call. Target: a whole template
-from a photo for at most about 0.10 $ (the agent run it replaces cost 0.39 $ on
-`gpt-6.2-sol`).
+The generic **design generator**: a photo of a card (or a description) becomes a **design**
+(wygląd, see [Gry i typy kart](#gry-i-typy-kart)): look only, no game. A neutral frame with
+recolourable colour zones, named slots with generic roles, and the icons, stored as
+`templates/<id>/`. A card type of a game then maps its fields to the slots and its colour
+variable to the zones.
+
+It is a **fixed pipeline of cheap calls**, not an agent loop: one read of the picture, one
+image call for the frame, one per icon, then free local steps.
 
 | Step | Stage | Provider / model | Calls | Cost (estimate) |
 |---|---|---|---|---|
-| Read the card | `card-read` | `openai-text` / `gpt-6-luna` (effort `low`; fallback `gpt-5.6-luna`) | 1 | ~0.002 $ |
-| Frame without text (`rebuild`) | `image-edit` | `openai-image` / `gpt-image-2.5-sunburst`, 1024x1536, `medium` | 1 | ~0.03 $ |
+| Read the card | `card-read` | `openai-text` / `gpt-6.1-terra`, effort `high` (fallback `gpt-6-luna`, `high`) | 1 | ~0.025 $ |
+| Frame without text, zones grey (`rebuild`) | `image-edit` | `openai-image` / `gpt-image-2.5-sunburst`, 1024x1536, `medium` | 1 | ~0.03 $ |
 | Icons (`rebuild`) | `image-gen` | `openai-image` / `gpt-image-2.5-flare`, 1024x1024, `low`, transparent | 1 per symbol (≤ `maxIcons`) | ~0.0067 $ each |
 | Vectorise (`rebuild`) | `vectorize` | `local` / vtracer | – | free |
+| Colour zones (`rebuild`, `frame`) | `zones` | `local` / sharp | – | free |
 | Build | `template-build` | `local` / code | – | free |
 
-A card with 9 symbols: about 0.09 $ estimated (the plan counts `maxIcons` icons; a card with
-fewer symbols costs less); the plan lists each call with its price before „Wykonaj”. Mode `trace` runs only the read and the build: about 0.002 $.
+**Cost.** The plan counts the full `maxIcons` (10): about 0.125 $ at most (read ~0.025 $, frame
+~0.03 $, 10 icons ~0.067 $); a card with fewer symbols costs less. The read's estimate counts
+the reasoning of effort `high` as output (4500 tokens; `readOutputTokens` in `card-read.ts`).
+The cap per job stays `maxUsd: 0.15`, which leaves room for a read that reasons longer than
+estimated. Mode `trace` runs only the read and the build: about 0.025 $. The user asked for
+the stronger model: terra reads layouts, roles and accent zones far more reliably than luna,
+for about 0.02 $ more per design.
 
 **Modes** (`config.ts` `requestMode`; steps with `modes:` run only in theirs):
 
 | Mode | When | Frame |
 |---|---|---|
-| `rebuild` (default) | a picture, no other wish | `frame.png`: the photo redrawn by sunburst with all text, numbers and symbols removed; the photo is only `reference:`. Publishable. |
-| `trace` | „jak na zdjęciu”, „odrysuj”, „trace”, or the router's param `mode: trace` | the photo itself (`src: reference.png`), slots on top. Contains third-party art, so it **stays private**: „Publikuj” refuses a template whose image layer draws `reference.*`. |
-| `frame` | `frame-from-description` | the frame `image-gen` drew from `image-prompt`'s prompt; `card-read` reads it; no `reference:`. Publishable. |
+| `rebuild` (default) | a picture, no other wish | `frame.png`: the photo redrawn by sunburst with all text, numbers and symbols removed and the accent zones in neutral grey; the photo is only `reference:`. Publishable. |
+| `trace` | „jak na zdjęciu”, „odrysuj”, „trace”, or the router's param `mode: trace` | the photo itself (`src: reference.png`), slots on top, no zones. Contains third-party art, so it **stays private**: „Publikuj” refuses a template whose image layer draws `reference.*`. |
+| `frame` | `frame-from-description` | the frame `image-gen` drew from `image-prompt`'s prompt; `card-read` reads it; the zones come from its own colours; no `reference:`. Publishable. |
 
 **`card-read`** (`pipeline/stages/card-read.ts`): one vision call with a strict JSON schema.
 It gets the photo (converted to PNG, EXIF rotation applied) or the generated frame, and
@@ -367,40 +384,114 @@ returns:
 
 - `card`: aspect, whether the picture is cut at the card's edge, and the card's box in the
   picture (the photo is cropped to it and kept as `reference.png`);
-- `slots`: `{id, kind (text, richtext, value, icon, art, list), field, box (fractions 0..1 of
-  the card: x, y, w, h), align, valign, fontRole (title, body, number), color, sampleText}`;
+- `slots`: `{id, role, kind (text, richtext, value, icon, art, list), field, box (fractions 0..1
+  of the card: x, y, w, h), align, valign, fontRole (title, body, number), color, sampleText}`.
+  `role` is generic, so designs of different games share slot names:
+
+  | Role | Meaning | Kind |
+  |---|---|---|
+  | `title` | the card's name | text |
+  | `subtitle` | type line | text |
+  | `body` | rules or effect text | richtext |
+  | `flavour` | story text (italic) | text |
+  | `cost` | price to play | value |
+  | `value` | a number: strength, points, the card number | value |
+  | `icon` | one symbol that changes per card | icon |
+  | `icons` | a row of symbols | list |
+  | `art` | the illustration window | art |
+  | `other` | anything else (`field` names it) | as read |
+
+- `zones`: the frame's **accent colours**, at most 3: `{name, color, description}` for parts
+  painted in a colour that would change between card types or card colours of the same game
+  (a band, banner, gem, corner tabs, a tinted border). Fixed materials are not zones;
 - `palette` (hex), `fontsMood` (serif, sans, display);
 - `components`: `{name, kind (frame, icon, symbol), description, imagePrompt}` for the icons
   and symbols printed on the card (English prompts: a flat game icon, single subject,
   transparent background, no text);
-- `frameEditPrompt`: how to redraw the same frame with every text and symbol removed.
+- `frameEditPrompt`: how to redraw the same frame with every text and symbol removed and the
+  zones in neutral light grey.
 
-The answer is normalised in code: field names (`[a-z][a-z0-9_]*`, unique, not reserved), icon
-names (`[a-z][a-z0-9_-]*`, unique), boxes clamped to the card (percent answers rescaled),
-colours `#rrggbb`, `:symbol:` references in the text renamed or dropped. Components are capped
-by the step param `maxIcons` (default 10; the plan counts this many icons, the rest is
-reported). The ids come from the name the user gave, else the card's name, else the file name.
-The card size is the router's `size` (default 63×88 mm, turned for a landscape card).
+The answer is normalised in code: **the field name of a slot is its role** (`title`, `body`,
+`cost`, …; a second slot of a role is `value_2`; `other` uses the model's name), and a role
+fixes the kind (`art`, `icon`, `icons`; `body` is rich text). Field names are valid and not
+reserved, icon names `[a-z][a-z0-9_-]*` and unique, boxes clamped to the card (percent
+answers rescaled), colours `#rrggbb`, `:symbol:` references in the text renamed or dropped.
+Zones get unique slug names (never a palette var `color-N`), one per colour. Components are
+capped by the step param `maxIcons` (default 10; the plan counts this many icons, the rest is
+reported). The ids come from the name the user gave, else the card's name, else the file
+name. The card size is the router's `size` (default 63×88 mm, turned for a landscape card).
+
+**`image-edit`** (the frame redraw) appends to `frameEditPrompt` a rule naming each zone
+(„paint these accent-coloured parts in a flat neutral light grey, keeping their shading”) and
+the no-text rule.
+
+**`zones`** (`pipeline/stages/zones.ts`, no model) cuts a mask for every zone, at 768 px on
+the long side (`workSize`):
+
+1. **Key the colour on the original**: the photo, scaled onto the frame, is compared with the
+   zone colour in Lab space (lightness at half weight, so the shading of a band stays in;
+   `tolerance` 28). Each pixel goes to its nearest zone colour only.
+2. **Align to the frame**: within `align` (2 % of the width) of the photo's mask, the frame's
+   neutral grey areas (what the redraw was asked to paint), or its areas still in the zone
+   colour, whichever covers more. When neither covers half of the photo's mask (the redraw
+   moved too much), the photo's mask is used, with a warning. A frame drawn from a
+   description is itself the picture.
+3. **Clean**: opening (specks), closing (`close`, 1.2 % of the width: the holes letters left in
+   a band), opening; a zone under `minCoverage` (0.2 % of the card) is dropped with a warning,
+   one over 80 % gets a warning (that is background, not an accent). The edge is feathered.
+4. **Neutral frame**: under each zone the frame becomes grey from its own lightness,
+   normalised so the zone's median is white. With `blend: multiply` the zone then shows its
+   colour exactly, shadows and highlights kept, whether or not the image model really
+   painted the zone grey.
+
+It writes `templates/<id>/zones/<zone>.png` (white, the zone in alpha), rewrites
+`templates/<id>/frame.png`, and makes a zones overview (the frame dimmed, each zone tinted
+magenta, cyan, lime) for the result view. A frame traced to SVG (`vectorizeFrame`) is not
+used when there are zones.
 
 **`template-build`** (`pipeline/stages/template-build.ts`, no model) writes:
 
 - `templates/<id>/template.yaml`: the frame as the first image layer (`box: [0, 0, W, H]`,
-  `fit: fill`), one layer per slot with the box in mm (fractions × size): `text`/`richtext`
-  (value slots as one-line text) with a style per slot (font from the mood: display → Oswald
-  titles and numbers, sans and serif → Source Sans 3; size from the box height for one-line
-  slots, 8 pt scaled with the card width for body text; colour; alignment) and `fit: shrink`;
-  `art` (optional), `icon` and `row` (list) layers; `vars` from the palette; `reference:
-  { src: reference.png, opacity: 0.5 }` for the debug overlay;
-- `templates/<id>/reference.png` (the cropped photo) and the frame (`frame.png`, or `frame.svg`
-  with `vectorizeFrame`); the icons are in `templates/<id>/icons/`, so markup can use them;
-- `decks/<id>-sample/deck.yaml`: the first card with the texts as read (rich text markup
-  escaped, known `:icon:` kept), plus a shorter and a longer variant.
+  `fit: fill`) with its **zones**: `{mask: zones/<zone>.png, color: var(--<zone>), blend:
+  multiply}`, and `vars.<zone>` = the colour on the photo, so the design looks like the photo
+  until something sets the var (a card's `vars`, a `varsBy` preset, a game type's `colorBy`).
+  Then one layer per slot, its id and field the role name, the box in mm (fractions × size):
+  `text`/`richtext` (value slots as one-line text) with a style per slot (font from the mood:
+  display → Oswald titles and numbers, sans and serif → Source Sans 3; size from the box
+  height for one-line slots, 8 pt scaled with the card width for body text; colour;
+  alignment; flavour italic) and `fit: shrink`; `art` (optional), `icon` and `row` (list)
+  layers; `vars` from the palette; `reference: { src: reference.png, opacity: 0.5 }` for the
+  debug overlay;
+- **default `grow`** (engine `grow`, docs/design.md): `title` and `subtitle` grow in x, `body`
+  and `flavour` in y, anchored by their alignment, into the free space up to the next slot on
+  that side or the safe area, at most 1.6× the width (titles) or 2× the height (body text);
+  none when there is no room. A card type can change it per field (`grow`);
+- `templates/<id>/reference.png` (the cropped photo) and the frame; the icons are in
+  `templates/<id>/icons/`, so markup can use them;
+- `decks/<id>-sample/deck.yaml`: the card with the texts as read (rich text markup escaped,
+  known `:icon:` kept), a shorter and a longer variant, and with zones `inny-kolor`: the
+  card with the zones in other colours (card `vars`), which shows that they recolour.
 
 It checks the result with the engine (`loadTemplate`, `loadDeck`, `validateDeck`; a failure
-fails the job) and renders a trim preview and debug previews (slot boxes, reference overlay)
-of the sample cards for the diff view. **Overflowing sample text is a warning, not a
-failure**: fix the boxes in the template editor with the debug overlay. A render that fails
-(no Chromium) is a warning too.
+fails the job) and renders the previews: trim and debug of the card as read, the zones
+overview, `inny-kolor` in trim, and the short and long variants in debug. **Overflowing sample
+text is a warning, not a failure**: fix the boxes in the template editor with the debug
+overlay. A render that fails (no Chromium) is a warning too.
+
+**Result view.** The stage also returns `design` (`DesignSummary` in `types.ts`, as
+`result.design` of the job): template and sample deck ids, name, the slots (`id`, `role`,
+`kind`, sample text, `grow`) and the zones (`name`, `color`, `description`, `coverage`). The
+assistant panel then shows, instead of the plain diff:
+
+- the big trim preview of the card, then the debug overlay, the zones overview, the card in
+  another colour and the variants;
+- the slots by role (Polish labels: tytuł, tekst zasad, koszt, …, and whether they grow) and
+  the zones with a colour swatch;
+- the cost, the warnings, and the files and steps folded away;
+- **„Zachowaj i otwórz wygląd”**: accepts and opens the design (`#/template/<id>`);
+  **„Zachowaj i użyj w grze”**: accepts and goes to `#/games?design=<id>` (the type wizard
+  of the game workspace takes this link over); „Odrzuć”. After accepting, the panel keeps
+  „Otwórz wygląd” and „Użyj w grze” links.
 
 **Cost cap per job.** Each template intent has `maxUsd: 0.15`. The runtime refuses a paid
 call once the job's spend plus the call's estimate (calls still running included, so
@@ -522,8 +613,9 @@ until the file is fixed.
 | `intents.<intent>.maxUsd` | Cost cap of one job, USD (default 0.15 for the template intents; `null` removes it). |
 | `jobs` | `previews` (render the changed cards), `maxPreviews`. |
 
-Default models: the router, `image-prompt` and `card-read` on `gpt-6-luna` (small, cheap;
-fallback `gpt-5.6-luna`), `deck-edit` on `gpt-6.1-terra` (mid), pictures on GPT Image 2.5
+Default models: the router and `image-prompt` on `gpt-6-luna` (small, cheap; fallback
+`gpt-5.6-luna`), `card-read`, `deck-edit` and `game-setup` on `gpt-6.1-terra` (mid; `card-read`
+and `game-setup` with effort `high`, fallback `gpt-6-luna`), pictures on GPT Image 2.5
 (`flare` for new drawings, `sunburst` for edits of an input picture). No default uses
 `gpt-6.2-sol`. Example override with fewer, better icons:
 
@@ -531,10 +623,11 @@ fallback `gpt-5.6-luna`), `deck-edit` on `gpt-6.1-terra` (mid), pictures on GPT 
 intents:
   template-from-reference:
     stages:
-      - { stage: card-read, provider: openai-text, model: gpt-6-luna, effort: low, params: { maxIcons: 6 } }
+      - { stage: card-read, provider: openai-text, model: gpt-6.1-terra, effort: high, params: { maxIcons: 6 } }
       - { stage: image-edit, provider: openai-image, model: gpt-image-2.5-sunburst, modes: [rebuild], params: { quality: medium } }
       - { stage: image-gen, provider: openai-image, model: gpt-image-2.5-flare, modes: [rebuild], params: { size: 1024x1024, quality: medium, background: transparent } }
       - { stage: vectorize, provider: local, model: vtracer, modes: [rebuild] }
+      - { stage: zones, provider: local, model: sharp, modes: [rebuild] }
       - { stage: template-build, provider: local, model: code }
 ```
 
@@ -610,7 +703,8 @@ unmodified Claude Code CLI, which the studio image installs:
 **`fake`** gives deterministic answers and never calls anything. All tests and CI use it.
 `options.responses.<schema name>` sets a fixed answer, `options.fail` makes calls fail and
 `options.cachedInputTokens` reports prompt cache hits. `card-read` has a fixed fake read (a
-title, a cost, the art window, rules text, two symbols).
+title, a cost, the art window, rules text, two symbols, one accent zone `#7a3b2e`, the colour
+of the fake frame's disc).
 Its agent runs a script registered by the stage (the template agent writes a minimal template
 and sample deck through the real tools and snaps once; `options.agentFiles` replaces files).
 Its pictures are real PNGs of the requested size: a black ring on a transparent canvas for
@@ -709,7 +803,9 @@ The studio separates the look of a card from the game it belongs to:
 
 - **Wygląd** (design): look only. A template from the template pipeline or the template
   editor: frame artwork, colour zones, named slots (layers that show a card field), icons. It
-  does not know any game.
+  does not know any game. The design generator names the slots by role (`title`, `subtitle`,
+  `body`, `flavour`, `cost`, `value`, `icon`, `icons`, `art`) and the zones by their accent
+  (`zones/<zone>.png`, colour `var(--<zone>)`), so a type maps fields to them by meaning.
 - **Gra** (game): `games/<game>/game.yaml`: a name, variables (e.g. `kolor` with its values
   and colours) and card types.
 - **Typ karty** (card type): one design plus a fixed set of fields, each mapped to a slot of
@@ -744,7 +840,7 @@ types:
     fields:
       - { id: nazwa, label: Nazwa, kind: text, slot: title, required: true, grow: x }
       - { id: numer, label: Numer, kind: number, slot: value, required: true }
-      - { id: efekt, label: Efekt, kind: richtext, slot: rules, grow: y }
+      - { id: efekt, label: Efekt, kind: richtext, slot: body, grow: y }
 ```
 
 | Key | Meaning |
@@ -961,9 +1057,10 @@ from a deck's view (`card-forge.osabosa.pl/studio/`):
        tail -n 5 /share/Container/stacks/ops/card-forge/data/studio/.ledger.jsonl
 
 5. Repeat step 3 unchanged. It is served from the cache: „z cache”, 0 $.
-6. Attach a photo of a card, „Zrób szablon z tej karty, 63x88”: `template-from-reference`
-   (trace), about 0.1-0.4 $ with `gpt-6.2-sol`. Check the debug previews against the photo,
-   accept, open the sample deck. „Przerysuj ramkę jako SVG” does the same in rebuild mode.
+6. Attach a photo of a card, „Zrób wygląd z tej karty, 63x88”: `template-from-reference`
+   (rebuild), at most ~0.125 $. The result shows the card big, the debug overlay, the colour
+   zones and the card in another colour; check the slots (roles) and zones, then „Zachowaj i
+   otwórz wygląd”. „…jak na zdjęciu” does the same in trace mode (the read only, private).
 
 If the API refuses a parameter (e.g. `background` for a model), drop it in `pipeline.yaml`
 with `null` (see „Image stages”) and repeat the step.

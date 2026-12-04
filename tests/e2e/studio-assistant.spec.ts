@@ -6,6 +6,9 @@
  *   assistant panel: question -> plan (intent, stages, estimate) -> run (SSE progress)
  *   -> diff + preview -> „Zachowaj” -> deck.yaml on disk -> „Cofnij”
  *
+ *   a design from a photo: big preview, slots by role, colour zones -> „Zachowaj i otwórz
+ *   wygląd” -> the template view -> „Użyj w grze” -> the games with the design chosen
+ *
  * Run with `scripts/export-docker.sh test:e2e tests/e2e/studio-assistant.spec.ts`.
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
@@ -13,6 +16,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import sharp from 'sharp';
 import { parse } from 'yaml';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -41,6 +45,14 @@ router: { provider: fake, model: fake-router, effort: low, fallback: null }
 intents:
   edit-cards: { stages: [{ stage: deck-edit, provider: fake, model: fake-model }] }
   add-cards: { stages: [{ stage: deck-edit, provider: fake, model: fake-model }] }
+  template-from-reference:
+    stages:
+      - { stage: card-read, provider: fake, model: fake-model, params: { maxIcons: 2 } }
+      - { stage: image-edit, provider: fake, model: fake-image, modes: [rebuild] }
+      - { stage: image-gen, provider: fake, model: fake-image, modes: [rebuild], params: { size: 1024x1024, quality: low, background: transparent } }
+      - { stage: vectorize, provider: local, model: vtracer, modes: [rebuild] }
+      - { stage: zones, provider: local, model: sharp, modes: [rebuild] }
+      - { stage: template-build, provider: local, model: code }
 `;
 
 let server: ChildProcess | undefined;
@@ -170,4 +182,57 @@ test('assistant: reject leaves the workspace unchanged', async ({ page }) => {
   await panel.getByRole('button', { name: 'Odrzuć' }).click();
   await expect(panel).toContainText('Odrzucono wynik');
   expect(readFileSync(DECK_FILE, 'utf8')).toBe(DECK);
+});
+
+test('assistant: a design from a photo shows its preview, slots and zones, and opens after „Zachowaj”', async ({ page }) => {
+  test.setTimeout(180_000);
+  page.on('dialog', (d) => void d.accept());
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  await page.goto(`${ORIGIN}/studio/login`);
+  await page.getByLabel('Hasło').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Zaloguj' }).click();
+  await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
+  const panel = page.locator('aside.assistant[data-view="decks"]');
+
+  // A card photo with a band in the accent colour of the fake read.
+  const photo = await sharp(
+    Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="630" height="880"><rect width="630" height="880" fill="#e8dcc0"/><rect y="350" width="630" height="180" fill="#7a3b2e"/></svg>'),
+  )
+    .png()
+    .toBuffer();
+  await panel.getByLabel('Załącz obraz').setInputFiles({ name: 'karta.png', mimeType: 'image/png', buffer: photo });
+  await expect(panel.locator('.attachments')).toContainText('karta');
+  await panel.getByLabel('Prośba do asystenta').fill('zrób szablon z tej karty 63x88');
+  await panel.getByRole('button', { name: 'Zaplanuj' }).click();
+  const plan = panel.locator('.plan-card');
+  await expect(plan.getByRole('heading')).toContainText('Wygląd karty ze zdjęcia');
+  await expect(plan.locator('.stages')).toContainText('Strefy koloru — local / sharp · bez kosztów');
+  await plan.getByRole('button', { name: 'Wykonaj' }).click();
+
+  const job = panel.locator('.job');
+  await expect(job.getByRole('heading', { name: 'Nowy wygląd: Karta testowa' })).toBeVisible({ timeout: 120_000 });
+  // The big preview of the card, the overlays (debug, zones, another colour).
+  await expect(job.locator('.design-preview img')).toBeVisible();
+  await expect(job.locator('.design-overlays figcaption')).toContainText(['Nakładka debug: wzor', 'Strefy koloru', 'W innym kolorze']);
+  // Slots by role, and the zone.
+  await expect(job.locator('.design-slots')).toContainText('title');
+  await expect(job.locator('.design-slots')).toContainText('tytuł');
+  await expect(job.locator('.design-slots')).toContainText('tekst zasad');
+  await expect(job.locator('.design-zones')).toContainText('accent #7a3b2e');
+  await expect(job).toContainText('Koszt: 0,00 $');
+  if (process.env.CF_E2E_SHOTS) await page.screenshot({ path: join(ROOT, 'out/e2e/studio-design.png'), fullPage: true });
+
+  // „Zachowaj i otwórz wygląd”: the files are saved and the design opens.
+  await job.getByRole('button', { name: 'Zachowaj i otwórz wygląd' }).click();
+  await expect(page).toHaveURL(/#\/template\/karta-testowa$/);
+  expect(parse(readFileSync(join(WORKSPACE, 'templates/karta-testowa/template.yaml'), 'utf8')).vars.accent).toBe('#7a3b2e');
+  const templatePanel = page.locator('aside.assistant[data-view="template"]');
+  await expect(templatePanel).toContainText('Zachowano wygląd „Karta testowa”');
+  await templatePanel.getByRole('link', { name: 'Użyj w grze' }).click();
+  await expect(page).toHaveURL(/#\/games\?design=karta-testowa$/);
+  await expect(page.getByRole('heading', { name: 'Gry' })).toBeVisible();
+  await expect(page.locator('.design-banner')).toContainText('Wybrany wygląd: karta-testowa');
+  expect(errors).toEqual([]);
 });

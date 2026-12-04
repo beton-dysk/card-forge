@@ -33,6 +33,7 @@ import { imagePromptStage } from './stages/image-prompt.ts';
 import { templateAgentStage } from './stages/template-agent.ts';
 import { templateBuildStage } from './stages/template-build.ts';
 import { vectorizeStage } from './stages/vectorize.ts';
+import { zonesStage } from './stages/zones.ts';
 import { ProviderError } from './types.ts';
 
 export interface PipelineOptions {
@@ -52,7 +53,7 @@ export interface PipelineOptions {
  * The stages this build knows. template-agent stays registered as an optional plugin (an agent
  * loop; no default intent uses it): point an intent at it in pipeline.yaml to use it.
  */
-export const STAGES = [deckEditStage, gameSetupStage, imagePromptStage, imageGenStage, imageEditStage, vectorizeStage, cardReadStage, templateBuildStage, templateAgentStage];
+export const STAGES = [deckEditStage, gameSetupStage, imagePromptStage, imageGenStage, imageEditStage, vectorizeStage, cardReadStage, zonesStage, templateBuildStage, templateAgentStage];
 
 export function createPipeline(ctx: StudioContext, opts: PipelineOptions = {}): { assistant: Assistant; runtime: PipelineRuntime } {
   const registry = opts.registry ?? createRegistry({ env: opts.env ?? process.env, tmpRoot: opts.tmpRoot }, STAGES);

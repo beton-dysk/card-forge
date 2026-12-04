@@ -4,7 +4,8 @@
  *
  * - `#/`: studio decks and „Nowa talia z szablonu”,
  * - `#/deck/<id>`: deck editor (deck-editor.ts),
- * - `#/templates`, `#/template/<id>`: templates and the template editor (template-editor.ts).
+ * - `#/templates`, `#/template/<id>`: templates and the template editor (template-editor.ts),
+ * - `#/games` (`?design=<id>`: a design to use in a game): games and their card types (games-view.ts).
  *
  * Without a session the login page is shown instead. UI strings are Polish (the users' language).
  */
@@ -17,6 +18,7 @@ import { installAssistantPanel, money } from './assistant-panel.ts';
 import { ID_RE, newDeckYaml, sampleCard } from './deck-doc.ts';
 import { deckView } from './deck-editor.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
+import { gamesView } from './games-view.ts';
 import { loadStudioLibrary } from './library.ts';
 import { templatesView, templateSelect, templateView } from './template-editor.ts';
 import type { ViewContext } from './view.ts';
@@ -101,7 +103,10 @@ function header(): HTMLElement {
   return h(
     'header',
     { class: 'top' },
-    h('nav', { class: 'crumbs' }, h('strong', {}, 'card-forge studio'), nav('#/', 'Talie', !route.startsWith('template')), nav('#/templates', 'Szablony', route.startsWith('template'))),
+    h('nav', { class: 'crumbs' }, h('strong', {}, 'card-forge studio'), nav('#/', 'Talie', !route.startsWith('template') && !route.startsWith('games')),
+      nav('#/templates', 'Szablony', route.startsWith('template')),
+      nav('#/games', 'Gry', route.startsWith('games')),
+    ),
     h('span', { class: 'grow' }),
     spend,
     undo,
@@ -230,7 +235,10 @@ async function render(): Promise<void> {
   const gen = ++generation;
   dirtyCheck = null;
   delete document.body.dataset.ready;
-  const route = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  // `#/games?design=x`: the query is not part of the route.
+  const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split('?');
+  const route = path.split('/').map(decodeURIComponent);
+  const params = new URLSearchParams(query);
   let view: HTMLElement;
   try {
     view =
@@ -240,7 +248,9 @@ async function render(): Promise<void> {
           ? await templatesView(ctx)
           : route[0] === 'template' && route[1]
             ? await templateView(route[1], ctx)
-            : await decksView();
+            : route[0] === 'games'
+              ? await gamesView(ctx, params.get('design') ?? undefined)
+              : await decksView();
   } catch (err) {
     console.error(err);
     view = h('main', { class: 'page' }, h('pre', { class: 'error' }, errorText(err)));

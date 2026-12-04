@@ -377,9 +377,27 @@ export interface StageOutput {
   /** Cards to render as previews. */
   previews?: { deck: string; template: string; cards: Record<string, unknown>[] }[];
   /** Previews the stage rendered itself (absolute PNG paths), e.g. of a template that is only in the job. */
-  snapshots?: { deck: string; card: string; file: string }[];
+  snapshots?: { deck: string; card: string; file: string; mode?: PreviewMode }[];
   /** Cost of a produced file (workspace path -> USD), shown next to the picture in the diff view. */
   fileCosts?: Record<string, number>;
+  /** A new design (template) the stage built: the result view shows it and links to it. */
+  design?: DesignSummary;
+}
+
+/** What a preview picture shows: the card (trim), its debug overlay, or the colour zones. */
+export type PreviewMode = 'trim' | 'debug' | 'zones';
+
+/** A design (look only) made by the design pipeline, as the result view shows it. */
+export interface DesignSummary {
+  /** Template id of the design. */
+  template: string;
+  /** Its sample deck. */
+  deck: string;
+  name: string;
+  /** Slots (layer id = field name), by role. */
+  slots: { id: string; role: string; kind: string; sample: string; grow?: 'x' | 'y' }[];
+  /** Recolourable zones (name = mask file name = CSS var). */
+  zones: { name: string; color: string; description: string; coverage: number }[];
 }
 
 export interface Stage {
