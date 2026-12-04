@@ -1,5 +1,11 @@
 # Keep repository metadata, secrets, build output and the private card library
-# (third-party scans and art) out of the image build context.
+# (third-party scans and art) out of the image build context. The image is pushed to
+# GHCR (public), so nothing private may enter it; runtime data stays in NAS bind mounts.
+.ssh
+build
+coverage
+__pycache__
+.venv
 .git
 .github
 .claude

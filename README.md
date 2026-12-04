@@ -17,8 +17,12 @@ Use `/lab:new-project <name> "<description>"` in Claude Code, or `lab new-projec
 | File | Purpose |
 |---|---|
 | `Dockerfile`, `index.html` | The app: replace them with the real service. `.dockerignore` keeps repository files out of the image. |
-| `docker-compose.yml` | Service definition with the standard labels; never add `ports:`. |
+| `docker-compose.yml` | Service definition with the standard labels; never add `ports:`. Pulls `ghcr.io/beton-dysk/card-forge:${IMAGE_TAG:-latest}` (`pull_policy: always`), no local build. |
 | `lab.toml`, `CLAUDE.md` | Agent tooling configuration and project rules. |
-| `.github/workflows/deploy.yml` | `main` → QNAP webhook (`/hooks/deploy-project`). Needs the `WEBHOOK_SECRET` secret. |
+| `.github/workflows/deploy.yml` | `main` → build and push the image to GHCR (`latest`, `sha-<short>`), then the QNAP webhook (`/hooks/deploy-project`) pulls it. Needs the `WEBHOOK_SECRET` secret. |
 | `.github/workflows/validate.yml` | PR check: homelab policies (`.github/lab/labcheck.py`) and `[test] cmd`. |
-| `.github/workflows/preview.yml` | Label a PR `preview` to deploy `<app>-pr<N>.osabosa.pl`; removed when the PR closes. |
+| `.github/workflows/preview.yml` | Label a PR `preview` to build `:pr-<N>` and deploy `<app>-pr<N>.osabosa.pl` (`IMAGE_TAG=pr-<N>`); removed when the PR closes. |
+
+## Image (GHCR)
+
+The NAS never builds: GitHub Actions pushes `ghcr.io/beton-dysk/card-forge` and the webhook only runs `docker compose pull` / `up`. The package must be **public** (or the NAS needs `docker login ghcr.io`). Check it under GitHub → beton-dysk → Packages → card-forge → Package settings → Change visibility. Never put private files (card scans/art, `.env`) into the build context; `.dockerignore` keeps them out.

@@ -10,6 +10,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  packages: write
 
 concurrency:
   group: preview-${{ github.event.pull_request.number }}
@@ -39,17 +40,46 @@ jobs:
             echo "hook=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Pack PREVIEW_* secrets (prefix stripped)
+      # The NAS never builds: push the PR image as ghcr.io/beton-dysk/card-forge:pr-<N>.
+      - uses: actions/checkout@v4
+        if: steps.decide.outputs.hook == 'deploy-preview'
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.decide.outputs.hook == 'deploy-preview'
+
+      - uses: docker/login-action@v3
+        if: steps.decide.outputs.hook == 'deploy-preview'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        if: steps.decide.outputs.hook == 'deploy-preview'
+        with:
+          context: .
+          push: true
+          tags: ghcr.io/beton-dysk/card-forge:pr-${{ github.event.pull_request.number }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.event.pull_request.head.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Pack PREVIEW_* secrets (prefix stripped) and IMAGE_TAG
         id: pack
         if: steps.decide.outputs.hook == 'deploy-preview'
         env:
           ALL_SECRETS: ${{ toJson(secrets) }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           python3 - <<'PY'
           import base64, json, os
           data = json.loads(os.environ["ALL_SECRETS"])
           prefix = "PREVIEW_"
           lines = [f"{k[len(prefix):]}={v}" for k, v in data.items() if k.startswith(prefix) and v is not None]
+          # docker-compose.yml pulls ghcr.io/beton-dysk/card-forge:${IMAGE_TAG:-latest}.
+          lines.append(f"IMAGE_TAG=pr-{os.environ['PR']}")
           b64 = base64.b64encode("\n".join(lines).encode()).decode()
           # Mask the encoded value too; GitHub only masks exact secret values.
           if b64:
@@ -70,7 +100,8 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           PAYLOAD=$(jq -n --arg name "$NAME" --arg ssh_url "$SSH_URL" --arg pr "$PR" --arg sha "$SHA" --arg env_b64 "$ENV_B64" \
-            '{repository: {name: $name, ssh_url: $ssh_url}, pull_request: {number: $pr, sha: $sha}, env_b64: $env_b64}')
+            --arg image_tag "pr-$PR" \
+            '{repository: {name: $name, ssh_url: $ssh_url}, pull_request: {number: $pr, sha: $sha}, image_tag: $image_tag, env_b64: $env_b64}')
           SIG="sha256=$(printf '%s' "$PAYLOAD" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $2}')"
           curl -fsS -X POST "https://webhook.osabosa.pl/hooks/$HOOK" \
             -H "Content-Type: application/json" \
