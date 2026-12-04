@@ -18,6 +18,8 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { clientAddress, COOKIE_NAME, COOKIE_PATH, LoginRateLimiter, passwordMatches, signSession, verifySession } from './auth.ts';
 import type { StudioConfig } from './config.ts';
 import { scanLibrary } from '../../src/node/library.ts';
+import { gameRoutes } from './games-api.ts';
+import { Games } from './games.ts';
 import { checkDir, checkPath, extensionOf, resolvePath, StudioError } from './paths.ts';
 import { publishDeck } from './publish.ts';
 import type { RenderPool } from './render.ts';
@@ -26,6 +28,8 @@ import type { Workspace, WorkspaceFile } from './workspace.ts';
 export interface StudioContext {
   config: StudioConfig;
   workspace: Workspace;
+  /** Games and card types (games/, derived templates, type decks); createStudioApp always sets it. */
+  games?: Games;
   /** Lazy Chromium render session (absent in tests). */
   render?: RenderPool;
   /** Current time, ms (tests override it). */
@@ -35,7 +39,7 @@ export interface StudioContext {
 /** Adds routes to the authenticated API router (/studio/api). */
 export type StudioPlugin = (api: Hono, ctx: StudioContext) => void;
 
-export interface StudioAppOptions extends Omit<StudioContext, 'now'> {
+export interface StudioAppOptions extends Omit<StudioContext, 'now' | 'games'> {
   now?: () => number;
   limiter?: LoginRateLimiter;
   plugins?: StudioPlugin[];
@@ -114,7 +118,7 @@ async function publishedFile(ctx: StudioContext, rel: string): Promise<{ data: B
   const dir = ctx.config.publishedDir;
   if (!dir) throw new StudioError(404, 'Publikowanie jest wyłączone.');
   // The published library has the gallery's layout (fonts/ too, never uploads/).
-  const checked = checkPath(rel, ['templates', 'decks', 'icons', 'fonts']);
+  const checked = checkPath(rel, ['templates', 'decks', 'icons', 'fonts', 'games']);
   const { abs } = await resolvePath(dir, checked);
   return { data: await readFile(abs), path: checked.path };
 }
@@ -154,7 +158,9 @@ export function uploadName(original: string): string {
 }
 
 export function createStudioApp(options: StudioAppOptions): Hono {
-  const ctx: StudioContext = { config: options.config, workspace: options.workspace, render: options.render, now: options.now ?? Date.now };
+  const now = options.now ?? Date.now;
+  const games = new Games({ workspace: options.workspace, repoRoot: options.config.repoRoot, publishedDir: options.config.publishedDir, now });
+  const ctx: StudioContext = { config: options.config, workspace: options.workspace, games, render: options.render, now };
   const { config, workspace } = ctx;
   const limiter = options.limiter ?? new LoginRateLimiter();
   const remote =
@@ -283,6 +289,10 @@ export function createStudioApp(options: StudioAppOptions): Hono {
 
   const api = new Hono();
 
+  /** A design or game changed: rebuild the card types built from it (best effort). */
+  const refreshGames = (path: string) =>
+    games.refreshAfter(path).catch((err: unknown) => console.warn(`studio: card types not rebuilt after ${path}: ${String(err)}`));
+
   api.get('/files', async (c) => {
     const dir = c.req.query('dir');
     const files = await workspace.list(dir ? [checkDir(dir)] : undefined);
@@ -298,10 +308,15 @@ export function createStudioApp(options: StudioAppOptions): Hono {
     const checked = checkPath(path);
     const data = Buffer.from(await c.req.arrayBuffer());
     const result = await workspace.write(checked.path, data);
+    await refreshGames(result.path);
     return json(200, result);
   });
 
-  api.delete('/files/*', async (c) => json(200, await workspace.remove(restOf(c, '/studio/api/files/'))));
+  api.delete('/files/*', async (c) => {
+    const result = await workspace.remove(restOf(c, '/studio/api/files/'));
+    await refreshGames(result.path);
+    return json(200, result);
+  });
 
   // Multipart upload: `file` plus `dir` (e.g. uploads or decks/<id>/art); never overwrites.
   api.post('/upload', uploadLimit, async (c) => {
@@ -322,6 +337,7 @@ export function createStudioApp(options: StudioAppOptions): Hono {
   api.get('/history', async () => json(200, { changes: await workspace.history() }));
   api.post('/undo', async () => {
     const undone = await workspace.undo();
+    if (undone) await refreshGames(undone.path);
     return undone ? json(200, { undone }) : json(409, { error: 'Nie ma nic do cofnięcia.' });
   });
 
@@ -351,6 +367,8 @@ export function createStudioApp(options: StudioAppOptions): Hono {
     );
     return bytes(result.png, 'image/png', { 'Cache-Control': 'no-store', 'X-CF-Problems': String(result.problems.length) });
   });
+
+  gameRoutes(api, games);
 
   for (const plugin of options.plugins ?? []) plugin(api, ctx);
 

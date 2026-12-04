@@ -44,6 +44,11 @@ export interface HistoryEntry {
   at: string;
 }
 
+export interface WriteOptions {
+  /** Snapshot the previous state into .history/ (default true). */
+  history?: boolean;
+}
+
 export interface WorkspaceLimits {
   maxTextBytes: number;
   maxUploadBytes: number;
@@ -139,8 +144,12 @@ export class Workspace {
     return (await this.read(path)).data.toString('utf8');
   }
 
-  /** Writes a file (creating directories), after snapshotting the previous version. */
-  async write(path: string, data: Buffer | string): Promise<{ path: string; action: ChangeAction }> {
+  /**
+   * Writes a file (creating directories), after snapshotting the previous version. Generated
+   * files (`history: false`, e.g. compiled card type templates) are not snapshotted: they are
+   * rebuilt from their sources, and „Cofnij” should undo the user's own changes.
+   */
+  async write(path: string, data: Buffer | string, opts: WriteOptions = {}): Promise<{ path: string; action: ChangeAction }> {
     const checked = checkPath(path);
     const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
     const limit = sizeLimit(checked.kind, this.limits);
@@ -151,7 +160,7 @@ export class Workspace {
       // Directories may have been created just now: check the whole path again.
       await resolvePath(this.root, checked, { allowMissing: true });
       const action: ChangeAction = exists ? 'update' : 'create';
-      await this.snapshot(checked.path, action, exists ? abs : null);
+      if (opts.history !== false) await this.snapshot(checked.path, action, exists ? abs : null);
       const tmp = join(dirname(abs), `.${checked.segments.at(-1)}.tmp-${process.pid}-${Date.now()}`);
       await writeFile(tmp, bytes);
       await rename(tmp, abs);
@@ -159,12 +168,12 @@ export class Workspace {
     });
   }
 
-  /** Deletes a file, after snapshotting it. */
-  async remove(path: string): Promise<{ path: string }> {
+  /** Deletes a file, after snapshotting it (`history: false`: generated files, no snapshot). */
+  async remove(path: string, opts: WriteOptions = {}): Promise<{ path: string }> {
     const checked = checkPath(path);
     return this.serial(async () => {
       const { abs } = await resolvePath(this.root, checked);
-      await this.snapshot(checked.path, 'delete', abs);
+      if (opts.history !== false) await this.snapshot(checked.path, 'delete', abs);
       await rm(abs);
       return { path: checked.path };
     });

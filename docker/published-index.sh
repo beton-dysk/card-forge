@@ -8,7 +8,7 @@
 # elsewhere and nginx serves it at /published/index.json (docker/nginx.conf).
 #
 # Index format: {"generated": <epoch>, "files": [{"path": "decks/x/deck.yaml", "size": 123,
-# "mtime": <epoch>}, ...]}. Only regular files under templates/, decks/, icons/ and fonts/
+# "mtime": <epoch>}, ...]}. Only regular files under templates/, decks/, icons/, fonts/ and games/
 # are listed; hidden files and directories are skipped. A missing or empty folder gives an
 # empty list.
 #
@@ -27,7 +27,7 @@ list_files() {
   [ -d "$root" ] || return 0
   cd "$root" || return 0
   set --
-  for top in templates decks icons fonts; do
+  for top in templates decks icons fonts games; do
     [ -d "$top" ] && set -- "$@" "$top"
   done
   [ $# -gt 0 ] || return 0

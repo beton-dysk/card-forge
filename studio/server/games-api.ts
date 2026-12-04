@@ -1,0 +1,103 @@
+/**
+ * Games API under /studio/api (session and the X-CF-Studio header are required by app.ts).
+ * See docs/studio.md, "Gry i typy kart".
+ *
+ * | Route | What it does |
+ * |---|---|
+ * | GET    /games | games with their types and card counts |
+ * | POST   /games | {id?, game \| text} -> creates games/<id>/game.yaml, compiles the types |
+ * | GET    /games/:game | the game, game.yaml text, problems, state of each type |
+ * | PUT    /games/:game | {game \| text, renames?, confirmRemove?} -> validates, migrates cards, compiles |
+ * | DELETE /games/:game | deletes the game, its derived templates and decks (undo brings them back) |
+ * | POST   /games/:game/compile | {types?} -> rebuilds derived templates, creates missing decks |
+ * | POST   /games/:game/publish | publishes every type's deck (refused for private games, traced designs) |
+ * | GET    /games/:game/types/:type/cards | the type's cards with problems per card |
+ * | POST   /games/:game/types/:type/cards | {id?, values, count?, after?} -> adds a card |
+ * | PUT    /games/:game/types/:type/cards/:card | {values, id?, count?} -> changes a card (null removes a value) |
+ * | DELETE /games/:game/types/:type/cards/:card | deletes a card |
+ * | POST   /games/:game/types/:type/cards/:card/duplicate | copies a card |
+ * | GET    /games/:game/types/:type/export | where to see and export the type's cards |
+ * | GET    /designs | designs (templates that are not derived) with their slots, zones and vars |
+ */
+import type { Context, Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import type { Games } from './games.ts';
+import { StudioError } from './paths.ts';
+
+const noStore = { 'Cache-Control': 'no-store' };
+
+async function body(c: Context): Promise<Record<string, unknown>> {
+  const b = (await c.req.json().catch(() => null)) as unknown;
+  if (b === null || typeof b !== 'object' || Array.isArray(b)) throw new StudioError(400, 'Niepoprawne dane żądania.');
+  return b as Record<string, unknown>;
+}
+
+export function gameRoutes(api: Hono, games: Games): void {
+  const tooLarge = (c: Context) => c.json({ error: 'Za duże żądanie.' }, 413);
+  const gameBody = bodyLimit({ maxSize: 512 * 1024, onError: tooLarge });
+  const cardBody = bodyLimit({ maxSize: 128 * 1024, onError: tooLarge });
+  const json = (c: Context, data: unknown, status: 200 | 201 = 200) => c.json(data, status, noStore);
+
+  api.get('/designs', async (c) => json(c, { designs: await games.designs() }));
+
+  api.get('/games', async (c) => json(c, { games: await games.list() }));
+
+  api.post('/games', gameBody, async (c) => {
+    const b = await body(c);
+    const id = b.id === undefined || b.id === null || b.id === '' ? undefined : String(b.id);
+    return json(c, await games.create({ id, game: b.game, text: typeof b.text === 'string' ? b.text : undefined }), 201);
+  });
+
+  api.get('/games/:game', async (c) => json(c, await games.get(c.req.param('game'))));
+
+  api.put('/games/:game', gameBody, async (c) => {
+    const b = await body(c);
+    const renames = b.renames === undefined ? undefined : renamesOf(b.renames);
+    return json(c, await games.update(c.req.param('game'), { game: b.game, text: typeof b.text === 'string' ? b.text : undefined, renames, confirmRemove: b.confirmRemove === true }));
+  });
+
+  api.delete('/games/:game', async (c) => json(c, await games.remove(c.req.param('game'))));
+
+  api.post('/games/:game/compile', cardBody, async (c) => {
+    const b = await body(c).catch(() => ({}) as Record<string, unknown>);
+    const only = Array.isArray(b.types) ? b.types.filter((t): t is string => typeof t === 'string') : undefined;
+    return json(c, { types: await games.compile(c.req.param('game'), only) });
+  });
+
+  api.post('/games/:game/publish', async (c) => json(c, await games.publish(c.req.param('game'))));
+
+  api.get('/games/:game/types/:type/cards', async (c) => json(c, await games.cards(c.req.param('game'), c.req.param('type'))));
+
+  api.post('/games/:game/types/:type/cards', cardBody, async (c) => {
+    const b = await body(c);
+    return json(c, await games.addCard(c.req.param('game'), c.req.param('type'), { id: b.id, values: b.values, count: b.count, after: b.after }), 201);
+  });
+
+  api.put('/games/:game/types/:type/cards/:card', cardBody, async (c) => {
+    const b = await body(c);
+    return json(c, await games.updateCard(c.req.param('game'), c.req.param('type'), c.req.param('card'), { id: b.id, values: b.values, count: b.count }));
+  });
+
+  api.delete('/games/:game/types/:type/cards/:card', async (c) => json(c, await games.deleteCard(c.req.param('game'), c.req.param('type'), c.req.param('card'))));
+
+  api.post('/games/:game/types/:type/cards/:card/duplicate', async (c) =>
+    json(c, await games.duplicateCard(c.req.param('game'), c.req.param('type'), c.req.param('card')), 201),
+  );
+
+  api.get('/games/:game/types/:type/export', async (c) => json(c, await games.exportLinks(c.req.param('game'), c.req.param('type'))));
+}
+
+function renamesOf(v: unknown): Record<string, Record<string, string>> {
+  const bad = () => new StudioError(400, 'renames: podaj {typ: {stare pole: nowe pole}}.');
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad();
+  const out: Record<string, Record<string, string>> = {};
+  for (const [type, map] of Object.entries(v)) {
+    if (map === null || typeof map !== 'object' || Array.isArray(map)) throw bad();
+    out[type] = {};
+    for (const [from, to] of Object.entries(map)) {
+      if (typeof to !== 'string') throw bad();
+      out[type][from] = to;
+    }
+  }
+  return out;
+}

@@ -1,0 +1,564 @@
+/**
+ * Card types compiled from designs (docs/studio.md, "Gry i typy kart"). Pure functions, no
+ * file access:
+ *
+ * - designSlots / designZones: what a design (a template) offers a card type: its slots
+ *   (layers that show a card field) and its colour zones and vars;
+ * - checkTypeAgainstDesign: a type's fields map to existing slots of the right kind, its
+ *   colorBy names a zone or var of the design;
+ * - compileType: the derived template `templates/<game>-<type>/template.yaml`, the design's
+ *   layers with the field names rebound to the type's fields;
+ * - checkTypeCard: a card's values against the type's fields (Polish messages).
+ *
+ * Assets of the design are referenced, not copied: image sources, zone masks, local fonts and
+ * the reference picture become `/templates/<design>/...` (library-root paths), so new artwork in
+ * the design shows on every card at once. Only the design's own icons are copied into
+ * `templates/<game>-<type>/icons/`, because the engine loads template icons from the template's
+ * directory.
+ */
+import type { LoadedTemplate } from '../../src/loader.ts';
+import {
+  srcPlaceholders,
+  SRC_PLACEHOLDER_RE,
+  type Box,
+  type GameDef,
+  type GameField,
+  type GameFieldKind,
+  type GameType,
+  type Layer,
+  type LayerType,
+} from '../../src/schema.ts';
+
+/** Bumped when compiled output changes, so every derived template is rebuilt once. */
+export const COMPILER_VERSION = 1;
+
+/** First line of every derived template; marks it as generated (never offered as a design). */
+export const GENERATED_MARK = '# card-forge: generated card type';
+
+/** Field kinds a slot accepts, by layer type (`icon` part: the icon of a badge). */
+export const SLOT_ACCEPTS: Record<LayerType | 'badge-icon', readonly GameFieldKind[]> = {
+  text: ['text', 'number', 'value', 'choice'],
+  richtext: ['richtext', 'text', 'number', 'value'],
+  badge: ['number', 'value', 'text', 'choice'],
+  'badge-icon': ['icons', 'choice'],
+  icon: ['icons', 'choice'],
+  row: ['icons'],
+  art: ['art'],
+  image: ['choice', 'value', 'number'],
+};
+
+export const KIND_LABELS: Record<GameFieldKind, string> = {
+  text: 'tekst',
+  richtext: 'tekst z formatowaniem',
+  number: 'liczba',
+  value: 'wartość',
+  icons: 'ikony',
+  art: 'ilustracja',
+  choice: 'wybór',
+};
+
+export interface DesignSlot {
+  /** Slot id for `field.slot`: the layer id, `<layer>:icon` for a badge's icon. */
+  slot: string;
+  layer: string;
+  type: LayerType;
+  /** The design's own field name in this slot. */
+  field: string;
+  box: Box;
+  /** The slot is optional in the design (`when` or `optional`). */
+  optional: boolean;
+  accepts: readonly GameFieldKind[];
+  /** The slot's element can grow with its content (text, richtext, badge). */
+  canGrow: boolean;
+}
+
+export interface DesignZone {
+  /** Name for `colorBy`: the mask file name without its extension. */
+  name: string;
+  layer: string;
+  mask: string;
+  color: string;
+}
+
+/** The field a layer shows (its main field), or undefined for decoration. */
+function mainField(layer: Layer): string | undefined {
+  switch (layer.type) {
+    case 'text':
+    case 'richtext':
+    case 'art':
+    case 'row':
+    case 'badge':
+      return layer.field;
+    case 'icon':
+      return layer.field;
+    case 'image': {
+      const p = srcPlaceholders(layer.src);
+      return p.length === 1 ? p[0] : undefined;
+    }
+  }
+}
+
+/** Every design field a layer uses (main field, badge icon field, image placeholders), not `when`. */
+function layerFields(layer: Layer): string[] {
+  const out: string[] = [];
+  const main = mainField(layer);
+  if (main !== undefined) out.push(main);
+  if (layer.type === 'badge' && layer.iconField) out.push(layer.iconField);
+  if (layer.type === 'image') for (const p of srcPlaceholders(layer.src)) if (!out.includes(p)) out.push(p);
+  return out;
+}
+
+export function designSlots(design: Pick<LoadedTemplate, 'layers'>): DesignSlot[] {
+  const out: DesignSlot[] = [];
+  for (const layer of design.layers) {
+    const field = mainField(layer);
+    const optional = layer.optional || layer.when !== undefined;
+    const canGrow = layer.type === 'text' || layer.type === 'richtext' || layer.type === 'badge';
+    if (field !== undefined) out.push({ slot: layer.id, layer: layer.id, type: layer.type, field, box: layer.box, optional, accepts: SLOT_ACCEPTS[layer.type], canGrow });
+    if (layer.type === 'badge' && layer.iconField) {
+      out.push({ slot: `${layer.id}:icon`, layer: layer.id, type: layer.type, field: layer.iconField, box: layer.box, optional, accepts: SLOT_ACCEPTS['badge-icon'], canGrow: false });
+    }
+  }
+  return out;
+}
+
+const stem = (path: string) => {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(0, dot) : name;
+};
+
+export function designZones(design: Pick<LoadedTemplate, 'layers'>): DesignZone[] {
+  const out: DesignZone[] = [];
+  for (const layer of design.layers) {
+    if (layer.type !== 'image') continue;
+    for (const zone of layer.zones) out.push({ name: stem(zone.mask), layer: layer.id, mask: zone.mask, color: zone.color });
+  }
+  return out;
+}
+
+/** The CSS var name a `var(--x)` colour refers to, or undefined. */
+const varOf = (color: string) => /^var\(--([A-Za-z][A-Za-z0-9_-]*)\)$/.exec(color.trim())?.[1];
+
+export interface DesignLike {
+  id: string;
+  /** template.yaml as parsed YAML (what the design author wrote). */
+  raw: Record<string, unknown>;
+  /** The design loaded and validated by the engine. */
+  loaded: Pick<LoadedTemplate, 'layers' | 'def'>;
+}
+
+/** Problems of a type against its design, in Polish (empty: the type fits the design). */
+export function checkTypeAgainstDesign(type: GameType, design: DesignLike): string[] {
+  const problems: string[] = [];
+  const slots = designSlots(design.loaded);
+  const layerIds = design.loaded.layers.map((l) => l.id);
+  type.fields.forEach((f, i) => {
+    if (f.slot === undefined) return;
+    const slot = slots.find((s) => s.slot === f.slot);
+    if (!slot) {
+      const known = slots.map((s) => s.slot);
+      problems.push(`fields[${i}] (${f.id}): wygląd „${design.id}” nie ma miejsca „${f.slot}” (miejsca: ${known.join(', ') || 'brak'})`);
+      return;
+    }
+    if (!slot.accepts.includes(f.kind)) {
+      problems.push(`fields[${i}] (${f.id}): miejsce „${f.slot}” (${slot.type}) nie przyjmie pola typu „${KIND_LABELS[f.kind]}” (przyjmuje: ${slot.accepts.map((k) => KIND_LABELS[k]).join(', ')})`);
+    }
+    if (f.grow !== undefined && f.grow !== 'none' && !slot.canGrow) {
+      problems.push(`fields[${i}] (${f.id}): element „${slot.layer}” (${slot.type}) nie może rosnąć z treścią`);
+    }
+    if (f.plate !== undefined && f.plate !== 'none' && !layerIds.includes(f.plate)) {
+      problems.push(`fields[${i}] (${f.id}): wygląd nie ma warstwy „${f.plate}” (plate)`);
+    }
+  });
+  // A badge whose icon comes from a field needs that field too.
+  for (const s of slots) {
+    if (!s.slot.endsWith(':icon')) continue;
+    const valueBound = type.fields.some((f) => f.slot === s.layer);
+    const iconBound = type.fields.some((f) => f.slot === s.slot);
+    if (valueBound && !iconBound) problems.push(`miejsce „${s.layer}” pokazuje wartość na ikonie z pola; przypisz też pole ikony do „${s.slot}”`);
+  }
+  const vars = design.loaded.def.vars;
+  const zones = designZones(design.loaded);
+  for (const target of Object.keys(type.colorBy)) {
+    if (!Object.hasOwn(vars, target) && !zones.some((z) => z.name === target)) {
+      const known = [...zones.map((z) => `strefa ${z.name}`), ...Object.keys(vars).map((v) => `zmienna ${v}`)];
+      problems.push(`colorBy.${target}: wygląd „${design.id}” nie ma takiej strefy ani zmiennej (${known.join(', ') || 'brak'})`);
+    }
+  }
+  return problems;
+}
+
+/* ------------------------------------------------------------------ compile */
+
+type RawLayer = Record<string, unknown> & { box?: number[]; when?: string; follow?: { layer?: string; edges?: string[] } };
+
+const isAbsolute = (p: string) => p.startsWith('/') || /^[a-z][a-z0-9+.-]*:/i.test(p);
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** Default largest size of a growing box: up to the safe area of the card (never smaller than the box). */
+export function defaultGrowMax(box: Box, axis: 'x' | 'y' | 'both', size: { width: number; height: number }, safe: number): number | [number, number] {
+  const w = round1(Math.max(box[2], size.width - 2 * safe));
+  const h = round1(Math.max(box[3], size.height - 2 * safe));
+  return axis === 'x' ? w : axis === 'y' ? h : [w, h];
+}
+
+const contains = (outer: Box, inner: Box, tolerance = 0.5) =>
+  outer[0] <= inner[0] + tolerance &&
+  outer[1] <= inner[1] + tolerance &&
+  outer[0] + outer[2] >= inner[0] + inner[2] - tolerance &&
+  outer[1] + outer[3] >= inner[1] + inner[3] - tolerance;
+
+export interface CompiledType {
+  /** The derived template (written as YAML under the generated header). */
+  template: Record<string, unknown>;
+  /** Non-blocking notes in Polish (e.g. a value var the design does not declare). */
+  warnings: string[];
+  /** Design layers left out because the type has no field for them. */
+  dropped: string[];
+}
+
+/**
+ * The derived template of a card type. The caller checks the type first
+ * (checkTypeAgainstDesign); a slot that does not exist is ignored here.
+ */
+export function compileType(gameId: string, game: GameDef, type: GameType, design: DesignLike): CompiledType {
+  const loaded = design.loaded;
+  const raw = structuredClone(design.raw);
+  const rawLayers = (Array.isArray(raw.layers) ? raw.layers : []) as RawLayer[];
+  const layers = loaded.layers;
+  const ids = layers.map((l) => l.id);
+  const warnings: string[] = [];
+  const size = loaded.def.size;
+  const cardArea = size.width * size.height;
+
+  // Slot bindings: layer index -> the type's fields in it (main field, badge icon).
+  const bound = new Map<number, { field: GameField; icon: boolean }[]>();
+  const rename = new Map<string, string>();
+  for (const field of type.fields) {
+    if (field.slot === undefined) continue;
+    const [layerId, part] = field.slot.split(':');
+    const i = ids.indexOf(layerId!);
+    if (i < 0) continue;
+    const layer = layers[i]!;
+    const designField = part === 'icon' ? (layer.type === 'badge' ? layer.iconField : undefined) : mainField(layer);
+    if (designField === undefined) continue;
+    bound.set(i, [...(bound.get(i) ?? []), { field, icon: part === 'icon' }]);
+    if (!rename.has(designField)) rename.set(designField, field.id);
+  }
+  /** The type field that drives a layer's visibility (its main bound field). */
+  const ownField = (i: number) => bound.get(i)?.find((b) => !b.icon)?.field ?? bound.get(i)?.[0]?.field;
+
+  // Which layers stay: a layer whose design field has no type field is left out.
+  // (Every field bound to a slot is in `rename`, so "unmapped" means: no type field anywhere.)
+  const drop = new Set<number>();
+  layers.forEach((layer, i) => {
+    if (layerFields(layer).some((f) => !rename.has(f))) drop.add(i);
+    // Shown only with a design field the type does not have.
+    if (layer.when !== undefined && !rename.has(layer.when)) drop.add(i);
+  });
+
+  /** Decoration layer drawn under slot `i` that contains only that slot: its plate. */
+  const findPlate = (i: number): number | undefined => {
+    const box = layers[i]!.box;
+    let best: number | undefined;
+    let bestArea = Infinity;
+    for (let j = 0; j < i; j++) {
+      const l = layers[j]!;
+      if (layerFields(l).length || drop.has(j)) continue;
+      const area = l.box[2] * l.box[3];
+      if (area >= cardArea * 0.5 || !contains(l.box, box)) continue;
+      const others = layers.some((o, k) => k !== i && k !== j && layerFields(o).length > 0 && !drop.has(k) && contains(l.box, o.box));
+      if (others) continue;
+      if (area < bestArea) {
+        best = j;
+        bestArea = area;
+      }
+    }
+    return best;
+  };
+  const plateOf = (i: number, field: GameField | undefined): number | undefined => {
+    if (field?.plate === 'none') return undefined;
+    if (field?.plate !== undefined) {
+      const j = ids.indexOf(field.plate);
+      return j >= 0 ? j : undefined;
+    }
+    return findPlate(i);
+  };
+
+  // Plates of left-out slots go too ("an element may be missing").
+  for (const i of [...drop]) {
+    const p = findPlate(i);
+    if (p !== undefined) drop.add(p);
+  }
+  // Followers of left-out layers go with them.
+  for (let changed = true; changed; ) {
+    changed = false;
+    layers.forEach((l, i) => {
+      if (drop.has(i) || !l.follow) return;
+      const leader = ids.indexOf(l.follow.layer);
+      if (leader >= 0 && drop.has(leader)) {
+        drop.add(i);
+        changed = true;
+      }
+    });
+  }
+
+  const renamed = (name: string) => rename.get(name) ?? name;
+
+  // Rebind fields, `when`, grow and plates.
+  layers.forEach((layer, i) => {
+    if (drop.has(i)) return;
+    const r = rawLayers[i]!;
+    const bindings = bound.get(i) ?? [];
+    for (const b of bindings) {
+      if (b.icon) r.iconField = b.field.id;
+      else if (layer.type === 'image') {
+        const from = mainField(layer)!;
+        r.src = String(r.src).replace(SRC_PLACEHOLDER_RE, (m, name: string) => (name === from ? `{${b.field.id}}` : m));
+      } else r.field = b.field.id;
+    }
+    // Fields this layer shares with a slot elsewhere (e.g. a shadow of the title).
+    if (!bindings.some((b) => !b.icon) && typeof r.field === 'string' && layer.type !== 'image') r.field = renamed(r.field);
+    if (!bindings.some((b) => b.icon) && typeof r.iconField === 'string') r.iconField = renamed(r.iconField);
+    if (layer.type === 'image' && typeof r.src === 'string') {
+      r.src = r.src.replace(SRC_PLACEHOLDER_RE, (m, name: string) => (rename.has(name) ? `{${rename.get(name)}}` : m));
+    }
+    if (typeof r.when === 'string') r.when = renamed(r.when);
+
+    const field = ownField(i);
+    if (!field) return;
+    if (field.required) {
+      if (r.when === field.id) delete r.when;
+      delete r.optional;
+    } else if (r.when === undefined) {
+      r.when = field.id;
+    }
+    if (field.grow !== undefined && (layer.type === 'text' || layer.type === 'richtext' || layer.type === 'badge')) {
+      if (field.grow === 'none') delete r.grow;
+      else {
+        const old = (r.grow ?? {}) as Record<string, unknown>;
+        r.grow = { ...old, axis: field.grow, max: field.max ?? defaultGrowMax(layer.box, field.grow, size, loaded.def.safe) };
+      }
+    }
+    const growing = (layer.type === 'text' || layer.type === 'richtext' || layer.type === 'badge') && r.grow !== undefined;
+    const plate = plateOf(i, field);
+    if (plate === undefined || drop.has(plate)) return;
+    const p = rawLayers[plate]!;
+    if (growing && p.follow === undefined) {
+      const axis = (r.grow as { axis?: string }).axis ?? 'x';
+      const edges = axis === 'x' ? ['left', 'right'] : axis === 'y' ? ['top', 'bottom'] : ['left', 'right', 'top', 'bottom'];
+      p.follow = { layer: layer.id, edges };
+    }
+    if (!field.required && p.when === undefined) p.when = field.id;
+  });
+
+  // Decoration that follows an optional slot hides with it.
+  layers.forEach((layer, i) => {
+    if (drop.has(i) || !layer.follow) return;
+    const r = rawLayers[i]!;
+    const leader = ids.indexOf(layer.follow.layer);
+    const field = leader >= 0 ? ownField(leader) : undefined;
+    if (field && !field.required && r.when === undefined && layerFields(layer).length === 0) r.when = field.id;
+  });
+
+  // Layer ids that were implicit (`<type>-<index>`) change with the index: make them explicit.
+  layers.forEach((layer, i) => {
+    if (!drop.has(i) && rawLayers[i]!.id === undefined) rawLayers[i]!.id = layer.id;
+  });
+
+  // Assets stay in the design: library-root paths.
+  const abs = (p: unknown) => (typeof p === 'string' && !isAbsolute(p) ? `/templates/${design.id}/${p}` : p);
+  const kept = rawLayers.filter((_, i) => !drop.has(i));
+  for (const r of kept) {
+    if (r.type !== 'image') continue;
+    r.src = abs(r.src);
+    if (Array.isArray(r.zones)) for (const z of r.zones as Record<string, unknown>[]) z.mask = abs(z.mask);
+  }
+  if (Array.isArray(raw.fonts)) for (const f of raw.fonts as Record<string, unknown>[]) if (f.src !== undefined) f.src = abs(f.src);
+  if (typeof raw.reference === 'string') raw.reference = abs(raw.reference);
+  else if (raw.reference && typeof raw.reference === 'object') (raw.reference as Record<string, unknown>).src = abs((raw.reference as Record<string, unknown>).src);
+
+  // Vars and presets: the design's own presets follow the renames; choice fields get the game's values.
+  const vars: Record<string, string> = Object.fromEntries(Object.entries((raw.vars ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
+  const varsBy: Record<string, Record<string, Record<string, string>>> = {};
+  for (const [field, presets] of Object.entries((raw.varsBy ?? {}) as Record<string, Record<string, Record<string, unknown>>>)) {
+    if (!rename.has(field)) continue;
+    varsBy[rename.get(field)!] = Object.fromEntries(
+      Object.entries(presets).map(([value, set]) => [value, Object.fromEntries(Object.entries(set).map(([k, v]) => [k, String(v)]))]),
+    );
+  }
+  const undeclared = new Set<string>();
+  for (const field of type.fields) {
+    if (field.kind !== 'choice' || field.variable === undefined) continue;
+    const variable = game.variables[field.variable];
+    if (!variable) continue;
+    const presets = (varsBy[field.id] ??= {});
+    for (const [key, value] of Object.entries(variable.values)) {
+      const set = (presets[key] ??= {});
+      for (const [name, v] of Object.entries(value)) {
+        if (name === 'label' || name === 'color' || v === undefined) continue;
+        if (Object.hasOwn(vars, name)) set[name] = String(v);
+        else undeclared.add(name);
+      }
+    }
+  }
+  for (const name of undeclared) warnings.push(`wygląd „${design.id}” nie ma zmiennej „${name}”; ta wartość zmiennej gry nic nie zmienia`);
+
+  // colorBy: a design var, or a zone (its colour becomes a var of the same name).
+  const zones = designZones(loaded);
+  for (const [target, variableId] of Object.entries(type.colorBy)) {
+    const variable = game.variables[variableId];
+    const field = type.fields.find((f) => f.kind === 'choice' && f.variable === variableId);
+    if (!variable || !field) continue;
+    let cssVar: string | undefined;
+    if (Object.hasOwn(vars, target)) cssVar = target;
+    else {
+      const zone = zones.find((z) => z.name === target);
+      if (!zone) continue;
+      const li = ids.indexOf(zone.layer);
+      if (drop.has(li)) continue;
+      const own = varOf(zone.color);
+      if (own !== undefined && Object.hasOwn(vars, own)) cssVar = own;
+      else {
+        cssVar = target;
+        vars[cssVar] = own === undefined ? zone.color : '#888888';
+        for (const z of (rawLayers[li]!.zones ?? []) as Record<string, unknown>[]) {
+          if (typeof z.mask === 'string' && stem(z.mask) === target) z.color = `var(--${cssVar})`;
+        }
+      }
+    }
+    const presets = (varsBy[field.id] ??= {});
+    for (const [key, value] of Object.entries(variable.values)) {
+      if (value.color !== undefined) (presets[key] ??= {})[cssVar] = value.color;
+    }
+  }
+
+  const template: Record<string, unknown> = {
+    name: `${game.name}: ${type.name}`,
+    description: `Typ karty „${type.name}” gry „${game.name}” (games/${gameId}/game.yaml) na wyglądzie „${design.id}”.`,
+  };
+  for (const key of ['size', 'bleed', 'safe', 'radius', 'fonts', 'styles']) if (raw[key] !== undefined) template[key] = raw[key];
+  if (Object.keys(vars).length) template.vars = vars;
+  if (Object.keys(varsBy).length) template.varsBy = varsBy;
+  template.layers = kept;
+  if (raw.reference !== undefined) template.reference = raw.reference;
+
+  const dropped = layers.filter((_, i) => drop.has(i)).map((l) => l.id);
+  return { template, warnings, dropped };
+}
+
+/* ------------------------------------------------------------------ cards */
+
+/** Lowercase ASCII slug of a name (Polish letters folded): „Żółty kabel” -> zolty-kabel. May start with a digit. */
+export function slug(raw: string, max = 32): string {
+  return raw
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/ł/g, 'l')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, max)
+    .replace(/-+$/, '');
+}
+
+/**
+ * A readable id base for a new card of a type: the first text value („Nożyce” -> nozyce),
+ * else the numbers and choices („kabel-5-czerwony”); always starts with a letter.
+ */
+export function cardIdBase(type: GameType, card: Record<string, unknown>): string {
+  const text = type.fields.find((f) => (f.kind === 'text' || f.kind === 'value') && typeof card[f.id] === 'string' && slug(String(card[f.id])));
+  const parts = text
+    ? [slug(String(card[text.id]), 30)]
+    : type.fields
+        .filter((f) => (f.kind === 'number' || f.kind === 'choice') && (typeof card[f.id] === 'number' || typeof card[f.id] === 'string'))
+        .slice(0, 2)
+        .map((f) => slug(String(card[f.id]), 16))
+        .filter(Boolean);
+  const base = parts.join('-');
+  if (!base) return type.id;
+  return /^[a-z]/.test(base) ? base : `${type.id}-${base}`;
+}
+
+const ICON_RE = /^[a-z][a-z0-9_-]*$/;
+const RESERVED = new Set(['id', 'count', 'vars', 'back']);
+
+const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+
+export interface TypeCardCheck {
+  /** The values with numbers normalised (numeric text in number fields becomes a number). */
+  card: Record<string, unknown>;
+  /** Wrong values and unknown fields (Polish): the card is refused. */
+  problems: string[];
+  /** Required fields without a value (Polish): shown, the card is kept. */
+  missing: string[];
+}
+
+/** Checks a card's values against its type. `null`/empty values mean "no value". */
+export function checkTypeCard(game: GameDef, type: GameType, card: Record<string, unknown>): TypeCardCheck {
+  const out: Record<string, unknown> = {};
+  const problems: string[] = [];
+  const missing: string[] = [];
+  const fields = new Map(type.fields.map((f) => [f.id, f]));
+  for (const [key, value] of Object.entries(card)) {
+    if (RESERVED.has(key)) {
+      out[key] = value;
+      continue;
+    }
+    const f = fields.get(key);
+    if (!f) {
+      problems.push(`nieznane pole „${key}” (pola typu „${type.name}”: ${type.fields.map((x) => x.id).join(', ')})`);
+      continue;
+    }
+    if (isEmpty(value)) continue;
+    const bad = (message: string) => problems.push(`${f.label} (${f.id}): ${message}`);
+    switch (f.kind) {
+      case 'text':
+      case 'richtext':
+      case 'value':
+        if (typeof value !== 'string' && typeof value !== 'number') bad('musi być tekstem');
+        else out[key] = value;
+        break;
+      case 'number': {
+        const n = typeof value === 'number' ? value : typeof value === 'string' && /^\s*-?\d+(?:[.,]\d+)?\s*$/.test(value) ? Number(value.replace(',', '.')) : NaN;
+        if (!Number.isFinite(n)) bad('musi być liczbą');
+        else if (f.range && (n < f.range[0] || n > f.range[1])) bad(`musi być od ${f.range[0]} do ${f.range[1]}`);
+        else out[key] = n;
+        break;
+      }
+      case 'choice': {
+        const keys = Object.keys(game.variables[f.variable!]?.values ?? {});
+        if (typeof value !== 'string' || !keys.includes(value)) bad(`wybierz jedną z wartości: ${keys.join(', ')}`);
+        else out[key] = value;
+        break;
+      }
+      case 'icons': {
+        const list = Array.isArray(value) ? value : [value];
+        if (list.some((v) => typeof v !== 'string' || !ICON_RE.test(v.split('|')[0]!))) bad('podaj nazwy ikon (małe litery, cyfry, _ lub -)');
+        else out[key] = value;
+        break;
+      }
+      case 'art':
+        if (typeof value !== 'string') bad('podaj ścieżkę obrazu');
+        else out[key] = value;
+        break;
+    }
+  }
+  for (const f of type.fields) if (f.required && isEmpty(out[f.id])) missing.push(`${f.label} (${f.id}): brak wartości`);
+  return { card: out, problems, missing };
+}
+
+/** A starting card of a type: the first value of every choice, the start of each number range, placeholder texts for required fields. */
+export function sampleTypeCard(game: GameDef, type: GameType, id: string): Record<string, unknown> {
+  const card: Record<string, unknown> = { id };
+  for (const f of type.fields) {
+    if (f.kind === 'choice') {
+      const first = Object.keys(game.variables[f.variable!]?.values ?? {})[0];
+      if (first !== undefined) card[f.id] = first;
+    } else if (f.kind === 'number') card[f.id] = f.range?.[0] ?? 1;
+    else if ((f.kind === 'text' || f.kind === 'richtext' || f.kind === 'value') && f.required) card[f.id] = f.label;
+  }
+  return card;
+}

@@ -145,6 +145,9 @@ ${CF_STUDIO_DIR}/
   decks/<id>/deck.yaml, art/...
   decks/<id>/style/           style reference (reference.png, style.yaml); never published
   icons/<name>.svg            shared icons
+  games/<game>/game.yaml      a game: variables and card types (see „Gry i typy kart”)
+  templates/<game>-<type>/    derived template of a card type (generated; never edit it)
+  decks/<game>-<type>/        the cards of a card type (deck.yaml, _removed.yaml)
   uploads/                    reference pictures; always private, never published or indexed
   .history/<stamp>/           snapshots for undo (change.json + previous content)
 ```
@@ -218,6 +221,7 @@ Plans live 30 minutes in memory, finished jobs one hour. One job runs at a time.
 | `icons` | icons, vectorised | `image-prompt` → `image-gen` → `vectorize` |
 | `template-from-reference` | a template from a photo or scan of a card | `card-read` → `image-edit` → `image-gen` → `vectorize` → `template-build` (mode `rebuild`); `card-read` → `template-build` (mode `trace`) |
 | `frame-from-description` | a new frame from a description | `image-prompt` → `image-gen` (frame) → `card-read` → `image-gen` (icons) → `vectorize` → `template-build` |
+| `game-setup` | a game described in words → a draft of `games/<id>/game.yaml` | `game-setup` (one call, `gpt-6.1-terra`, effort high) |
 | `unknown` | none of these; the router asks a question | – |
 
 An intent without stages (in an override) is recognised and reported as not available. A
@@ -693,6 +697,174 @@ follows `docs/authoring.md` („Publishing a deck”):
 
 The gallery's index refreshes every 30 s; the studio's view of the published folder
 (`/studio/published/index.json`) is immediate.
+
+A game is published with `POST /studio/api/games/<game>/publish`: every type's deck goes
+through the steps above together with its derived template, the design it draws from
+(`templates/<design>/`, without the reference picture) and `games/<game>/game.yaml`, in one
+publication. A private game (`private: true`) and a traced design are refused (409).
+
+## Gry i typy kart
+
+The studio separates the look of a card from the game it belongs to:
+
+- **Wygląd** (design): look only. A template from the template pipeline or the template
+  editor: frame artwork, colour zones, named slots (layers that show a card field), icons. It
+  does not know any game.
+- **Gra** (game): `games/<game>/game.yaml`: a name, variables (e.g. `kolor` with its values
+  and colours) and card types.
+- **Typ karty** (card type): one design plus a fixed set of fields, each mapped to a slot of
+  the design. Every card of a type has the same elements in the same places; a field may be
+  empty on a card (its element hides), but the layout never changes otherwise.
+- **Karty**: edited per type (form, live preview, duplicate, table, assistant), stored in
+  `decks/<game>-<type>/deck.yaml`.
+
+### game.yaml
+
+```yaml
+name: Bomb Busters
+private: true                  # someone else's game: never published
+variables:
+  kolor:
+    label: Kolor
+    values:
+      niebieski: { label: Niebieski, color: "#1e5bb8" }
+      zolty: { label: Żółty, color: "#e6b800" }
+      czerwony: "#c62828"      # shorthand for { color: "#c62828" }
+types:
+  - id: kabel
+    name: Kabel
+    design: bb-frame           # a template id (the design)
+    fields:
+      - { id: numer, label: Numer, kind: number, slot: title, required: true, range: [1, 12], grow: x }
+      - { id: kolor, label: Kolor, kind: choice, variable: kolor, required: true }
+    colorBy: { band: kolor }   # zone (mask file name) or var of the design -> variable
+  - id: wyposazenie
+    name: Wyposażenie
+    design: bb-frame
+    fields:
+      - { id: nazwa, label: Nazwa, kind: text, slot: title, required: true, grow: x }
+      - { id: numer, label: Numer, kind: number, slot: value, required: true }
+      - { id: efekt, label: Efekt, kind: richtext, slot: rules, grow: y }
+```
+
+| Key | Meaning |
+|---|---|
+| `name`, `description` | the game |
+| `private` | a third-party game: it and its designs are never published (default `false`) |
+| `variables.<id>.values.<key>` | `{label, color, ...}`: `color` (`#rrggbb`) paints the zones of `colorBy`; any other key sets the design var of that name (when the design declares it). Keys are lowercase ASCII (`zolty`), labels Polish |
+| `types[].id`, `name` | lowercase ASCII id (the template and deck are `<game>-<type>`); a type id is permanent, its name can change |
+| `types[].design` | the design's template id; a type without a design is a draft (fields only) |
+| `types[].fields[]` | `id` (the card key), `label`, `kind`, `variable` (choice), `slot`, `required`, `grow`, `max`, `plate`, `range` (number), `help` (a hint in the form) |
+| `types[].colorBy` | `{<zone or var of the design>: <variable>}`: the zone takes the colour of the card's value |
+| `types[].back` | a template id or an image in the type's deck directory |
+
+Field kinds and the slots (layer types) they fit:
+
+| `kind` | Holds | Slots |
+|---|---|---|
+| `text` | a name or short text | text, richtext, badge |
+| `richtext` | rules or effect text (`:icon:`, `**bold**`) | richtext |
+| `number` | a number (`range: [od, do]`) | text, richtext, badge, image (`{field}` placeholder) |
+| `value` | a short value or cost | text, richtext, badge, image |
+| `icons` | icon names | icon, row, `<badge>:icon` |
+| `art` | an illustration | art |
+| `choice` | one value of a variable (`variable`) | none needed (colour only), or text, badge, icon, `<badge>:icon`, image |
+
+A slot is a layer id of the design (`GET /studio/api/designs` lists them with what they
+accept); `<layer>:icon` is the icon of a badge whose icon comes from a field. One field per
+slot. `grow: x|y|both` makes a text element grow with its content up to `max` mm (default:
+up to the safe area), `none` keeps it fixed, omitted keeps the design's behaviour. Messages of
+the schema are Polish (the studio shows them).
+
+### Compiling a type
+
+Saving a game compiles each type with a design into `templates/<game>-<type>/template.yaml`
+(`studio/server/game-compile.ts`). The file starts with `# card-forge: generated card type`
+and says it must not be edited: edit the design or the type and it is rebuilt. What the
+compiler does:
+
+1. **Fields**: each slot layer is bound to its type field (`field`, a badge's `iconField`, an
+   image `{placeholder}`); `when` and other layers that use the same design field follow.
+2. **Missing elements**: a design layer whose field the type does not have is left out,
+   together with its plate and the layers that follow it (`GET /studio/api/games/<game>`
+   lists them per type as `dropped`).
+3. **Optional fields**: an optional field's layer gets `when: <field>`, so an empty value hides
+   it; its plate and the decoration that follows it hide with it. A required field's layer
+   loses `when` and `optional`.
+4. **Growing**: `grow` becomes the layer's `grow` (`src/grow.ts`); its plate (`plate:`, or the
+   smallest decoration layer under the slot that holds no other slot) gets `follow`, so a
+   longer name widens the plate behind it.
+5. **Colours**: each choice field gets `varsBy` presets from its variable's values. `colorBy`
+   names a design var, or a zone (the mask file name without its extension): the zone's
+   colour becomes `var(--<zone>)` (the old colour is the default) and every value's `color`
+   sets it.
+6. **Assets are referenced, not copied**: image sources, zone masks, local fonts and the
+   reference picture become `/templates/<design>/...`, so new artwork in the design shows on
+   every card. Only the design's own icons are copied into `templates/<game>-<type>/icons/`,
+   because the engine loads a template's icons from its own directory.
+
+The header also carries `# source: <sha256>` of the design files, the type and the
+variables. A type is rebuilt when that hash changes: when the game is saved, after a design
+or game file changes through the file API or „Cofnij”, and before the game or its cards are
+read. Rebuilds are written without history snapshots, so „Cofnij” undoes the user's own
+changes. A type with problems (a slot that disappeared from the design, a missing design)
+keeps its last derived template and reports the problems.
+
+A new type gets a deck with one sample card (the first value of each choice, the start of
+each number range), so it has a preview at once.
+
+### Changing fields
+
+`PUT /studio/api/games/<game>` migrates the cards of each type:
+
+- **Rename**: `renames: {<type>: {<old field>: <new field>}}`. A field that was removed while a
+  new field took its slot counts as renamed too. The key changes in every card and in the
+  deck's `defaults`; comments stay.
+- **Removal**: a removed field that has values on cards is refused (409) with a Polish list of
+  the cards. With `confirmRemove: true` the values move to
+  `decks/<game>-<type>/_removed.yaml` (`removed: [{at, fields: {<field>: {<card>: value}}}]`),
+  which is never published. Nothing is dropped silently.
+- **A removed type** leaves its deck and derived template in place (`orphanDecks` in the
+  answer).
+
+### Games API
+
+| Route | What it does |
+|---|---|
+| `GET /studio/api/games` | games with their types and card counts |
+| `POST /studio/api/games` | `{id?, game \| text}`: creates the game (validated: schema, designs exist, slots exist and fit, variables exist), compiles its types |
+| `GET /studio/api/games/<game>` | `{game, text, problems, types: [{id, design, template, deck, cards, compiled, problems, warnings, dropped}]}` |
+| `PUT /studio/api/games/<game>` | `{game \| text, renames?, confirmRemove?}`: validates, migrates cards, saves (comments of unchanged parts kept), compiles |
+| `DELETE /studio/api/games/<game>` | deletes `game.yaml`, the type decks (snapshotted: „Cofnij” brings them back) and the derived templates |
+| `POST /studio/api/games/<game>/compile` | `{types?}`: rebuilds, creates missing decks |
+| `POST /studio/api/games/<game>/publish` | publishes the game (see „Publish flow”) |
+| `GET /studio/api/games/<game>/types/<type>/cards` | `{type, template, deck, cards: [{id, count, values, problems, missing}], deckProblems, choices}` |
+| `POST /studio/api/games/<game>/types/<type>/cards` | `{values, id?, count?, after?}`: adds a card; the id comes from the first text („Nożyce” → `nozyce`) or the numbers and choices (`kabel-5-czerwony`) |
+| `PUT /studio/api/games/<game>/types/<type>/cards/<card>` | `{values, id?, count?}`: `null` removes a value; `id` renames the card |
+| `DELETE /studio/api/games/<game>/types/<type>/cards/<card>` | deletes a card; the last card takes the deck file with it |
+| `POST /studio/api/games/<game>/types/<type>/cards/<card>/duplicate` | copies a card after it |
+| `GET /studio/api/games/<game>/types/<type>/export` | the deck id and where to see and export it (studio deck view, `render/snap`, the gallery after „Publikuj”) |
+| `GET /studio/api/designs` | designs (templates that are not derived) with `slots`, `zones`, `vars`, `traced` |
+
+Card values are checked against the type (numbers and their range, choice values, icon names;
+unknown fields are refused with 422 and Polish messages). Missing required values are listed
+(`missing`) but do not block saving, so a card can be filled in step by step. `games/` is part
+of `/studio/files/index.json`, so the browser loads games with the rest of the library.
+
+### Assistant in a game
+
+The assistant's context may carry `game` and `type`. The router knows the studio's games and
+their types:
+
+- `add-cards` and `edit-cards` in a type (or naming one: „dodaj 3 karty wyposażenia”) work on
+  `decks/<game>-<type>/deck.yaml`; `deck-edit` gets the type's labels, number ranges and
+  choice values, numbers come back as numbers, and a type without cards gets its deck from
+  the first answer.
+- `game-setup` („gra Bomb Busters ma karty kabli 1-12 w trzech kolorach i karty wyposażenia z
+  nazwą, numerem i efektem”) drafts `games/<id>/game.yaml` in one call (strict schema:
+  variables and types as lists). It may pick a listed design and slots; a design that does
+  not fit is dropped with a warning, and the user picks it in the type wizard. „Zachowaj”
+  writes the file; the types compile once they have a design.
 
 ## Security
 

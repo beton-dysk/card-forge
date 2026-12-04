@@ -16,12 +16,12 @@ export class StudioError extends Error {
   }
 }
 
-/** Top-level directories of the workspace. `uploads/` holds reference pictures; it is never published. */
-export const WORKSPACE_DIRS = ['templates', 'decks', 'icons', 'uploads'] as const;
+/** Top-level directories of the workspace. `games/` holds game definitions; `uploads/` holds reference pictures, never published. */
+export const WORKSPACE_DIRS = ['templates', 'decks', 'icons', 'games', 'uploads'] as const;
 export type WorkspaceDir = (typeof WORKSPACE_DIRS)[number];
 
 /** Workspace directories that form a card library (listed in index.json). */
-export const LIBRARY_WORKSPACE_DIRS = ['templates', 'decks', 'icons'] as const;
+export const LIBRARY_WORKSPACE_DIRS = ['templates', 'decks', 'icons', 'games'] as const;
 
 export type FileKind = 'text' | 'image' | 'font';
 

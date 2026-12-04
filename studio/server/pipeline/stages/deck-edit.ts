@@ -10,12 +10,15 @@
  * CardSchema and checkCard (unknown, missing and invalid fields, unknown icons), and the
  * whole deck against DeckSchema. An answer with problems is refused (and not cached).
  */
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { parse } from 'yaml';
 import { z } from 'zod';
 import { checkCard, templateFields, type FieldUsage, type VarsBy } from '../../../../src/fields.ts';
 import { loadTemplate, type LoadedTemplate } from '../../../../src/loader.ts';
-import { CardSchema, DeckSchema, RESERVED_CARD_KEYS } from '../../../../src/schema.ts';
+import { CardSchema, DeckSchema, parseGame, RESERVED_CARD_KEYS, type GameDef, type GameType } from '../../../../src/schema.ts';
+import { checkTypeCard } from '../../game-compile.ts';
+import { typeDeckYaml } from '../../games.ts';
 import { addCard, cardIds, cardRaw, deleteCard, mergedCard, parseDeck, sampleCard, setCardValue, type DeckDocument } from '../../../ui/deck-doc.ts';
 import { jsonBlocks, registerFakeAnswer } from '../providers/fake.ts';
 import { StageError, type JsonSchema, type RoutedRequest, type Stage, type StageContext, type StageEstimate, type StageOutput, type TextCall } from '../types.ts';
@@ -26,8 +29,17 @@ const ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 export const deckPath = (deck: string) => `decks/${deck}/deck.yaml`;
 
+/** A card type of a game, when the deck is a type's deck (decks/<game>-<type>). */
+export interface DeckGameType {
+  gameId: string;
+  game: GameDef;
+  type: GameType;
+}
+
 /** JSON type of a field for the output schema (strict: nullable, null = no value). */
-function fieldSchema(name: string, usage: FieldUsage, varsBy: VarsBy): Record<string, unknown> {
+function fieldSchema(name: string, usage: FieldUsage, varsBy: VarsBy, gameType?: DeckGameType): Record<string, unknown> {
+  const f = gameType?.type.fields.find((x) => x.id === name);
+  if (f?.kind === 'number') return { type: ['number', 'null'], description: f.range ? `${f.label}: ${f.range[0]}..${f.range[1]}` : f.label };
   const k = usage.kinds;
   if (k.has('list')) return { type: ['array', 'null'], items: { type: 'string' }, description: 'row items: icon names, or icon|value' };
   if (k.size === 1 && k.has('flag')) return { type: ['boolean', 'null'] };
@@ -38,14 +50,14 @@ function fieldSchema(name: string, usage: FieldUsage, varsBy: VarsBy): Record<st
   return { type: ['string', 'null'] };
 }
 
-export function deckEditSchema(fields: ReadonlyMap<string, FieldUsage>, varsBy: VarsBy): JsonSchema {
+export function deckEditSchema(fields: ReadonlyMap<string, FieldUsage>, varsBy: VarsBy, gameType?: DeckGameType): JsonSchema {
   const props: Record<string, unknown> = {
     id: { type: 'string', description: 'card id: a letter, then letters, digits, _ or -' },
     count: { type: ['integer', 'null'], description: 'copies in the deck (null: keep / default 1)' },
   };
   for (const [name, usage] of fields) {
     if ((RESERVED_CARD_KEYS as readonly string[]).includes(name)) continue;
-    props[name] = fieldSchema(name, usage, varsBy);
+    props[name] = fieldSchema(name, usage, varsBy, gameType);
   }
   return {
     name: DECK_EDIT_SCHEMA_NAME,
@@ -90,30 +102,57 @@ and the user's request. Answer with JSON only:
 
 interface Prepared {
   doc: DeckDocument;
+  text: string;
   template: LoadedTemplate;
   fields: Map<string, FieldUsage>;
+  gameType?: DeckGameType;
   call: TextCall;
 }
 
-/** Field list for the prompt. */
-function describeFields(fields: ReadonlyMap<string, FieldUsage>, varsBy: VarsBy) {
-  return [...fields].map(([name, u]) => ({
-    name,
-    kinds: [...u.kinds],
-    required: u.required,
-    ...(u.kinds.has('preset') ? { values: Object.keys(varsBy[name] ?? {}) } : {}),
-  }));
+/** Field list for the prompt (with the card type's labels, ranges and value names when there is one). */
+function describeFields(fields: ReadonlyMap<string, FieldUsage>, varsBy: VarsBy, gameType?: DeckGameType) {
+  return [...fields].map(([name, u]) => {
+    const f = gameType?.type.fields.find((x) => x.id === name);
+    const variable = f?.variable ? gameType!.game.variables[f.variable] : undefined;
+    return {
+      name,
+      kinds: [...u.kinds],
+      required: f ? f.required : u.required,
+      ...(u.kinds.has('preset') ? { values: Object.keys(varsBy[name] ?? {}) } : {}),
+      ...(f ? { label: f.label, fieldKind: f.kind } : {}),
+      ...(f?.range ? { range: f.range } : {}),
+      ...(f?.help ? { help: f.help } : {}),
+      ...(variable ? { valueLabels: Object.fromEntries(Object.entries(variable.values).map(([k, v]) => [k, v.label ?? k])) } : {}),
+    };
+  });
+}
+
+/** The card type whose deck this is (target game and type, deck id `<game>-<type>`), if any. */
+async function deckGameType(ctx: StageContext, deck: string): Promise<DeckGameType | undefined> {
+  const { game: gameId, type: typeId } = ctx.request.target;
+  if (!gameId || !typeId || deck !== `${gameId}-${typeId}`) return undefined;
+  const lib = await ctx.library();
+  const file = `games/${gameId}/game.yaml`;
+  if (!lib.has(file)) return undefined;
+  const r = parseGame(parse(await lib.text(file)));
+  if (!r.ok) throw new StageError(`Plik ${file} ma błędy; popraw go najpierw.`, r.problems);
+  const type = r.game.types.find((t) => t.id === typeId);
+  return type ? { gameId, game: r.game, type } : undefined;
 }
 
 async function prepare(ctx: StageContext): Promise<Prepared> {
   const deck = ctx.request.target.deck;
   if (!deck || !ID_RE.test(deck)) throw new StageError('Nie wiadomo, której talii dotyczy prośba.');
   const file = join(ctx.filesDir, deckPath(deck));
+  const gameType = await deckGameType(ctx, deck);
   let text: string;
   try {
     text = await readFile(file, 'utf8');
   } catch {
-    throw new StageError(`Talia „${deck}” nie istnieje w studiu.`);
+    // A card type without cards yet: its first cards create the deck.
+    if (!gameType) throw new StageError(`Talia „${deck}” nie istnieje w studiu.`);
+    if (!gameType.type.design) throw new StageError(`Typ „${gameType.type.name}” nie ma jeszcze wyglądu; wybierz wygląd, zanim dodasz karty.`);
+    text = typeDeckYaml(gameType.gameId, gameType.game, gameType.type, []);
   }
   const doc = parseDeck(text);
   if (doc.errors.length) throw new StageError(`Plik talii „${deck}” nie jest poprawnym YAML-em; popraw go najpierw.`, doc.errors.map((e) => e.message));
@@ -134,7 +173,8 @@ async function prepare(ctx: StageContext): Promise<Prepared> {
     target: ctx.request.target,
     params: ctx.request.params,
     lang: def.lang ?? 'pl',
-    fields: describeFields(fields, varsBy),
+    ...(gameType ? { game: gameType.game.name, cardType: gameType.type.name } : {}),
+    fields: describeFields(fields, varsBy, gameType),
     icons: [...template.icons.keys()].sort(),
     cardIds: cardIds(doc),
     defaults: def.defaults ?? {},
@@ -147,9 +187,11 @@ async function prepare(ctx: StageContext): Promise<Prepared> {
   ].join('\n\n');
   return {
     doc,
+    text,
     template,
     fields,
-    call: { system: SYSTEM, messages: [{ role: 'user', content }], images: ctx.images, schema: deckEditSchema(fields, varsBy) },
+    gameType,
+    call: { system: SYSTEM, messages: [{ role: 'user', content }], images: ctx.images, schema: deckEditSchema(fields, varsBy, gameType) },
   };
 }
 
@@ -166,7 +208,7 @@ export interface AppliedEdit {
  * Applies a model answer to a copy of the deck and checks it. Throws StageError listing every
  * problem (unknown fields included) when the result is not a valid deck.
  */
-export function applyDeckEdit(text: string, data: unknown, template: Pick<LoadedTemplate, 'layers' | 'def' | 'icons'>): AppliedEdit {
+export function applyDeckEdit(text: string, data: unknown, template: Pick<LoadedTemplate, 'layers' | 'def' | 'icons'>, gameType?: DeckGameType): AppliedEdit {
   const parsed = OutputSchema.safeParse(data);
   if (!parsed.success) throw new StageError('Odpowiedź modelu ma zły format.', parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`));
   const out = parsed.data;
@@ -227,6 +269,12 @@ export function applyDeckEdit(text: string, data: unknown, template: Pick<Loaded
     const raw = cardRaw(doc, i);
     const schema = CardSchema.safeParse(raw);
     if (!schema.success) for (const issue of schema.error.issues) problems.push(`${id}.${issue.path.join('.') || 'card'}: ${issue.message}`);
+    if (gameType) {
+      // The card type's own rules (number ranges, values of choices); numbers written as text become numbers.
+      const typed = checkTypeCard(gameType.game, gameType.type, raw);
+      for (const p of typed.problems) problems.push(`${id}: ${p}`);
+      for (const [k, v] of Object.entries(typed.card)) if (typeof v === 'number' && typeof raw[k] === 'string') setCardValue(doc, i, k, v);
+    }
     const check = checkCard(template.layers, mergedCard(doc, i), { varsBy });
     for (const f of check.unknownFields) problems.push(`${id}: nieznane pole „${f}”`);
     for (const f of check.missingFields) problems.push(`${id}: brak wymaganego pola „${f}”`);
@@ -255,9 +303,8 @@ export const deckEditStage: Stage = {
 
   async run(ctx: StageContext): Promise<StageOutput> {
     const deck = ctx.request.target.deck!;
-    const { call, template } = await prepare(ctx);
+    const { call, template, text, gameType } = await prepare(ctx);
     const file = join(ctx.filesDir, deckPath(deck));
-    const text = await readFile(file, 'utf8');
     const count = Math.min(50, Math.max(1, Number.parseInt(ctx.request.params.count ?? '', 10) || 1));
     ctx.progress('Model przygotowuje zmiany w talii…');
     let applied: AppliedEdit | undefined;
@@ -266,10 +313,11 @@ export const deckEditStage: Stage = {
       workdir: ctx.workDir,
       outputTokens: 250 + count * 300,
       validate: (r) => {
-        applied = applyDeckEdit(text, r.data, template);
+        applied = applyDeckEdit(text, r.data, template, gameType);
       },
     });
     const result = applied!;
+    await mkdir(dirname(file), { recursive: true });
     await writeFile(file, result.doc.toString());
     const ids = cardIds(result.doc);
     const previewCards = [...result.added, ...result.changed].map((id) => {
@@ -295,7 +343,7 @@ interface FakeInput {
   request?: string;
   target?: { card?: string };
   params?: { count?: string };
-  fields?: { name: string; kinds: string[]; required: boolean; values?: string[] }[];
+  fields?: { name: string; kinds: string[]; required: boolean; values?: string[]; label?: string; fieldKind?: string; range?: [number, number] }[];
   icons?: string[];
   cardIds?: string[];
 }
@@ -313,6 +361,13 @@ export function fakeDeckEdit(input: FakeInput, deckYaml: string): unknown {
       if (ids.has(id)) continue;
       const card = sampleCard(fields, input.icons ?? [], varsBy, id);
       if (fields.has('name')) card.name = `Nowa karta ${cards.length + 1}`;
+      // A card type's fields: numbers in range, a value for every choice, texts by label.
+      for (const f of input.fields ?? []) {
+        if (f.fieldKind === 'number') card[f.name] = f.range ? f.range[0] + (cards.length % (f.range[1] - f.range[0] + 1)) : cards.length + 1;
+        else if (f.fieldKind === 'choice' && f.values?.length) card[f.name] = f.values[cards.length % f.values.length];
+        else if ((f.fieldKind === 'text' || f.fieldKind === 'richtext' || f.fieldKind === 'value') && f.label) card[f.name] = `${f.label} ${cards.length + 1}`;
+      }
+      if (input.fields?.some((f) => f.fieldKind)) for (const k of Object.keys(card)) if (card[k] === null || card[k] === undefined) delete card[k];
       cards.push(card);
     }
     return { summary: `Dodano ${count} ${count === 1 ? 'kartę' : 'karty'}.`, cards, remove: [] };

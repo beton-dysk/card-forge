@@ -15,7 +15,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { parse } from 'yaml';
 import type { Library } from '../../../src/library.ts';
+import { parseGame } from '../../../src/schema.ts';
 import type { RenderPool } from '../render.ts';
 import { checkPath, extensionOf, StudioError } from '../paths.ts';
 import { studioLibrary } from '../publish.ts';
@@ -23,7 +25,7 @@ import type { Workspace } from '../workspace.ts';
 import { activeSteps, requestMode, routerStep, usesBilling, type ConfigStatus } from './config.ts';
 import { unifiedDiff } from './diff.ts';
 import { BudgetError, round, type MonthSpend } from './ledger.ts';
-import { routeRequest } from './router.ts';
+import { routeRequest, type KnownGame } from './router.ts';
 import type { CallEvent, PipelineRuntime } from './runtime.ts';
 import {
   ProviderError,
@@ -222,7 +224,7 @@ export class Assistant {
     const id = (v: unknown) => (typeof v === 'string' && ID_RE.test(v) ? v : undefined);
     const context: AssistantRequest['context'] = {};
     if (typeof c.view === 'string' && /^[a-z]{1,20}$/.test(c.view)) context.view = c.view;
-    for (const key of ['deck', 'card', 'template'] as const) {
+    for (const key of ['deck', 'card', 'template', 'game', 'type'] as const) {
       const v = id(c[key]);
       if (v) context[key] = v;
     }
@@ -232,6 +234,23 @@ export class Assistant {
   private async studioDecks(): Promise<string[]> {
     const files = await this.workspace.list(['decks']);
     return files.map((f) => /^decks\/([^/]+)\/deck\.yaml$/.exec(f.path)?.[1]).filter((d): d is string => Boolean(d));
+  }
+
+  /** Games of the workspace with their card types (valid games only). */
+  private async knownGames(): Promise<KnownGame[]> {
+    const out: KnownGame[] = [];
+    const files = await this.workspace.list(['games']);
+    for (const f of files) {
+      const id = /^games\/([a-z][a-z0-9_-]*)\/game\.yaml$/.exec(f.path)?.[1];
+      if (!id) continue;
+      try {
+        const r = parseGame(parse(await this.workspace.readText(f.path)));
+        if (r.ok) out.push({ id, name: r.game.name, types: r.game.types.map((t) => ({ id: t.id, name: t.name })) });
+      } catch {
+        // An unreadable game is left out.
+      }
+    }
+    return out;
   }
 
   private async baseLibrary(): Promise<Library> {
@@ -257,7 +276,7 @@ export class Assistant {
     this.prune();
     const config = this.runtime.config.get();
     const lib = await this.baseLibrary();
-    const known = { decks: await this.studioDecks(), templates: lib.templateIds() };
+    const known = { decks: await this.studioDecks(), templates: lib.templateIds(), games: await this.knownGames() };
     const { route, call } = await routeRequest(this.runtime.forJob(undefined), routerStep(config), request, known, signal).catch((err: unknown) => {
       if (err instanceof BudgetError || err instanceof ProviderError) throw err;
       // A malformed answer from the last router provider tried.
