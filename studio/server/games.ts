@@ -257,8 +257,6 @@ function generatedHeader(game: string, type: GameType, hash: string): string {
   ].join('\n');
 }
 
-const sourceHashOf = (text: string) => /^# source: ([0-9a-f]{64})$/m.exec(text)?.[1];
-
 export class Games {
   private readonly opts: GamesOptions;
   private readonly workspace: Workspace;
@@ -485,11 +483,12 @@ export class Games {
       status.problems.push(...valid.error.issues.map((i) => `szablon: ${i.path.join('.')}: ${i.message}`));
       return status;
     }
+    // The whole text is compared (not only the hash), so a hand edit of the derived template is undone too.
     const hash = await this.sourceHash(lib, game, type, design);
-    if (existing !== null && sourceHashOf(existing) === hash) status.compiled = true;
+    const next = generatedHeader(gameId, type, hash) + new Document(compiled.template).toString({ lineWidth: 0 });
+    if (existing === next) status.compiled = true;
     else if (opts.write) {
-      const yaml = new Document(compiled.template).toString({ lineWidth: 0 });
-      await this.workspace.write(file, generatedHeader(gameId, type, hash) + yaml, { history: false });
+      await this.workspace.write(file, next, { history: false });
       await this.copyIcons(lib, design.id, assetId);
       status.compiled = true;
     }
@@ -755,7 +754,10 @@ export class Games {
       if (check.problems.length) throw new StudioError(422, 'Karta ma niepoprawne wartości.', check.problems);
       let doc = await this.deckDoc(gameId, type);
       if (!doc) {
-        await this.compileAll(gameId, game, { createDecks: false, write: true, only: [type.id] });
+        const [status] = await this.compileAll(gameId, game, { createDecks: false, write: true, only: [type.id] });
+        if (status!.problems.length && !(await this.workspace.has(typeTemplateFile(gameId, type.id)))) {
+          throw new StudioError(409, `Typ „${type.name}” nie ma jeszcze zbudowanego wyglądu; wybierz wygląd i miejsca pól, potem dodaj karty.`, status!.problems);
+        }
         doc = parseDeck(typeDeckYaml(gameId, game, type, []));
       }
       const id = input.id !== undefined ? checkCardId(String(input.id)) : uniqueCardId(doc, cardIdBase(type, check.card));

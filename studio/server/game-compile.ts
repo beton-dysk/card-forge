@@ -314,16 +314,16 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
     const bindings = bound.get(i) ?? [];
     for (const b of bindings) {
       if (b.icon) r.iconField = b.field.id;
-      else if (layer.type === 'image') {
-        const from = mainField(layer)!;
-        r.src = String(r.src).replace(SRC_PLACEHOLDER_RE, (m, name: string) => (name === from ? `{${b.field.id}}` : m));
-      } else r.field = b.field.id;
+      else if (layer.type !== 'image') r.field = b.field.id;
     }
     // Fields this layer shares with a slot elsewhere (e.g. a shadow of the title).
     if (!bindings.some((b) => !b.icon) && typeof r.field === 'string' && layer.type !== 'image') r.field = renamed(r.field);
     if (!bindings.some((b) => b.icon) && typeof r.iconField === 'string') r.iconField = renamed(r.iconField);
+    // Image placeholders in one pass (the slot's binding first), so a new name is never renamed again.
     if (layer.type === 'image' && typeof r.src === 'string') {
-      r.src = r.src.replace(SRC_PLACEHOLDER_RE, (m, name: string) => (rename.has(name) ? `{${rename.get(name)}}` : m));
+      const from = mainField(layer);
+      const own = bindings.find((x) => !x.icon)?.field.id;
+      r.src = r.src.replace(SRC_PLACEHOLDER_RE, (m, name: string) => (own !== undefined && name === from ? `{${own}}` : rename.has(name) ? `{${rename.get(name)}}` : m));
     }
     if (typeof r.when === 'string') r.when = renamed(r.when);
 
