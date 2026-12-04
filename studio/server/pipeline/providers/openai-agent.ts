@@ -125,7 +125,8 @@ export class OpenAiAgentProvider implements AgentProvider {
       for (let turn = 1; turn <= maxTurns; turn++) {
         if (signal.aborted) fail(stopped());
         if (!wrapUp) {
-          wrapUp = turn === maxTurns ? 'turns' : nearCap() ? 'cost' : nearDeadline() ? 'time' : undefined;
+          // A one-turn run has no work to wrap up: its only turn keeps the tools.
+          wrapUp = turn === maxTurns && maxTurns > 1 ? 'turns' : nearCap() ? 'cost' : nearDeadline() ? 'time' : undefined;
           if (wrapUp) {
             input.push({ role: 'user', content: [{ type: 'input_text', text: wrapUpText(wrapUp) }] });
             req.progress?.('Agent kończy pracę (limit)…');
