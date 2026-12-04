@@ -200,6 +200,60 @@ Apps on other origins use the embeddable bundle `/embed/card-forge.js` instead
 (`loadLibrary()`, `cf.deck(id, style)`, `cf.render(container, { deck, card, style, back })`).
 It loads the bundled and published libraries from the card-forge site; see `docs/embed.md`.
 
+### Rendering from Node
+
+`npm run snap` / `npm run export` (`src/export/cli.ts`) are a thin wrapper around the render
+session in `src/export/session.ts`, which other Node modules (e.g. a server that renders
+PNGs of cards) can use directly. A session starts a Vite dev server on 127.0.0.1 (with the
+private library, `CF_PRIVATE_DIR`) and headless Chromium, and drives
+`src/export/page.html` through `window.cfExport`. Playwright and Vite are imported only
+when a session opens, so importing the module (e.g. in unit tests) needs neither.
+
+```ts
+import { openRenderSession, ExportFailed, UsageError } from './src/export/session.ts';
+
+const session = await openRenderSession({
+  libraryBase: 'http://127.0.0.1:8080/studio/files/', // optional: published-format library (index.json)
+  cookies: [{ name: 'studio', value: token, url: 'http://127.0.0.1:8080' }], // optional
+  headers: { authorization: `Bearer ${token}` },                              // optional
+  // server: 'http://127.0.0.1:5173/', // reuse a running dev server instead of starting one
+  // log: { log, warn, error },        // default: console
+});
+try {
+  // One card (or, without `card`, a contact sheet) as a PNG buffer, with the render report.
+  const shot = await session.snapCard({ deck: 'demo', card: 'kabel', mode: 'debug', width: 600 });
+  shot.png; shot.width; shot.height; shot.problems; shot.warnings; shot.info; // DeckInfo
+  // A card that is not in a deck on disk:
+  await session.snapCard({
+    inline: { template: 'my-template', templateYaml, card: { name: 'Kabel', text: '…' }, deck: 'demo' },
+  });
+  // What the CLI does: files under out/<deck>/[<style>/]<format>/, log lines, ExportFailed on problems.
+  await session.snap({ deck: 'demo', style: 'all' });
+  await session.exportDeck({ deck: 'demo', format: 'png', dpi: 300, out: '/tmp/demo' });
+} finally {
+  await session.close();
+}
+```
+
+- **`libraryBase`** is passed to the page as `src/export/page.html?base=<url>`: before it
+  reports ready, the page adds the files of `<url>index.json` with `loadPublished` (origin
+  `published`, so bundled and private files win on path conflicts: give workspace decks and
+  templates their own ids). A relative URL resolves against the page; only http(s) is
+  accepted. `session.libraryBase()` tells how many files were loaded. When the base is on
+  another origin than the page, the session fetches its files through Playwright (with
+  the context's `headers` and `cookies`) and adds CORS headers, so the library server needs
+  no CORS setup.
+- **Inline cards** (`InlineSpec`, also `window.cfExport.openInline(spec)`): the card becomes
+  the only card (id `card` unless given) of a virtual deck `inline-<n>` using template
+  `template`. With `templateYaml`, a virtual template `inline-<n>` gets that template.yaml
+  plus the other files of `templates/<template>/` (icons, images, reference), so a template
+  can be tried before it is saved. With `deck`, the card's relative paths (art, back) resolve
+  in that deck's directory and its `lang` applies. Each call adds new virtual files; a
+  long-lived server should reopen its session now and then.
+- Errors: `UsageError` (unknown card or style), `ExportFailed` (a deck with problems and no
+  `allowWarnings`); errors from the page (invalid YAML, unknown deck) arrive as
+  `page.evaluate: <message>`.
+
 YAML is validated with zod. Errors name the file, the field path and the message, e.g.
 `templates/x/template.yaml: layers[3].box: must be [x, y, width, height] in mm`.
 `validateDeck` checks cards against the fields the template uses (missing, unknown, wrong

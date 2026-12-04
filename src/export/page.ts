@@ -4,8 +4,11 @@
  * every card's `ready` promise and returns the render reports.
  *
  * Served by the Vite dev server, so the private library (CF_PRIVATE_DIR) is available.
+ * `?base=<url>` additionally loads a library in the published format (`<url>index.json`,
+ * see loadPublished), e.g. a workspace a server exposes over HTTP.
  */
 import { library } from '../browser-library.ts';
+import { loadPublished, type LibraryFile } from '../library.ts';
 import { textLines } from '../debug.ts';
 import { defineCfCard, type CfCardElement } from '../element.ts';
 import { templateFields } from '../fields.ts';
@@ -29,7 +32,10 @@ import {
   type DeckBack,
   type DeckInfo,
   type GridSpec,
+  type InlineSpec,
+  type LibraryBaseInfo,
   type PrintSpec,
+  pageLibraryBase,
 } from './protocol.ts';
 
 declare global {
@@ -81,6 +87,48 @@ let current: Current | null = null;
 function need(): Current {
   if (!current) throw new Error('cfExport.open(deck) first');
   return current;
+}
+
+/** Copies every file under `from/` to `to/` (same text and URL), except `skip` (relative names). */
+function copyDir(from: string, to: string, skip: readonly string[] = []): void {
+  const files: LibraryFile[] = [];
+  for (const path of library.paths(`${from}/`)) {
+    const name = path.slice(from.length + 1);
+    if (skip.includes(name)) continue;
+    const f = library.file(path)!;
+    files.push({ path: `${to}/${name}`, origin: f.origin, text: f.text, url: library.url(path) });
+  }
+  library.add(files);
+}
+
+let inlineCount = 0;
+
+/**
+ * A virtual deck `inline-<n>` with the one card of `spec`. Its files are copies of the deck's
+ * (if any), so relative art paths resolve; with `templateYaml`, a virtual template
+ * `inline-<n>` gets the template's other files and the given template.yaml.
+ */
+async function openInline(spec: InlineSpec): Promise<DeckInfo> {
+  const id = `inline-${++inlineCount}`;
+  if (!library.has(`templates/${spec.template}/template.yaml`)) {
+    throw new Error(`template "${spec.template}" not found (known: ${library.templateIds().join(', ') || 'none'})`);
+  }
+  let template = spec.template;
+  if (spec.templateYaml !== undefined) {
+    template = id;
+    copyDir(`templates/${spec.template}`, `templates/${id}`, ['template.yaml']);
+    library.add([{ path: `templates/${id}/template.yaml`, origin: 'private', text: spec.templateYaml }]);
+  }
+  let lang = spec.lang;
+  if (spec.deck !== undefined) {
+    const source = await loadDeck(library, spec.deck);
+    lang ??= source.lang;
+    copyDir(source.dir, `decks/${id}`, ['deck.yaml']);
+  }
+  // JSON is YAML; the deck schema validates the card as usual.
+  const deck = { template, ...(lang === undefined ? {} : { lang }), cards: [{ id: 'card', ...spec.card }] };
+  library.add([{ path: `decks/${id}/deck.yaml`, origin: 'private', text: JSON.stringify(deck) }]);
+  return open(id);
 }
 
 async function open(deckId: string, style?: string): Promise<DeckInfo> {
@@ -281,5 +329,18 @@ function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }
 
-window.cfExport = { open, grid, print, slotLines };
-document.body.dataset.cfExport = 'ready';
+let base: LibraryBaseInfo = { base: null, files: 0 };
+
+async function start(): Promise<void> {
+  const url = pageLibraryBase(location.search, location.href);
+  if (url !== null) base = { base: url, ...(await loadPublished(library, url)) };
+}
+
+window.cfExport = { open, openInline, libraryBase: () => base, grid, print, slotLines };
+start().then(
+  () => (document.body.dataset.cfExport = 'ready'),
+  (err: unknown) => {
+    document.body.dataset.cfExportError = err instanceof Error ? err.message : String(err);
+    document.body.dataset.cfExport = 'error';
+  },
+);

@@ -1,4 +1,7 @@
-/** Messages between the Node export CLI and the export page (src/export/page.ts). Types only. */
+/**
+ * Messages between the Node render session (src/export/session.ts) and the export page
+ * (src/export/page.ts): types, plus small pure helpers both sides share.
+ */
 import type { Origin } from '../library.ts';
 import type { RenderReport } from '../render.ts';
 import type { RenderMode } from '../units.ts';
@@ -84,11 +87,76 @@ export interface PrintSpec {
   markStroke: number;
 }
 
+/**
+ * A card that is not in a deck on disk (openInline). It is rendered as the only card of a
+ * virtual deck `inline-<n>`; see docs/design.md (§8, Rendering from Node).
+ */
+export interface InlineSpec {
+  /** Template id in the library. With `templateYaml`, only its other files (images, icons) are used. */
+  template: string;
+  /** Replaces the template's template.yaml (relative paths still resolve in templates/<template>/). */
+  templateYaml?: string;
+  /** Card data as in deck.yaml `cards` (`id` defaults to `card`). */
+  card: Record<string, unknown>;
+  /** Deck whose files (art, back images) the card's relative paths resolve against. */
+  deck?: string;
+  /** Hyphenation language (default: the deck's, else pl). */
+  lang?: string;
+}
+
+/** The library loaded from `?base=` (see pageLibraryBase). */
+export interface LibraryBaseInfo {
+  /** Absolute base URL, or null when the page was opened without `?base=`. */
+  base: string | null;
+  /** Files added from `<base>index.json` (0 when it is missing or empty). */
+  files: number;
+  warning?: string;
+}
+
 export interface CfExportApi {
   /** Opens a deck in a style (default: the deck's default style). */
   open(deckId: string, style?: string): Promise<DeckInfo>;
+  /** Opens one card given in memory as a virtual deck; its cell id is the card id. */
+  openInline(spec: InlineSpec): Promise<DeckInfo>;
+  /** What `?base=` loaded. */
+  libraryBase(): LibraryBaseInfo;
   grid(spec: GridSpec): Promise<GridResult>;
   print(spec: PrintSpec): Promise<CellReport[]>;
   /** Rendered lines of every text slot of every cell on the stage (tests). */
   slotLines(): Record<string, string[]>[];
+}
+
+/* ------------------------------------------------------------------ page URL */
+
+/** Path of the export page, relative to the root of the server that serves the repository. */
+export const EXPORT_PAGE = 'src/export/page.html';
+
+/**
+ * URL of the export page on `server` (e.g. `http://127.0.0.1:5173/`), with `?base=` when
+ * an extra library is given. A relative `libraryBase` is resolved by the page against itself.
+ */
+export function exportPageUrl(server: string, libraryBase?: string): string {
+  const url = new URL(EXPORT_PAGE, server.replace(/\/?$/, '/'));
+  if (libraryBase !== undefined && libraryBase !== '') url.searchParams.set('base', libraryBase);
+  return url.href;
+}
+
+/**
+ * The library base of the export page: the `base` query parameter resolved against the page
+ * URL, with a trailing slash (`<base>index.json` is the published index). Null without
+ * `?base=`; throws for anything but an http(s) URL.
+ */
+export function pageLibraryBase(search: string, pageHref: string): string | null {
+  const raw = new URLSearchParams(search).get('base');
+  if (raw === null || raw === '') return null;
+  let url: URL;
+  try {
+    url = new URL(raw, pageHref);
+  } catch {
+    throw new Error(`?base=${raw} is not a valid URL`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`?base=${raw} must be an http(s) URL`);
+  url.search = '';
+  url.hash = '';
+  return url.href.replace(/\/?$/, '/');
 }
