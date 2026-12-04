@@ -373,12 +373,30 @@ It serves the directory on 127.0.0.1 in the published format and opens a render 
 it as `libraryBase`; each later snap reloads the page, so it sees the files as they are now.
 In the stage, Chromium starts on the first snap and closes when the stage ends.
 
-**Limits** (step params): `maxTurns` (model calls, default 24), `maxUsd` (cost cap per run,
+**Limits** (step params): `maxTurns` (model calls, default 30), `maxUsd` (cost cap per run,
 default 0.6 USD, and never more than what is left of the monthly budget), the provider's
-`timeoutSec` for the whole run (default 900 s), `expectedTurns` (estimate, default 14),
+`timeoutSec` for the whole run (default 900 s), `expectedTurns` (estimate, default 16),
 `snapWidth` (default 600 px). The plan's estimate is the expected turns priced with
 `prices` (cached input included), capped at `maxUsd`. The agent's Chromium runs next to the
 studio's own (memory limit 1.5 GB); one job runs at a time.
+
+The task states the budget (turns, cost cap) and a working order: template.yaml and the
+sample deck first, in one turn, with a snap by about turn 5; independent writes batched into
+one turn; only the icons the card needs (simple, at most ~6, in one turn); at most one snap
+per card per iteration; the JSON answer at least 2 turns before the limit. Near a limit the
+provider sends a wrap-up turn (below), so a run normally ends with an answer.
+
+**When the run fails** (turn limit, cost cap, timeout, no valid answer) after the agent
+wrote files, they are validated and rendered as usual. If they pass, the job ends with the
+result and the warning „Agent nie skończył w limicie: …; sprawdź podgląd”, so it can still be
+kept or rejected. Otherwise the job fails with a Polish error that names the limit and the
+cost and says nothing was saved (e.g. „Agent nie zdążył zbudować szablonu w limicie 30 kroków
+(koszt 0,39 $). Nic nie zostało zapisane. …”). Either way the ledger records the cost.
+
+The assistant panel keeps a job's progress compact: identical consecutive lines merge into
+one with a counter (`Agent renderuje podgląd… ×4`), the agent's tool steps fold into one
+`<details>` („Agent: 17 kroków”) that shows only the latest step when closed, and a failed
+job's error is shown once, below the list.
 
 ### Config
 
@@ -455,13 +473,19 @@ unmodified Claude Code CLI, which the studio image installs:
 **`openai-agent`** is a tool-use loop over the Responses API (official SDK, `OPENAI_API_KEY`):
 
 - each turn sends the system prompt, the task with its pictures and the conversation so far,
-  with the stage's tools as function tools (`parallel_tool_calls: false`);
-- function calls run the stage's tools; their outputs go back as `function_call_output`, with
-  pictures (snaps) as image inputs. Tool errors go back as text so the model can fix them;
+  with the stage's tools as function tools (`parallel_tool_calls: true`);
+- function calls run the stage's tools, those of one turn one after another in order; their
+  outputs go back as `function_call_output`, with pictures (snaps) as image inputs. Tool
+  errors go back as text so the model can fix them;
 - stateless (`store: false`, reasoning items as `reasoning.encrypted_content`); the repeated
   prefix hits OpenAI's prompt cache (`cachedInputTokens`, priced at `cachedInput`);
-- the run ends at the first turn without function calls (structured JSON answer), or fails
-  at `maxTurns`, the cost cap or the timeout, carrying the usage so far for the ledger.
+- the run ends at the first turn without function calls (structured JSON answer);
+- wrap-up turn: when the next turn is the last one (`maxTurns`), the priced usage passed 80%
+  of `maxUsd` or 85% of the timeout is gone, a user message tells the model the limit is
+  reached and to answer with the JSON summary now (unfinished work in `warnings`), and the
+  request carries `tool_choice: "none"` (tools stay defined so the history stays valid);
+- it fails only if the wrap-up turn still gives no answer, a turn with tool calls passes
+  `maxUsd` (the hard cap), or the timeout passes, carrying the usage so far for the ledger.
 
 **`openai-image`** uses the official `openai` SDK (`images.generate`, `images.edit`) and needs
 `OPENAI_API_KEY`.

@@ -139,7 +139,8 @@ describe('openai-agent provider', () => {
     const r = await p.run({ ...base, system: 'sys', images: [{ path: pic, name: 'ref.png', mediaType: 'image/png' }], toolset: [echo], effort: 'medium', progress: (m) => progress.push(m) });
     expect(r).toMatchObject({ data: { summary: 'ok' }, turns: 2, usage: { inputTokens: 2000, cachedInputTokens: 800, outputTokens: 200 } });
     const [first, second] = client.bodies;
-    expect(first).toMatchObject({ model: 'gpt-x', instructions: 'sys', store: false, include: ['reasoning.encrypted_content'], reasoning: { effort: 'medium' }, parallel_tool_calls: false });
+    expect(first).toMatchObject({ model: 'gpt-x', instructions: 'sys', store: false, include: ['reasoning.encrypted_content'], reasoning: { effort: 'medium' }, parallel_tool_calls: true });
+    expect(first!.tool_choice).toBeUndefined();
     expect(first!.tools).toEqual([{ type: 'function', name: 'snap', description: 'render', parameters: echo.parameters, strict: false }]);
     expect(first!.text).toMatchObject({ format: { type: 'json_schema', name: 'template-agent', strict: true } });
     const content = first!.input[0]!.content as { type: string; image_url?: string }[];
@@ -176,6 +177,9 @@ describe('openai-agent provider', () => {
     expect((err as Error).message).toMatch(/no final answer after 3 turns/);
     expect(loop.bodies).toHaveLength(3);
     expect(err.usage?.inputTokens).toBe(3000);
+    // The last turn was the wrap-up turn: tools still defined, but no tool calls allowed.
+    expect(loop.bodies.map((b) => b.tool_choice)).toEqual([undefined, undefined, 'none']);
+    expect(loop.bodies[2]!.tools).toHaveLength(1);
 
     const capped = new OpenAiAgentProvider({ name: 'openai-agent', timeoutMs: 5000, client: stubClient([() => turn([call('snap', {})])]) });
     await expect(capped.run({ ...base, toolset: [echo], maxUsd: 0.05, costOf: (u) => (u.inputTokens ?? 0) / 20_000 })).rejects.toThrow(/cost cap of 0.05 USD after 2 turn/);
@@ -194,6 +198,57 @@ describe('openai-agent provider', () => {
     const cancelled = slow.run({ ...base, toolset: [echo], signal: job.signal });
     job.abort();
     await expect(cancelled).rejects.toThrow(/cancelled/);
+  });
+
+  it('sends a wrap-up turn with tool_choice none on the last turn and gets the answer', async () => {
+    const client = stubClient([() => turn([call('snap', {})]), () => turn([call('snap', {})]), () => final({ summary: 'częściowo', warnings: ['brak ikon'] })]);
+    const progress: string[] = [];
+    const p = new OpenAiAgentProvider({ name: 'openai-agent', timeoutMs: 5000, client });
+    const r = await p.run({ ...base, toolset: [echo], maxTurns: 3, progress: (m) => progress.push(m) });
+    expect(r).toMatchObject({ data: { summary: 'częściowo', warnings: ['brak ikon'] }, turns: 3 });
+    expect(client.bodies.map((b) => b.tool_choice)).toEqual([undefined, undefined, 'none']);
+    const last = client.bodies[2]!;
+    expect(last.tools).toHaveLength(1);
+    // The wrap-up message follows the last tool output, so the history stays valid.
+    expect(last.input.at(-2)).toMatchObject({ type: 'function_call_output' });
+    expect(last.input.at(-1)).toMatchObject({ role: 'user', content: [{ type: 'input_text', text: expect.stringMatching(/turn limit.*Stop calling tools/s) }] });
+    expect(client.bodies[1]!.input.some((i) => i.role === 'user' && i !== client.bodies[1]!.input[0])).toBe(false);
+    expect(progress).toContain('Agent kończy pracę (limit)…');
+  });
+
+  it('wraps up near the cost cap (80% of maxUsd) before the turn limit', async () => {
+    const client = stubClient([() => turn([call('snap', {})]), () => turn([call('snap', {})]), () => final({ summary: 'ok', warnings: [] })]);
+    const p = new OpenAiAgentProvider({ name: 'openai-agent', timeoutMs: 5000, client });
+    // 0.05 USD per turn: after 2 turns 0.10 > 80% of 0.11, so turn 3 is the wrap-up turn.
+    const r = await p.run({ ...base, toolset: [echo], maxTurns: 20, maxUsd: 0.11, costOf: (u) => (u.inputTokens ?? 0) / 20_000 });
+    expect(r.turns).toBe(3);
+    expect(client.bodies.map((b) => b.tool_choice)).toEqual([undefined, undefined, 'none']);
+    expect(JSON.stringify(client.bodies[2]!.input.at(-1))).toMatch(/cost cap/);
+
+    // A wrap-up turn that still calls tools ends the run with the usage so far.
+    const stubborn = stubClient([() => turn([call('snap', {})])]);
+    const q = new OpenAiAgentProvider({ name: 'openai-agent', timeoutMs: 5000, client: stubborn });
+    const err = await q.run({ ...base, toolset: [echo], maxTurns: 20, maxUsd: 0.11, costOf: (u) => (u.inputTokens ?? 0) / 20_000 }).catch((e: unknown) => e as ProviderError & { usage?: { inputTokens: number } });
+    expect(err).toBeInstanceOf(ProviderError);
+    expect((err as Error).message).toMatch(/cost cap of 0.11 USD after 3 turn/);
+    expect(stubborn.bodies).toHaveLength(3);
+    expect(err.usage?.inputTokens).toBe(3000);
+  });
+
+  it('runs all parallel calls of one turn, in order, and answers each', async () => {
+    const ran: string[] = [];
+    const writer: AgentTool = { name: 'write_file', description: 'write', parameters: { type: 'object' }, run: async (a) => (ran.push(String(a.path)), { text: `wrote ${String(a.path)}` }) };
+    const client = stubClient([
+      () => turn([call('write_file', { path: 'a.svg' }, 'w1'), call('write_file', { path: 'b.svg' }, 'w2'), call('write_file', { path: 'c.svg' }, 'w3'), call('snap', {}, 's1')]),
+      () => final({ summary: 'ok', warnings: [] }),
+    ]);
+    const p = new OpenAiAgentProvider({ name: 'openai-agent', timeoutMs: 5000, client });
+    const r = await p.run({ ...base, toolset: [writer, echo] });
+    expect(r.turns).toBe(2);
+    expect(ran).toEqual(['a.svg', 'b.svg', 'c.svg']);
+    const outs = client.bodies[1]!.input.filter((i) => i.type === 'function_call_output');
+    expect(outs.map((o) => o.call_id)).toEqual(['w1', 'w2', 'w3', 's1']);
+    expect(outs[0]!.output).toBe('wrote a.svg');
   });
 
   it('rejects an answer that is not JSON and an incomplete response', async () => {
@@ -376,7 +431,8 @@ describe('template-agent stage (fake agent, fake snapper)', () => {
     return (await (await http(`/studio/api/assistant/jobs/${id}`)).json()) as JobInfo;
   }
 
-  const agent = () => runtime.registry.agent('agent', runtime.config.get().providers.agent!) as unknown as { agentRuns: { toolset?: AgentTool[]; tools: string[]; system?: string; maxUsd?: number }[] };
+  const agent = () =>
+    runtime.registry.agent('agent', runtime.config.get().providers.agent!) as unknown as { agentRuns: { toolset?: AgentTool[]; tools: string[]; system?: string; task?: string; maxTurns?: number; maxUsd?: number }[] };
   const ledger = (): LedgerEntry[] =>
     readFileSync(join(config.studioDir, LEDGER_FILE), 'utf8')
       .trim()
@@ -405,7 +461,11 @@ describe('template-agent stage (fake agent, fake snapper)', () => {
     expect(runReq.tools).toEqual([]);
     expect(runReq.toolset?.map((t) => t.name)).toEqual(['list_files', 'read_file', 'write_file', 'snap']);
     expect(runReq.system).toContain('Mode TRACE');
+    expect(runReq.system).toContain('# Working order');
     expect(runReq.maxUsd).toBe(0.5);
+    expect(runReq.maxTurns).toBe(30);
+    expect(runReq.task).toMatch(/Budget: at most 30 turns .* and 0\.50 USD/s);
+    expect(runReq.task).toMatch(/by turn 28 at the latest/);
     // Snapped in the sandbox, then each sample card in debug plus one trim for the previews.
     expect(snaps.every((s) => s.dir.endsWith('/work/agent'))).toBe(true);
     expect(snaps.map((s) => s.mode)).toEqual(['debug', 'debug', 'debug', 'trim']);
@@ -451,11 +511,43 @@ describe('template-agent stage (fake agent, fake snapper)', () => {
     expect(job.error?.message).toMatch(/błędy renderu/);
 
     problems = [];
+    // The refused write ends the (fake) run, but the valid files it wrote before are kept for review.
     override({ agentFiles: { 'icons/evil.svg': '<svg/>' } });
     job = await run(await plan('szablon', ['uploads/karta.png']));
-    expect(job.status).toBe('failed');
-    expect(job.error?.message).toMatch(/only write under/);
+    expect(job.status, JSON.stringify(job.error)).toBe('done');
+    expect(job.result!.warnings[0]).toMatch(/^Agent nie skończył pracy \(.*only write under/);
+    expect(job.result!.files.map((f) => f.path)).not.toContain('icons/evil.svg');
     expect(await ws.has('icons/evil.svg')).toBe(false);
+  });
+
+  it('keeps valid files of a run that hit a limit, with a warning; fails in Polish with the cost when nothing is usable', async () => {
+    const override = (options: Record<string, unknown>) =>
+      writeFileSync(join(config.studioDir, 'pipeline.yaml'), AGENT_CONFIG.replace('agent: { type: fake, billing: usd, options: {} }', `agent: { type: fake, billing: usd, options: ${JSON.stringify(options)} }`));
+
+    override({ agentFail: 'no final answer after 30 turns' });
+    let job = await run(await plan('szablon', ['uploads/karta.png']));
+    expect(job.status, JSON.stringify(job.error)).toBe('done');
+    expect(job.result!.warnings[0]).toBe('Agent nie skończył w limicie: 30 kroków; sprawdź podgląd.');
+    expect(job.result!.summary.join(' ')).toMatch(/do sprawdzenia/);
+    expect(job.result!.files.map((f) => f.path)).toContain('templates/karta/template.yaml');
+    // 100k input at 2 $/M + 1k output at 10 $/M.
+    expect(job.result!.costUsd).toBeCloseTo(0.21, 6);
+    expect(ledger().filter((e) => e.stage === 'template-agent').at(-1)).toMatchObject({ costUsd: 0.21, error: expect.stringMatching(/no final answer/) });
+    await post(`/studio/api/assistant/jobs/${job.id}/reject`);
+
+    override({ agentFail: 'stopped at the cost cap of 0.50 USD after 9 turn(s)', agentFiles: { 'templates/karta/template.yaml': 'size: { width: 63, height: 88 }\nlayers: []\n' } });
+    job = await run(await plan('szablon', ['uploads/karta.png']));
+    expect(job.status).toBe('failed');
+    expect(job.error?.message).toBe('Agent nie zdążył zbudować szablonu w limicie kosztu 0,50 $ (koszt 0,21 $). Nic nie zostało zapisane. Spróbuj prostszej prośby.');
+    expect(job.error?.details.join('\n')).toMatch(/nie przeszedł walidacji/);
+    expect(await ws.has('templates/karta/template.yaml')).toBe(false);
+    expect(ledger().filter((e) => e.stage === 'template-agent').at(-1)).toMatchObject({ costUsd: 0.21 });
+
+    // Nothing written at all (the provider failed before any tool call).
+    override({ fail: 'no final answer after 30 turns' });
+    job = await run(await plan('szablon, przerysuj jako SVG', ['uploads/karta.png']));
+    expect(job.status).toBe('failed');
+    expect(job.error?.message).toBe('Agent nie zdążył zbudować szablonu w limicie 30 kroków (koszt 0,00 $). Nic nie zostało zapisane. Spróbuj prostszej prośby albo trybu trace.');
   });
 
   it('frame from a description: image-gen draws the frame, the agent builds a frame template on it', async () => {

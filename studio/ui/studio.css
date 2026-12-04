@@ -150,6 +150,8 @@ pre.error { background: #fbeeec; padding: 0.6rem 0.8rem; border-radius: 0.4rem; 
 .estimate { font-weight: 500; }
 .question { background: #fff7e0; padding: 0.4rem 0.6rem; border-radius: 0.4rem; }
 .progress { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.15rem; font-size: 0.85rem; }
+.progress .agent-steps summary { cursor: pointer; font-family: inherit; font-size: inherit; }
+.progress .agent-steps ol { margin: 0.2rem 0 0; padding-left: 1.2rem; display: grid; gap: 0.1rem; max-height: 12rem; overflow: auto; }
 .job ul { margin: 0; padding-left: 1.2rem; }
 .previews { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: 0.5rem; }
 .previews figure { margin: 0; text-align: center; font-size: 0.75rem; color: var(--muted); }

@@ -12,7 +12,14 @@
  *   included as encrypted content; OpenAI's prompt cache makes the repeated prefix cheap
  *   (usage.cachedInputTokens, priced at `cachedInput`).
  * - Limits: `maxTurns` model calls, the provider's `timeoutSec` for the whole run, `maxUsd`
- *   (usage priced by the runtime). Hitting one is an error carrying the usage so far.
+ *   (usage priced by the runtime). Before a limit is hit the loop sends one wrap-up turn: when
+ *   the next turn is the last one, the priced usage passed 80% of `maxUsd` or 85% of the time
+ *   is gone, a user message tells the model to stop and answer, and the request carries
+ *   `tool_choice: none` (tools stay defined so the history stays valid). Only if that turn
+ *   still gives no answer, or a turn passes `maxUsd` with tool calls, or the deadline passes,
+ *   the run fails with an error carrying the usage so far (for the ledger).
+ * - Parallel tool calls are allowed (many independent writes take one turn); the calls of a
+ *   turn run one after another, in order.
  * - The final answer is the first turn without function calls; with `schema` it is
  *   structured output (`text.format = json_schema`, strict).
  */
@@ -52,7 +59,17 @@ export interface OpenAiAgentOptions {
 
 /** Longest tool output text sent back to the model, characters. */
 const MAX_TOOL_TEXT = 60_000;
-const DEFAULT_TURNS = 24;
+const DEFAULT_TURNS = 30;
+/** Share of maxUsd (priced usage so far) after which the next turn is the wrap-up turn. */
+const WRAP_UP_COST_SHARE = 0.8;
+/** Share of the run's timeout after which the next turn is the wrap-up turn. */
+const WRAP_UP_TIME_SHARE = 0.85;
+
+/** The user message of the wrap-up turn. */
+function wrapUpText(reason: 'turns' | 'cost' | 'time'): string {
+  const limit = reason === 'turns' ? 'the turn limit' : reason === 'cost' ? 'the cost cap' : 'the time limit';
+  return `You have reached ${limit} of this run. Stop calling tools now (tool calls are disabled for this turn) and answer with the JSON summary at once, about the files as they are on disk. List in warnings, in Polish, what is unfinished or not checked.`;
+}
 
 export class OpenAiAgentProvider implements AgentProvider {
   readonly name: string;
@@ -99,8 +116,21 @@ export class OpenAiAgentProvider implements AgentProvider {
       const input: Record<string, unknown>[] = [{ role: 'user', content: [{ type: 'input_text', text: req.task }, ...pictures] }];
       const toolDefs = [...tools.values()].map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.parameters, strict: false }));
 
+      const started = Date.now();
+      const nearCap = () => req.maxUsd !== undefined && req.costOf !== undefined && req.costOf(usage) > WRAP_UP_COST_SHARE * req.maxUsd;
+      const nearDeadline = () => Date.now() - started > WRAP_UP_TIME_SHARE * this.opts.timeoutMs;
+      // Why the run is wrapping up: the turn limit, the cost cap or the deadline.
+      let wrapUp: 'turns' | 'cost' | 'time' | undefined;
+
       for (let turn = 1; turn <= maxTurns; turn++) {
         if (signal.aborted) fail(stopped());
+        if (!wrapUp) {
+          wrapUp = turn === maxTurns ? 'turns' : nearCap() ? 'cost' : nearDeadline() ? 'time' : undefined;
+          if (wrapUp) {
+            input.push({ role: 'user', content: [{ type: 'input_text', text: wrapUpText(wrapUp) }] });
+            req.progress?.('Agent kończy pracę (limit)…');
+          }
+        }
         let res: AgentResponse;
         try {
           res = await client.responses.create(
@@ -108,7 +138,8 @@ export class OpenAiAgentProvider implements AgentProvider {
               model: req.model,
               ...(req.system ? { instructions: req.system } : {}),
               input,
-              ...(toolDefs.length ? { tools: toolDefs, parallel_tool_calls: false } : {}),
+              // The tools stay defined on the wrap-up turn so the history stays valid; tool_choice none forbids new calls.
+              ...(toolDefs.length ? { tools: toolDefs, parallel_tool_calls: true, ...(wrapUp ? { tool_choice: 'none' } : {}) } : {}),
               ...(req.schema ? { text: { format: { type: 'json_schema', name: req.schema.name, schema: req.schema.schema, strict: true } } } : {}),
               ...(req.effort ? { reasoning: { effort: req.effort } } : {}),
               store: false,
@@ -127,12 +158,10 @@ export class OpenAiAgentProvider implements AgentProvider {
         if (res.status && res.status !== 'completed') {
           fail(`OpenAI response ${res.status}${res.incomplete_details?.reason ? ` (${res.incomplete_details.reason})` : ''}`);
         }
-        if (req.maxUsd !== undefined && req.costOf && req.costOf(usage) > req.maxUsd) {
-          fail(`stopped at the cost cap of ${req.maxUsd.toFixed(2)} USD after ${turn} turn(s)`);
-        }
 
         const calls = res.output.filter((o) => o.type === 'function_call');
         if (!calls.length) {
+          // A final answer is kept even if this turn passed the cap: it is paid for already.
           const text = res.output_text ?? outputText(res.output);
           let data: unknown;
           if (req.schema) {
@@ -144,8 +173,15 @@ export class OpenAiAgentProvider implements AgentProvider {
           }
           return { text, data, usage, turns: turn };
         }
-        if (turn === maxTurns) break;
+        if (req.maxUsd !== undefined && req.costOf && req.costOf(usage) > req.maxUsd) {
+          fail(`stopped at the cost cap of ${req.maxUsd.toFixed(2)} USD after ${turn} turn(s)`);
+        }
+        // The wrap-up turn was the last chance.
+        if (wrapUp === 'turns') fail(`no final answer after ${turn} turns`);
+        if (wrapUp === 'cost') fail(`stopped at the cost cap of ${req.maxUsd!.toFixed(2)} USD after ${turn} turn(s): no final answer`);
+        if (wrapUp === 'time') fail(`timed out after ${Math.round(this.opts.timeoutMs / 1000)} s: no final answer`);
         input.push(...res.output);
+        // Parallel calls of one turn run one after another, in order.
         for (const call of calls) {
           const name = String(call.name ?? '');
           const out = await runTool(tools.get(name), name, String(call.arguments ?? ''), signal, req.progress);
@@ -184,6 +220,7 @@ function toolLabel(name: string, args: Record<string, unknown>): string {
   const path = typeof args.path === 'string' ? ` ${args.path}` : '';
   if (name === 'write_file') return `Agent zapisuje${path}…`;
   if (name === 'read_file') return `Agent czyta${path}…`;
+  if (name === 'list_files') return 'Agent przegląda pliki…';
   if (name === 'snap') return 'Agent renderuje podgląd…';
   return `Agent: ${name}${path}`;
 }
