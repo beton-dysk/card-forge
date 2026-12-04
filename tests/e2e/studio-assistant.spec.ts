@@ -99,7 +99,9 @@ test('assistant: plan -> run -> diff -> accept with the fake provider', async ({
   await page.getByLabel('Hasło').fill(PASSWORD);
   await page.getByRole('button', { name: 'Zaloguj' }).click();
   await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
-  await expect(page.locator('.spend')).toContainText('plan Claude');
+  await expect(page.locator('.spend')).toContainText('Wydatki AI');
+  // No claude-plan provider in use: no Claude plan meter.
+  await expect(page.locator('.spend')).not.toContainText('plan Claude');
 
   await page.goto(`${ORIGIN}/studio/#/deck/e2e-ai`);
   await expect(page.getByRole('heading', { name: 'Talia AI' })).toBeVisible();

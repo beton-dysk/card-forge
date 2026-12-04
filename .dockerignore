@@ -20,6 +20,9 @@ private
 README.md
 CLAUDE.md
 docs
+# The studio's template agent builds its system prompt from these two (studio/agent/prompt.ts).
+!docs/authoring.md
+!docs/design.md
 lab.toml
 .gitattributes
 .gitignore

@@ -5,7 +5,7 @@
  *
  * - TextProvider: one structured completion (router, deck edits).
  * - ImageProvider: image generation and editing (image-gen, image-edit).
- * - AgentProvider: an agent run in a job directory (stages come later).
+ * - AgentProvider: an agent run in a job sandbox with the tools a stage gives it (template-agent).
  * - Stage: one step of an intent; it estimates its cost and runs against a job.
  */
 import type { Library } from '../../../src/library.ts';
@@ -43,8 +43,10 @@ export interface InputImage {
 
 /** Token usage and cost as reported by a provider (any field may be missing). */
 export interface Usage {
-  /** Text input tokens. */
+  /** Text input tokens (all of them, cached ones included). */
   inputTokens?: number;
+  /** Of inputTokens, those served from the provider's prompt cache (priced at `cachedInput`). */
+  cachedInputTokens?: number;
   /** Text output tokens. */
   outputTokens?: number;
   /** Image input tokens (image models: the reference pictures). */
@@ -115,16 +117,52 @@ export interface ImageProvider {
   edit(request: ImageRequest): Promise<ImageResult>;
 }
 
+/** What a tool returns to the agent: text, optionally with pictures (e.g. a rendered card). */
+export interface AgentToolOutput {
+  text: string;
+  images?: { data: Buffer; mediaType: string }[];
+}
+
+/**
+ * A tool an agent may call. The stage implements it (e.g. scoped to a job sandbox); the
+ * provider only describes it to the model and runs it. A throw is reported to the model as
+ * a tool error, so it can correct itself.
+ */
+export interface AgentTool {
+  name: string;
+  description: string;
+  /** JSON Schema of the arguments (an object). */
+  parameters: Record<string, unknown>;
+  run(args: Record<string, unknown>, signal?: AbortSignal): Promise<AgentToolOutput>;
+}
+
 export interface AgentRequest {
+  /** The task (first user message). */
   task: string;
-  /** The agent's working directory (a job copy; it may write only there). */
+  /** System prompt. */
+  system?: string;
+  /** Pictures attached to the task (e.g. the reference card). */
+  images?: InputImage[];
+  /** The agent's working directory (a job sandbox; it may write only there). */
   workdir: string;
-  /** Allowed tools, e.g. ["Read", "Write", "Edit", "Bash(npm run studio-snap:*)"]. */
+  /**
+   * CLI tool names for agents that bring their own tools (claude-code), e.g.
+   * ["Read", "Write", "Edit"]. Providers with a tool loop (openai-agent) use `toolset`.
+   */
   tools: string[];
+  /** Tools implemented by the stage (openai-agent). */
+  toolset?: AgentTool[];
   model: string;
   maxTurns?: number;
   effort?: Effort;
+  /** Structured final answer. */
   schema?: JsonSchema;
+  /** Stop once the run would cost more than this (USD, with `costOf`). */
+  maxUsd?: number;
+  /** Cost of usage so far, USD (from the price list). */
+  costOf?: (usage: Usage) => number;
+  /** Progress messages for the user (Polish), e.g. the tool being run. */
+  progress?: (message: string) => void;
   signal?: AbortSignal;
 }
 
@@ -247,6 +285,22 @@ export interface ImageOutcome extends ImageResult {
   costUsd: number;
 }
 
+/** An agent run as a stage asks for it (the model, effort and turns come from the step). */
+export type AgentCall = Omit<AgentRequest, 'model' | 'effort' | 'maxUsd' | 'costOf' | 'signal'>;
+
+export interface AgentCallOptions {
+  /** Most the run may cost, USD (lowered to what is left of the monthly budget). */
+  maxUsd: number;
+  signal?: AbortSignal;
+}
+
+export interface AgentOutcome extends AgentResult {
+  provider: string;
+  billing: Billing;
+  /** Actual cost, USD. */
+  costUsd: number;
+}
+
 /** Provider access for stages: cache, budget, ledger and fallback included (runtime.ts). */
 export interface StageRuntime {
   complete(step: StepConfig, call: TextCall, options?: CallOptions & { signal?: AbortSignal; workdir?: string }): Promise<CallOutcome>;
@@ -256,6 +310,10 @@ export interface StageRuntime {
   image(step: StepConfig, call: ImageCall, options?: ImageCallOptions): Promise<ImageOutcome>;
   /** Estimate of image calls whose prompt is not known yet: `count` pictures with `refs` reference pictures each. */
   estimateImages(step: StepConfig, spec: { count: number; promptChars: number; refs: number; outputImageTokens: number }): StageEstimate;
+  /** One agent run: budget check, a cost cap, one ledger entry; never cached, no fallback. */
+  agent(step: StepConfig, call: AgentCall, options: AgentCallOptions): Promise<AgentOutcome>;
+  /** Estimate of an agent run from its expected usage. */
+  estimateAgent(step: StepConfig, usage: Usage): StageEstimate;
 }
 
 /** Everything a stage gets (see jobs.ts). */
@@ -288,6 +346,8 @@ export interface StageOutput {
   warnings?: string[];
   /** Cards to render as previews. */
   previews?: { deck: string; template: string; cards: Record<string, unknown>[] }[];
+  /** Previews the stage rendered itself (absolute PNG paths), e.g. of a template that is only in the job. */
+  snapshots?: { deck: string; card: string; file: string }[];
   /** Cost of a produced file (workspace path -> USD), shown next to the picture in the diff view. */
   fileCosts?: Record<string, number>;
 }

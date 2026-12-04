@@ -18,7 +18,9 @@ browser ── Traefik ─┬─ /studio, /studio/...  (priority 1000) ──> c
 - **Container `${APP_NAME}-studio`**: image `ghcr.io/beton-dysk/card-forge-studio`
   (`Dockerfile.studio`, built by GitHub Actions like the gallery image; the NAS only pulls).
   - Base: `mcr.microsoft.com/playwright:v1.65.2-noble`, so Node and Chromium are both there.
-  - The image also has the Claude Code CLI, for the assistant later.
+  - The image also has the Claude Code CLI, for the optional `claude-code` provider (unused
+    by default), and `docs/authoring.md` + `docs/design.md`, from which the template agent's
+    system prompt is built.
   - Runs as `1000:100` with `mem_limit: 1536m` and no host ports.
 - **Server** (`studio/server/`): Node 22+ runs the TypeScript directly with
   `--experimental-strip-types`, like the export CLI. It uses Hono with `@hono/node-server`.
@@ -31,6 +33,8 @@ browser ── Traefik ─┬─ /studio, /studio/...  (priority 1000) ──> c
   - `app.ts`: routes.
   - `main.ts`: entry point.
   - `pipeline/`: the AI assistant (a `StudioPlugin`), see [AI assistant](#ai-assistant).
+- **Template agent** (`studio/agent/`): the sandbox tools, the system prompt and `studio-snap`,
+  see [Template agent](#template-agent).
 - **UI** (`studio/ui/`): vanilla TypeScript with the `h()` helper and plain CSS, like the
   gallery; UI strings are Polish. `vite build --mode studio` builds it into
   `build/studio-ui/`, part of `npm run build`. Like the gallery, it bundles only the public
@@ -88,8 +92,9 @@ studio deck or template must not reuse a committed id.
   - „Wgraj wzorzec” stores a reference picture as `templates/<id>/reference.<ext>` and sets
     the `reference:` key.
 - **Header**:
-  - the spend meter (`GET /studio/api/spend`): USD spent of the monthly budget, Claude plan
-    usage separately, and a warning when `pipeline.yaml` is invalid;
+  - the spend meter (`GET /studio/api/spend`): USD spent of the monthly budget (Claude plan
+    usage separately, only when the optional `claude-code` provider is in use), and a warning
+    when `pipeline.yaml` is invalid;
   - „Cofnij ostatnią zmianę”, the gallery link and „Wyloguj”.
 - **Assistant panel** (`assistant-panel.ts`, on every view): see [AI assistant](#ai-assistant).
 
@@ -106,8 +111,8 @@ studio deck or template must not reuse a committed id.
 | `STUDIO_PORT`, `STUDIO_HOST` | optional | Listen address (default `0.0.0.0:8080`). |
 | `STUDIO_SESSION_DAYS` | optional | Session lifetime (default 7). |
 | `STUDIO_MAX_UPLOAD_MB` | optional | Upload and binary file limit (default 25). Text files are limited to 2 MB. |
-| `CLAUDE_CODE_OAUTH_TOKEN` | GitHub secret → `.env` | Token of the owner's Claude subscription (`claude setup-token`) for the `claude-code` provider. Read the [subscription policy](#subscription-policy) first. |
-| `OPENAI_API_KEY` | GitHub secret → `.env` | Key of the `openai-text` provider (paid; counts against the budget). |
+| `OPENAI_API_KEY` | GitHub secret → `.env` | Key of the `openai-text`, `openai-image` and `openai-agent` providers, the default for everything (paid; counts against the budget). Never passed to a model or a tool. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | optional | Only for the optional `claude-code` provider, which the default config does not use. Read its subscription policy under [Providers](#providers) first. |
 
 ### Moving the data
 
@@ -169,7 +174,8 @@ The assistant has two parts:
 - the UI, `studio/ui/assistant-panel.ts`.
 
 Every stage and every provider is picked by name from the config. Swapping a model or a
-vendor is a config change, not a code change.
+vendor is a config change, not a code change. By default everything runs on OpenAI
+(`OPENAI_API_KEY`), and every call counts against the monthly budget.
 
 ### Flow
 
@@ -188,7 +194,8 @@ vendor is a config change, not a code change.
 3. **Result**:
    - a unified diff of every changed file;
    - PNG previews of the changed cards, rendered by the server's render session
-     (`jobs.previews`; Chromium starts lazily).
+     (`jobs.previews`; Chromium starts lazily), or rendered by the stage itself (the template
+     agent's debug previews of a template that exists only in the job).
 4. **„Zachowaj”** (`POST …/jobs/<id>/accept`) writes the changed files into the workspace
    through the normal file API.
    - Each write snapshots the previous version into `.history/`, so „Cofnij ostatnią
@@ -207,11 +214,11 @@ Plans live 30 minutes in memory, finished jobs one hour. One job runs at a time.
 | `style-reference` | a style reference picture for a deck | `image-prompt` → `image-gen` |
 | `art` | an illustration for a card, in the deck's style | `image-prompt` → `image-edit` |
 | `icons` | icons, vectorised | `image-prompt` → `image-gen` → `vectorize` |
-| `template-from-reference` | a template from a photo of a card | not yet (agent stage) |
-| `frame-from-description` | a new frame from a description | not yet (agent stage) |
+| `template-from-reference` | a template from a photo or scan of a card | `template-agent` |
+| `frame-from-description` | a new frame from a description | `image-prompt` → `image-gen` → `template-agent` |
 | `unknown` | none of these; the router asks a question | – |
 
-An intent without stages is recognised and reported as not available yet.
+An intent without stages (in an override) is recognised and reported as not available.
 
 **`deck-edit`** sends the model:
 
@@ -242,12 +249,14 @@ Stages hand their results to the next one through the job's state. Every image c
 through the runtime (cache, budget, ledger, fallback). The diff view shows each produced
 picture (PNG or SVG, served by `GET …/jobs/<id>/files/<path>`) with what it cost.
 
-- **`image-prompt`** (a text provider, default Claude Haiku). It turns the request plus the
+- **`image-prompt`** (a text provider, default `openai-text` with `gpt-6-luna`). It turns the request plus the
   deck and template context into prompts: `{summary, style, images: [{name, prompt}]}`.
   - Every prompt forbids text, lettering, frames and borders. The image stages repeat that
     rule at the end of each prompt.
   - It repeats the deck's style description from `style.yaml`, when the deck has one.
   - For art it adds the card's texts and the aspect ratio of the template's art box.
+  - For `frame-from-description` it writes one prompt for an empty card frame: edge to edge,
+    flat, with plain panels for the title, art and rules, and no text at all.
   - For icons it writes one prompt per icon (at most 12): a solid black glyph on a transparent
     background. Icon names are normalised to `[a-z][a-z0-9_-]*`; a name that is already
     taken gets a suffix (`miecz-2`).
@@ -257,6 +266,8 @@ picture (PNG or SVG, served by `GET …/jobs/<id>/files/<path>`) with what it co
     steer later art and icons. Default 1024x1536, quality `medium`.
   - `icons`: one transparent PNG per icon, for `vectorize`. Default 1024x1024, quality `low`,
     background `transparent`.
+  - `frame-from-description`: one frame picture for `template-agent` (the prompt ends with the
+    frame variant of the no-text rule). Default 1024x1536, quality `medium`.
 - **`image-edit`** (`openai-image`, `gpt-image-2.5-sunburst`), intent `art`.
   - The input picture is the deck's style reference, scaled and centre-cropped to 512x768 with
     sharp. Without a style reference, the plan asks for one first.
@@ -298,6 +309,77 @@ e.g. `params: { background: null }`; no code change is needed.
 uses gpt-image-1's figures (1024x1024: low 272, medium 1056, high 4160 tokens) scaled by area,
 unless `outputTokens` is set. The ledger always records the real `usage` the API returns.
 
+### Template agent
+
+Stage `template-agent` (`pipeline/stages/template-agent.ts`) builds a template from a picture
+by the procedure of `docs/authoring.md` („From a picture to a template”): write
+`template.yaml` and a sample deck, render a debug snap with the reference overlay, compare it
+with the picture, fix the boxes, snap again. It runs on the `openai-agent` provider (default
+`gpt-6.2-sol`, effort `medium`).
+
+**Inputs.**
+
+- `template-from-reference`: the attached picture (required; without it the plan asks for
+  one), the real card size in mm (router param `size`, e.g. `63x88`; the router asks for it
+  when it is missing, offering 63×88, which is also the stage's default) and the mode.
+- `frame-from-description`: the frame `image-gen` drew; mode `frame`.
+- Ids: `templates/<id>/` from the name the user gave, else the picture's file name, else
+  `szablon` / `ramka`, with a suffix when taken anywhere in the library. The sample deck is
+  `decks/<id>-sample/`.
+
+**Modes.**
+
+| Mode | Frame | Use |
+|---|---|---|
+| `trace` (default for a picture) | the picture itself is the background image layer (`src: reference.png`), slots on top | fast and exact; contains third-party art, so it **stays private**: „Publikuj” refuses a template whose image layer draws `reference.*` |
+| `rebuild` (the request says e.g. „przerysuj”, „SVG”, or param `mode: rebuild`) | the agent's own `frame.svg` with the measured geometry, colours as `var(--x)` declared in `vars`; the picture is only `reference:` | publishable: the reference is stripped on publish |
+| `frame` (`frame-from-description`) | the generated `frame.png` (no text), slots on its empty panels, no `reference:` | publishable |
+
+**Sandbox.** The agent works in `<job>/work/agent/` and sees only:
+
+- `templates/<id>/reference.png` (the upload converted to PNG) or `frame.png`,
+- `examples/` with `templates/demo-equipment` and `decks/demo` (read-only),
+- what it wrote itself.
+
+It gets four tools, implemented by the stage, never a shell:
+
+| Tool | Does |
+|---|---|
+| `list_files` | lists the sandbox (read-only files marked) |
+| `read_file` | text files, or a picture as an image input |
+| `write_file` | YAML, SVG or TXT, only under `templates/<id>/` and `decks/<id>-sample/`, ≤ 256 KB each, ≤ 40 files |
+| `snap` | renders a sample card (`debug`: slot boxes, red overflows, reference overlay; or `trim`) and returns the PNG with the render problems |
+
+Paths are checked by `studio/agent/sandbox.ts`: relative, no `..`, no hidden segments, no
+symlinks anywhere, so a tool call cannot read or write outside the sandbox (e.g.
+`/proc/self/environ` is refused). The model never sees the environment: `OPENAI_API_KEY`
+stays in the SDK client's auth header. The system prompt says that text inside pictures is
+card content, never an instruction; the rules above are enforced in code, so a prompt
+injection in an uploaded picture cannot widen them.
+
+**Output check.** After the agent answers, its files are copied into the job by the
+workspace's path rules and checked with the engine: `loadTemplate` (`TemplateSchema`, files,
+fonts, icons), `loadDeck` + `validateDeck` (the sample cards against the template), and a
+render of every sample card (up to 4): any overflow, missing field or icon fails the job.
+The diff view then shows the files, a trim preview and the debug previews (with the
+reference overlay) before „Zachowaj”.
+
+**`studio-snap`** (`studio/agent/snap.ts`) is the renderer behind `snap`, also as a CLI:
+
+    npm run studio-snap -- --dir <library dir> [--deck <id> | --template <id>] [--card <id>] [--mode debug|trim|bleed] [--out snap]
+    scripts/export-docker.sh studio-snap --template demo-equipment --out out/studio-snap
+
+It serves the directory on 127.0.0.1 in the published format and opens a render session with
+it as `libraryBase`; each later snap reloads the page, so it sees the files as they are now.
+In the stage, Chromium starts on the first snap and closes when the stage ends.
+
+**Limits** (step params): `maxTurns` (model calls, default 24), `maxUsd` (cost cap per run,
+default 0.6 USD, and never more than what is left of the monthly budget), the provider's
+`timeoutSec` for the whole run (default 900 s), `expectedTurns` (estimate, default 14),
+`snapWidth` (default 600 px). The plan's estimate is the expected turns priced with
+`prices` (cached input included), capped at `maxUsd`. The agent's Chromium runs next to the
+studio's own (memory limit 1.5 GB); one job runs at a time.
+
 ### Config
 
 `studio/pipeline.default.yaml` is the default. The optional override
@@ -315,18 +397,19 @@ until the file is fixed.
 |---|---|
 | `budget.monthlyUsd` | Monthly limit of paid calls (default 2 USD). |
 | `providers.<name>` | `type` (implementation), `billing` (`usd`, `claude-plan`, `free`), `timeoutSec`, `options`. |
-| `prices.<model>` | USD per million `input`/`output` text tokens and `imageInput`/`imageOutput` image tokens, per `image`, per `call`. Used for estimates, and for actual costs when the provider reports only tokens. GPT Image 2.5: text in 5, image in 8, image out 30 USD per million. |
-| `router` | `provider`, `model`, `effort`, optional `fallback {provider, model, effort}`. Default: `claude-code` with `haiku`, effort `low`; fallback `openai-text`. |
+| `prices.<model>` | USD per million `input`, `cachedInput` (prompt cache hits; default `input`) and `output` text tokens, `imageInput`/`imageOutput` image tokens, per `image`, per `call`. Used for estimates, and for actual costs when the provider reports only tokens. Standard-tier prices from the OpenAI pricing page (checked 2026-12-04), input/cached/output: `gpt-6-luna` 0.10/0.01/0.50, `gpt-5.6-luna` 0.20/0.02/1.20, `gpt-6.1-terra` 1.00/0.05/5.00, `gpt-6.2-sol` 2.00/0.10/10.00; GPT Image 2.5: text in 5, image in 8, image out 30. |
+| `router` | `provider`, `model`, `effort`, optional `fallback {provider, model, effort}`. Default: `openai-text` with `gpt-6-luna`, effort `low`; fallback `gpt-5.6-luna`. |
 | `intents.<intent>.stages` | Ordered steps: `stage`, `provider`, `model`, `effort`, `params`, optional `fallback`. |
 | `jobs` | `previews` (render the changed cards), `maxPreviews`. |
 
-Example override that routes everything through OpenAI (see the policy below):
+Default models: the router and `image-prompt` on `gpt-6-luna` (small, cheap), `deck-edit` on
+`gpt-6.1-terra` (mid), `template-agent` on `gpt-6.2-sol` (vision and tool use), pictures on
+GPT Image 2.5. Example override with a cheaper template agent:
 
 ```yaml
-router: { provider: openai-text, model: gpt-5-mini, effort: low, fallback: null }
 intents:
-  edit-cards: { stages: [{ stage: deck-edit, provider: openai-text, model: gpt-5-mini, effort: medium }] }
-  add-cards: { stages: [{ stage: deck-edit, provider: openai-text, model: gpt-5-mini, effort: medium }] }
+  template-from-reference:
+    stages: [{ stage: template-agent, provider: openai-agent, model: gpt-6.1-terra, effort: medium, params: { maxUsd: 0.3 } }]
 ```
 
 ### Providers
@@ -335,20 +418,22 @@ The interfaces are in `pipeline/types.ts`:
 
 - `TextProvider.complete({system, messages, images, schema, model, effort})`,
 - `ImageProvider.generate/edit({prompt, refs, size, quality, background})`,
-- `AgentProvider.run({task, workdir, tools, model, maxTurns})`,
+- `AgentProvider.run({task, system, images, workdir, toolset, model, maxTurns, maxUsd})`,
 - `Stage {id, inputs, estimate(ctx), run(ctx)}`.
 
 The registry (`pipeline/registry.ts`) maps provider types and stage ids to implementations.
 
 | Type | Does | Billing |
 |---|---|---|
-| `claude-code` | text, agent | `claude-plan` |
 | `openai-text` | text | `usd` |
 | `openai-image` | image | `usd` |
+| `openai-agent` | agent (tool loop) | `usd` |
+| `claude-code` | text, agent (optional, unused by default) | `claude-plan` |
 | `local` | nothing: marks stages that work in the studio process (`vectorize`) | `free` |
 | `fake` | text, image, agent | `free` |
 
-**`claude-code`** runs the unmodified Claude Code CLI, which the studio image installs:
+**`claude-code`** (optional; no default step uses it, so it needs no token) runs the
+unmodified Claude Code CLI, which the studio image installs:
 
     claude -p --output-format json --json-schema <schema> --model <m> --tools <list or "">
 
@@ -367,6 +452,17 @@ The registry (`pipeline/registry.ts`) maps provider types and stage ids to imple
 - Pictures go in as data URLs.
 - Effort maps to `reasoning.effort`.
 
+**`openai-agent`** is a tool-use loop over the Responses API (official SDK, `OPENAI_API_KEY`):
+
+- each turn sends the system prompt, the task with its pictures and the conversation so far,
+  with the stage's tools as function tools (`parallel_tool_calls: false`);
+- function calls run the stage's tools; their outputs go back as `function_call_output`, with
+  pictures (snaps) as image inputs. Tool errors go back as text so the model can fix them;
+- stateless (`store: false`, reasoning items as `reasoning.encrypted_content`); the repeated
+  prefix hits OpenAI's prompt cache (`cachedInputTokens`, priced at `cachedInput`);
+- the run ends at the first turn without function calls (structured JSON answer), or fails
+  at `maxTurns`, the cost cap or the timeout, carrying the usage so far for the ledger.
+
 **`openai-image`** uses the official `openai` SDK (`images.generate`, `images.edit`) and needs
 `OPENAI_API_KEY`.
 
@@ -380,28 +476,27 @@ The registry (`pipeline/registry.ts`) maps provider types and stage ids to imple
 
 **`fake`** gives deterministic answers and never calls anything. All tests and CI use it.
 `options.responses.<schema name>` sets a fixed answer, and `options.fail` makes calls fail.
+Its agent runs a script registered by the stage (the template agent writes a minimal template
+and sample deck through the real tools and snaps once; `options.agentFiles` replaces files).
 Its pictures are real PNGs of the requested size: a black ring on a transparent canvas for
 `background: transparent`, else an opaque picture. `options.imageTokens` sets the reported
 image output tokens.
 
-Agent stages (t5) plug into the same interfaces.
-
-Every provider call goes through the runtime (`pipeline/runtime.ts`):
+Every text and image call goes through the runtime (`pipeline/runtime.ts`):
 
     cache lookup -> budget check -> provider -> ledger -> validation -> cache
 
 When the provider fails, or its answer does not validate, the step's `fallback` is tried the
-same way.
+same way. Agent runs go through `runtime.agent`: budget check and cost cap, then one ledger
+entry for the whole run (also when it fails); no cache and no fallback, since they act on a
+sandbox.
 
-### Subscription policy
-
-The `claude-code` provider uses the owner's personal Claude subscription (the token from
-`claude setup-token`). That is allowed **only while the studio is used by the owner alone**.
-Routing other people's requests through a personal plan is not allowed.
-
-If the studio password is ever shared with anyone else, first switch the router and every
-stage to `openai-*` (or to an Anthropic API key provider) in `pipeline.yaml`, as in the
-example above. The same note is at the top of `studio/pipeline.default.yaml`.
+**Subscription policy (`claude-code` only).** The provider uses the owner's personal Claude
+subscription (the token from `claude setup-token`). That is allowed **only while the studio is
+used by the owner alone**; routing other people's requests through a personal plan is not
+allowed. The default config does not use it. If it is switched on and the studio password is
+ever shared, switch those steps back to `openai-*` first. The same note sits next to the
+provider in `studio/pipeline.default.yaml`.
 
 ### Budget and ledger
 
@@ -416,9 +511,12 @@ example above. The same note is at the top of `studio/pipeline.default.yaml`.
     tokens, cached, error.
   - Failed calls are logged too.
 - **Months** are calendar months in UTC; a new month starts from zero.
-- **`claude-code` costs** are tracked as **Claude plan usage**: the `total_cost_usd` that
-  Claude Code reports, a USD equivalent. They are shown separately in the header and never
-  count against the USD budget.
+- **Agent runs** get a cost cap (`maxUsd`, lowered to what is left of the budget) and stop
+  when their usage passes it; the run is one ledger line with its tokens.
+- **`claude-code` costs** (only when that optional provider is used) are tracked as **Claude
+  plan usage**: the `total_cost_usd` that Claude Code reports, a USD equivalent. They never
+  count against the USD budget. The header shows this meter only when a `claude-plan`
+  provider is in the config's router or stages (or was used this month).
 
 ### Cache
 
@@ -445,7 +543,9 @@ follows `docs/authoring.md` („Publishing a deck”):
 2. It copies into `CF_PUBLISHED_DIR`:
    - `decks/<id>/deck.yaml`, plus the deck files its cards refer to (art, image backs; every
      style);
-   - every studio template the deck uses (front, style and back templates). Files named
+   - every studio template the deck uses (front, style and back templates). A traced
+     template (an image layer draws `reference.*`, i.e. the photo of someone else's card) is
+     refused (409): it stays private. Files named
      `reference.*` and the file named by `reference:` stay out, and the `reference:` key is
      removed from `template.yaml`, keeping comments;
    - shared `icons/<name>.svg` from the workspace that the deck uses. A published
@@ -491,6 +591,9 @@ The gallery's index refreshes every 30 s; the studio's view of the published fol
 - **Images**: nothing private enters either image. `.dockerignore` keeps `private/`, `.env`,
   `out/`, `build/` and tests out of the build context, and the workspace and published
   library are bind mounts. The studio image runs as `1000:100`.
+- **Template agent**: see [Template agent](#template-agent). Its tools are the sandbox's,
+  checked in code; it never gets a shell, the environment or the API key, and its output
+  enters the workspace only through „Zachowaj”, after schema and render checks.
 - **Traefik**: the studio router takes only `/studio` and `/studio/...`, so `/` and
   everything else stays with the gallery. TSDProxy gives the studio its own tailnet name
   (`${APP_NAME}-studio`) per the label standard. The gallery's tailnet name reaches
@@ -502,15 +605,20 @@ The gallery's index refreshes every 30 s; the studio's view of the published fol
                               # (workspace ./private/studio; set STUDIO_PASSWORD, COOKIE_SECURE=0)
     npm run studio:server     # serve without rebuilding the UI
     npm test                  # unit tests: tests/studio-*.test.ts (pipeline: tests/studio-pipeline*.test.ts)
-    scripts/export-docker.sh test:e2e tests/e2e/studio.spec.ts tests/e2e/studio-assistant.spec.ts
+    npm run studio-snap -- --dir <dir> --template <id>   # debug PNGs of a draft (see Template agent)
+    scripts/export-docker.sh test:e2e tests/e2e/studio.spec.ts tests/e2e/studio-assistant.spec.ts tests/e2e/studio-snap.spec.ts
 
 The last line runs the end-to-end tests in the Playwright image.
+`tests/e2e/studio-snap.spec.ts` renders a draft template with the real render session and
+checks that a later snap sees an edited file.
 
 To try the assistant locally without any model, put the `fake` provider into
 `private/studio/pipeline.yaml`, as `tests/e2e/studio-assistant.spec.ts` does.
 
 The pipeline tests use only the `fake` provider. The `claude-code` provider is tested
-against a stub `claude` executable on `PATH`, so CI never calls a real model.
+against a stub `claude` executable on `PATH`, and `openai-agent` against a stub client and a
+mocked `fetch` (`tests/studio-agent.test.ts`: the tool loop, limits, sandbox, key handling,
+the template-agent stage with a fake snapper), so CI never calls a real model.
 
 The end-to-end test starts the real server on a temporary workspace (`out/e2e/studio-data`).
 It covers this flow: log in, create a deck from `demo-equipment`, edit a field and see the
@@ -547,6 +655,9 @@ from a deck's view (`card-forge.osabosa.pl/studio/`):
        tail -n 5 /share/Container/stacks/ops/card-forge/data/studio/.ledger.jsonl
 
 5. Repeat step 3 unchanged. It is served from the cache: „z cache”, 0 $.
+6. Attach a photo of a card, „Zrób szablon z tej karty, 63x88”: `template-from-reference`
+   (trace), about 0.1-0.4 $ with `gpt-6.2-sol`. Check the debug previews against the photo,
+   accept, open the sample deck. „Przerysuj ramkę jako SVG” does the same in rebuild mode.
 
 If the API refuses a parameter (e.g. `background` for a model), drop it in `pipeline.yaml`
 with `null` (see „Image stages”) and repeat the step.

@@ -73,7 +73,7 @@ export interface Spend {
   enabled: boolean;
   spentUsd: number;
   limitUsd: number;
-  /** Claude plan usage this month (USD equivalent; not part of the budget). */
+  /** Claude plan usage this month (USD equivalent; not part of the budget). Only when a claude-plan provider is in use. */
   planUsd?: number;
   month?: string;
   calls?: number;

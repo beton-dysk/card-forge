@@ -6,11 +6,15 @@
  * and, when the provider fails or its answer does not validate, the step's fallback
  * (provider + model) is tried the same way.
  */
-import { round, type BudgetError, type Ledger } from './ledger.ts';
 import { cacheKey, fileHash, type StageCache } from './cache.ts';
 import { providerConfig, type ConfigStore, type PipelineConfig, type ProviderConfig } from './config.ts';
 import type { Registry } from './registry.ts';
+import { ProviderError } from './types.ts';
+import { BudgetError, round, type Ledger } from './ledger.ts';
 import type {
+  AgentCall,
+  AgentCallOptions,
+  AgentOutcome,
   Billing,
   CallOptions,
   CallOutcome,
@@ -72,8 +76,10 @@ export function callInputTokens(call: TextCall): number {
 export function priceOf(config: PipelineConfig, model: string, usage: Usage): number {
   const p = config.prices[model];
   if (!p) return 0;
+  const cached = Math.min(usage.cachedInputTokens ?? 0, usage.inputTokens ?? 0);
   const perMillion =
-    (usage.inputTokens ?? 0) * p.input +
+    ((usage.inputTokens ?? 0) - cached) * p.input +
+    cached * (p.cachedInput ?? p.input) +
     (usage.outputTokens ?? 0) * p.output +
     (usage.inputImageTokens ?? 0) * p.imageInput +
     (usage.outputImageTokens ?? 0) * p.imageOutput;
@@ -122,6 +128,8 @@ export class PipelineRuntime {
       estimateText: (step, call, outputTokens) => this.estimateText(step, call, outputTokens),
       image: (step, call, options) => this.image(step, call, options ?? {}, jobId, onCall),
       estimateImages: (step, spec) => this.estimateImages(step, spec),
+      agent: (step, call, options) => this.agent(step, call, options, jobId, onCall),
+      estimateAgent: (step, usage) => this.estimateAgent(step, usage),
     };
   }
 
@@ -171,6 +179,67 @@ export class PipelineRuntime {
     if (billing === 'free') return { usd: 0, planUsd: 0, cached: false };
     const usd = round(priceOf(config, step.model, imageUsage(spec.promptChars, spec.refs, spec.outputImageTokens)) * spec.count);
     return { usd: billing === 'usd' ? usd : 0, planUsd: billing === 'claude-plan' ? usd : 0, cached: false };
+  }
+
+  /** Estimate of an agent run (agent runs are never cached). */
+  estimateAgent(step: StepConfig, usage: Usage): StageEstimate {
+    const config = this.config.get();
+    const billing = providerConfig(config, step.provider).billing;
+    if (billing === 'free') return { usd: 0, planUsd: 0, cached: false };
+    const usd = priceOf(config, step.model, usage);
+    return { usd: billing === 'usd' ? usd : 0, planUsd: billing === 'claude-plan' ? usd : 0, cached: false };
+  }
+
+  /**
+   * One agent run. A paid run gets a cost cap: `maxUsd`, lowered to what is left of the
+   * monthly budget; the provider stops once the run's usage (priced from the config) passes
+   * it. The whole run is one ledger entry, also when it fails (with the usage so far).
+   * Agent runs change files in a sandbox, so there is no cache and no fallback.
+   */
+  async agent(step: StepConfig, call: AgentCall, options: AgentCallOptions, jobId?: string, onCall: (e: CallEvent) => void = () => {}): Promise<AgentOutcome> {
+    const config = this.config.get();
+    const pc = providerConfig(config, step.provider);
+    const billing = pc.billing;
+    const at = new Date(this.now());
+    const base = { at: at.toISOString(), job: jobId, stage: step.stage, provider: step.provider, model: step.model, billing };
+    let maxUsd: number | undefined;
+    if (billing === 'usd') {
+      const { usd } = await this.ledger.month(at);
+      const left = round(config.budget.monthlyUsd - usd);
+      maxUsd = Math.min(options.maxUsd, left);
+      // Not even a few turns fit: refuse before anything is spent.
+      if (maxUsd < Math.min(options.maxUsd, 0.01)) {
+        const err = new BudgetError(usd, options.maxUsd, config.budget.monthlyUsd);
+        onCall({ stage: step.stage, provider: step.provider, model: step.model, billing, cached: false, costUsd: 0, error: err.message });
+        throw err;
+      }
+    }
+    const costOf = (u: Usage) => this.cost(config, billing, step.model, u);
+    const entry = (usage: Usage | undefined, costUsd: number, error?: string) =>
+      this.ledger.append({
+        ...base,
+        estimateUsd: maxUsd ?? 0,
+        costUsd,
+        cached: false,
+        inputTokens: usage?.inputTokens,
+        outputTokens: usage?.outputTokens,
+        ...(error ? { error: error.slice(0, 300) } : {}),
+      });
+    let result;
+    try {
+      result = await this.registry.agent(step.provider, pc).run({ ...call, model: step.model, effort: step.effort, maxUsd, costOf, signal: options.signal });
+    } catch (err) {
+      const usage = (err as { usage?: Usage }).usage;
+      const costUsd = usage ? costOf(usage) : 0;
+      const message = err instanceof Error ? err.message : String(err);
+      await entry(usage, costUsd, message);
+      onCall({ stage: step.stage, provider: step.provider, model: step.model, billing, cached: false, costUsd, error: message });
+      throw err instanceof ProviderError || err instanceof BudgetError ? err : new ProviderError(step.provider, message);
+    }
+    const costUsd = costOf(result.usage);
+    await entry(result.usage, costUsd);
+    onCall({ stage: step.stage, provider: step.provider, model: step.model, billing, cached: false, costUsd });
+    return { ...result, provider: step.provider, billing, costUsd };
   }
 
   async complete(

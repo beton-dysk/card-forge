@@ -18,6 +18,7 @@
     "snap": "node --experimental-strip-types --disable-warning=ExperimentalWarning src/export/cli.ts snap",
     "studio": "vite build --mode studio && node --experimental-strip-types --disable-warning=ExperimentalWarning studio/server/main.ts",
     "studio:server": "node --experimental-strip-types --disable-warning=ExperimentalWarning studio/server/main.ts",
+    "studio-snap": "node --experimental-strip-types --disable-warning=ExperimentalWarning studio/agent/snap.ts",
     "test:e2e": "playwright test"
   },
   "dependencies": {

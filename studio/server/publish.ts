@@ -9,7 +9,8 @@
  *   removed from template.yaml,
  * - shared `icons/<name>.svg` from the workspace that the deck uses.
  *
- * uploads/ is never read. Templates from the repository or the published library are not
+ * A traced template (an image layer draws the reference picture, i.e. a third-party card) is
+ * refused: it stays private. uploads/ is never read. Templates from the repository or the published library are not
  * copied (the gallery already has them). The deck is validated first (every style, backs):
  * a deck with problems is not published.
  */
@@ -145,6 +146,15 @@ export async function publishDeck(opts: PublishOptions): Promise<PublishResult> 
     if (lib.origin(file) === 'public' || !studio.has(file)) continue;
     copiedTemplates.push(tid);
     const ref = t.def.reference === undefined ? null : joinPath(t.dir, typeof t.def.reference === 'string' ? t.def.reference : t.def.reference.src);
+    // A traced template draws the reference picture (a third-party card) as its frame: it stays private.
+    const traced = t.def.layers.some((l) => {
+      if (l.type !== 'image') return false;
+      const src = joinPath(t.dir, l.src);
+      return src === ref || /^reference\./i.test(src.slice(src.lastIndexOf('/') + 1));
+    });
+    if (traced) {
+      throw new StudioError(409, `Szablon „${tid}” jest odrysowany ze zdjęcia karty (tryb trace), więc zostaje prywatny. Do publikacji poproś asystenta o przerysowanie ramki (tryb rebuild).`);
+    }
     for (const path of studio) {
       if (!path.startsWith(`templates/${tid}/`)) continue;
       const name = path.slice(path.lastIndexOf('/') + 1);

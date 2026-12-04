@@ -82,6 +82,12 @@ Rules:
 - target.deck, target.card, target.template: ids from the context or the lists given; the
   context's deck/card/template apply unless the user names another one. Use null when unknown.
 - params: what the request specifies, as name/value strings (e.g. count=5, subjects=sword,shield).
+- template-from-reference and frame-from-description: params size (real card size in mm, e.g.
+  "63x88"), mode ("trace": use the picture itself as the frame, private; "rebuild": redraw the
+  frame as original SVG) and name (a short template name) when the user says them. For
+  template-from-reference a picture must be attached; if the card size is not given, ask for it
+  in the question and offer the default ("Jaki jest rozmiar karty w mm? Domyślnie 63×88."),
+  unless the user already answered that question (then use 63x88 when they accept the default).
 - If the request is ambiguous (several intents fit, or the deck/card it is about is unclear and
   not in the context), set question to one short question in Polish and do not guess.
   Otherwise question is null.`;
@@ -162,11 +168,16 @@ export function fakeRoute(prompt: string, context: Target): z.input<typeof Route
   const pick = (intent: Intent, params: { name: string; value: string }[] = []) => ({ intent, target, params, question: null });
   if (!text.trim() || text.includes('??')) return { intent: 'unknown', target, params: [], question: 'O co dokładnie chodzi?' };
   if (/\b(dodaj|add)\b|now(e|ych|a) kart/.test(text)) return pick('add-cards', count ? [{ name: 'count', value: count }] : []);
+  const size = /(\d+(?:[.,]\d+)?)\s*(?:mm)?\s*[x×]\s*(\d+(?:[.,]\d+)?)/.exec(text);
+  const cardParams = [
+    ...(size ? [{ name: 'size', value: `${size[1]}x${size[2]}` }] : []),
+    ...(/przerys|rebuild|\bsvg\b/.test(text) ? [{ name: 'mode', value: 'rebuild' }] : /trace|odrys/.test(text) ? [{ name: 'mode', value: 'trace' }] : []),
+  ];
+  if (/ramk|frame/.test(text)) return pick('frame-from-description', cardParams);
+  if (/szablon|template/.test(text)) return pick('template-from-reference', cardParams);
   if (/ikon|icon/.test(text)) return pick('icons');
   if (/styl|style/.test(text)) return pick('style-reference');
   if (/ilustrac|grafik|obraz|\bart\b/.test(text)) return pick('art');
-  if (/szablon|template/.test(text)) return pick('template-from-reference');
-  if (/ramk|frame/.test(text)) return pick('frame-from-description');
   if (/zmień|zmien|popraw|edytuj|zamień|change|edit|fix/.test(text)) return pick('edit-cards');
   return { intent: 'unknown', target, params: [], question: 'Nie wiem, co zrobić. Czy chodzi o zmianę kart, nowe karty czy grafikę?' };
 }

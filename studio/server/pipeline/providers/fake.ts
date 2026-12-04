@@ -6,6 +6,10 @@
  * 2. a handler registered with registerFakeAnswer(<schema name>, fn) by the module that owns
  *    the schema (the router, each stage), which derives an answer from the request.
  *
+ * Agent runs: a script registered with registerFakeAgent(<schema name>, fn) by the stage that
+ * owns the schema drives the stage's tools (AgentRequest.toolset) like a model would; without
+ * one, the run just answers.
+ *
  * `options.fail: true` makes every call fail (to test fallbacks); `options.costUsd` is
  * reported as the provider's own cost. Every request is kept in `calls` (`imageCalls` for
  * pictures).
@@ -23,6 +27,15 @@ const answers = new Map<string, FakeAnswer>();
 
 export function registerFakeAnswer(schemaName: string, fn: FakeAnswer): void {
   answers.set(schemaName, fn);
+}
+
+export type FakeAgent = (request: AgentRequest, options: Record<string, unknown>) => Promise<unknown>;
+
+const agents = new Map<string, FakeAgent>();
+
+/** A deterministic agent for a final-answer schema: it calls the request's tools and returns the answer. */
+export function registerFakeAgent(schemaName: string, fn: FakeAgent): void {
+  agents.set(schemaName, fn);
 }
 
 /** The ```json fenced blocks of a text, parsed (unparseable blocks are skipped). */
@@ -109,8 +122,15 @@ export class FakeProvider implements TextProvider, ImageProvider, AgentProvider 
     return this.generate(req);
   }
 
+  readonly agentRuns: AgentRequest[] = [];
+
   async run(req: AgentRequest): Promise<AgentResult> {
+    this.agentRuns.push(req);
     this.check();
-    return { text: `fake agent: ${req.task.slice(0, 40)}`, usage: { inputTokens: tokens(req.task), outputTokens: 1, costUsd: this.cost() }, turns: 1 };
+    const script = req.schema ? agents.get(req.schema.name) : undefined;
+    const usage = { inputTokens: tokens(req.task), outputTokens: 1, costUsd: this.cost() };
+    if (!script) return { text: `fake agent: ${req.task.slice(0, 40)}`, usage, turns: 1 };
+    const data = await script(req, this.options);
+    return { text: JSON.stringify(data), data, usage, turns: 1 };
   }
 }

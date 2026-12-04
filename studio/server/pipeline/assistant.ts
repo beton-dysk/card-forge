@@ -20,7 +20,7 @@ import type { RenderPool } from '../render.ts';
 import { checkPath, extensionOf, StudioError } from '../paths.ts';
 import { studioLibrary } from '../publish.ts';
 import type { Workspace } from '../workspace.ts';
-import { routerStep, type ConfigStatus } from './config.ts';
+import { routerStep, usesBilling, type ConfigStatus } from './config.ts';
 import { unifiedDiff } from './diff.ts';
 import { BudgetError, round, type MonthSpend } from './ledger.ts';
 import { routeRequest } from './router.ts';
@@ -168,9 +168,14 @@ export class Assistant {
 
   /* ---------------------------------------------------------------- spend */
 
-  async spend(): Promise<MonthSpend & { limitUsd: number; config: ConfigStatus }> {
+  async spend(): Promise<MonthSpend & { limitUsd: number; config: ConfigStatus; claudePlan: boolean }> {
     const config = this.runtime.config.get();
-    return { ...(await this.runtime.ledger.month(new Date(this.now()))), limitUsd: config.budget.monthlyUsd, config: this.runtime.config.status() };
+    return {
+      ...(await this.runtime.ledger.month(new Date(this.now()))),
+      limitUsd: config.budget.monthlyUsd,
+      config: this.runtime.config.status(),
+      claudePlan: usesBilling(config, 'claude-plan'),
+    };
   }
 
   /* ---------------------------------------------------------------- plan */
@@ -444,7 +449,8 @@ export class Assistant {
       const fileCosts = Object.assign({}, ...outputs.map((o) => o.fileCosts ?? {})) as Record<string, number>;
       const files = (await this.changes(job)).map((f) => (Object.hasOwn(fileCosts, f.path) ? { ...f, costUsd: round(fileCosts[f.path]!) } : f));
       const warnings = outputs.flatMap((o) => o.warnings ?? []);
-      const previews = await this.previews(job, outputs, config.jobs.previews ? config.jobs.maxPreviews : 0, warnings);
+      // Stage-rendered previews are shown even when server-side rendering is off.
+      const previews = await this.previews(job, outputs, config.jobs.maxPreviews, config.jobs.previews, warnings);
       const result: JobResult = {
         summary: outputs.map((o) => o.summary).filter(Boolean),
         details: outputs.flatMap((o) => o.details ?? []),
@@ -502,15 +508,27 @@ export class Assistant {
     return out;
   }
 
-  private async previews(job: Job, outputs: StageOutput[], max: number, warnings: string[]): Promise<JobResult['previews']> {
-    const render = this.opts.render;
+  private async previews(job: Job, outputs: StageOutput[], max: number, renderCards: boolean, warnings: string[]): Promise<JobResult['previews']> {
+    const render = renderCards ? this.opts.render : undefined;
     const out: JobResult['previews'] = [];
-    if (!render || max <= 0) return out;
+    const own = outputs.some((o) => o.snapshots?.length);
+    if ((!render && !own) || max <= 0) return out;
     const dir = join(job.dir, 'previews');
     await mkdir(dir, { recursive: true });
+    // Previews a stage rendered itself (e.g. a template that exists only in the job).
+    for (const snap of outputs.flatMap((o) => o.snapshots ?? [])) {
+      if (out.length >= max) return out;
+      const n = out.length + 1;
+      try {
+        await writeFile(join(dir, `${n}.png`), await readFile(snap.file));
+        out.push({ n, card: snap.card, deck: snap.deck });
+      } catch (err) {
+        warnings.push(`Podgląd karty ${snap.card} nie powstał: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     for (const p of outputs.flatMap((o) => o.previews ?? [])) {
       for (const card of p.cards) {
-        if (out.length >= max) return out;
+        if (out.length >= max || !render) return out;
         const n = out.length + 1;
         try {
           const shot = await render.use((s) => s.snapCard({ inline: { template: p.template, card, deck: p.deck }, mode: 'trim', width: 360 }));
