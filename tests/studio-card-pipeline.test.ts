@@ -155,6 +155,20 @@ describe('template-build', () => {
     expect(out).toEqual([10, 20, 30, 40, 50]);
     expect(peak).toBe(2);
   });
+
+  it('starts no further (paid) call after one fails', async () => {
+    const started: number[] = [];
+    await expect(
+      mapLimit([1, 2, 3, 4, 5, 6], 2, async (n) => {
+        started.push(n);
+        await new Promise((r) => setTimeout(r, n === 1 ? 1 : 10));
+        if (n === 1) throw new Error('boom');
+        return n;
+      }),
+    ).rejects.toThrow('boom');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(started).toEqual([1, 2]);
+  });
 });
 
 /* ------------------------------------------------------------------ the pipeline over HTTP */

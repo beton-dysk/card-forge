@@ -96,14 +96,23 @@ function genDefaults(subject: GenSubject): ImageParams {
 export const ICON_RULE =
   'Draw it as one bold, solid black silhouette glyph on a fully transparent background, centred, filling about 80% of the canvas: thick simple shapes, no thin outlines, no shading, no gradients, no background, no text.';
 
-/** Runs `fn` over `items`, at most `limit` at a time, keeping the order of the results. */
+/**
+ * Runs `fn` over `items`, at most `limit` at a time, keeping the order of the results. After a
+ * failure no further item is started (the calls are paid), and the first error is thrown.
+ */
 export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
   let next = 0;
+  let failed = false;
   const worker = async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const i = next++;
-      out[i] = await fn(items[i]!, i);
+      try {
+        out[i] = await fn(items[i]!, i);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
@@ -248,7 +257,11 @@ export const imageEditStage: Stage = {
   },
 
   async estimate(ctx: StageContext): Promise<StageEstimate> {
-    if (ctx.request.intent === 'template-from-reference' && requestMode(ctx.request) === 'rebuild') return frameEstimate(ctx);
+    if (ctx.request.intent === 'template-from-reference') {
+      // Trace keeps the photo as the frame: nothing to redraw (normally the step's modes skip it).
+      if (requestMode(ctx.request) !== 'rebuild') return { usd: 0, planUsd: 0, cached: false };
+      return frameEstimate(ctx);
+    }
     if (ctx.request.intent !== 'art') throw new StageError(`Etap image-edit nie obsługuje zadania „${ctx.request.intent}”.`);
     const deck = targetDeck(ctx.request);
     if (!deck) throw new StageError('Której talii dotyczy prośba? Otwórz talię albo podaj jej id.');
@@ -260,7 +273,10 @@ export const imageEditStage: Stage = {
   },
 
   async run(ctx: StageContext): Promise<StageOutput> {
-    if (ctx.request.intent === 'template-from-reference') return frameRedraw(ctx);
+    if (ctx.request.intent === 'template-from-reference') {
+      if (requestMode(ctx.request) !== 'rebuild') return { summary: 'Tryb trace: ramki nie przerysowuję.' };
+      return frameRedraw(ctx);
+    }
     const deck = targetDeck(ctx.request);
     const card = targetCard(ctx.request);
     if (!deck || !card) throw new StageError('Do której karty zrobić ilustrację? Otwórz kartę albo podaj jej id.');

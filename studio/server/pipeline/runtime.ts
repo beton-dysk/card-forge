@@ -240,7 +240,8 @@ export class PipelineRuntime {
       const { usd } = await this.ledger.month(at);
       const left = round(config.budget.monthlyUsd - usd);
       const cap = job.budget?.maxUsd;
-      const jobLeft = cap === undefined ? Infinity : round(cap - job.budget!.spentUsd);
+      // Calls still running (reserved) count too; a negative rest is refused below.
+      const jobLeft = cap === undefined ? Infinity : round(cap - job.budget!.spentUsd - (job.budget!.reservedUsd ?? 0));
       maxUsd = Math.min(options.maxUsd, left, jobLeft);
       // Not even a few turns fit: refuse before anything is spent.
       if (maxUsd < Math.min(options.maxUsd, 0.01)) {
