@@ -46,7 +46,7 @@ export async function deckView(id: string, ctx: ViewContext): Promise<HTMLElemen
       'main',
       { class: 'page' },
       h('p', { class: 'error' }, source ? `Talia „${id}” nie należy do studia (${source === 'public' ? 'jest w repozytorium' : 'jest tylko opublikowana'}).` : `Nie ma talii „${id}”.`),
-      h('p', {}, h('a', { href: '#/' }, '← Talie')),
+      h('p', {}, h('a', { href: '#/decks' }, '← Talie')),
     );
   }
   const text = await lib.library.text(file);

@@ -33,6 +33,7 @@ import { includesPrivate, library, publishedReady } from '../browser-library.ts'
 import { textLines } from '../debug.ts';
 import { buildDeckIndex, mergeDeckIndexes, publishedDeckIndex, type DeckIndexEntry } from './deck-index.ts';
 import { parseLocation, routeHref, type Route } from './router.ts';
+import { publishedGames, STUDIO_HOME, studioDeckHref } from './studio-link.ts';
 import './gallery.css';
 
 declare global {
@@ -173,7 +174,37 @@ function header(...crumbs: Child[]): HTMLElement {
     { class: 'top' },
     h('nav', { class: 'crumbs' }, ...trail),
     includesPrivate && h('span', { class: 'tag' }, 'biblioteka prywatna (tylko dev)'),
+    h('span', { class: 'spacer' }),
+    h('a', { href: STUDIO_HOME, class: 'studio-link', title: 'Edytor kart (wymaga hasła)' }, 'Studio'),
   );
+}
+
+/**
+ * „Edytuj w studio” for a published deck (published decks come from the studio). A card
+ * type's deck opens in its card editor. The link hides when the studio says the deck is no
+ * longer in its workspace (404); without a session (401) it stays and leads to the login.
+ */
+function studioEditLink(deck: LoadedDeck): HTMLElement | null {
+  if (deck.origin !== 'published') return null;
+  const a = h('a', { class: 'studio-edit', href: studioDeckHref(deck.id) }, 'Edytuj w studio');
+  void (async () => {
+    const files: Record<string, string> = {};
+    for (const path of library.paths('games/').filter((p) => p.endsWith('/game.yaml') && library.origin(p) === 'published')) {
+      try {
+        files[path] = await library.text(path);
+      } catch {
+        // Unreadable: the deck editor link stays.
+      }
+    }
+    a.href = studioDeckHref(deck.id, publishedGames(files));
+    try {
+      const res = await fetch(`${STUDIO_HOME}files/decks/${encodeURIComponent(deck.id)}/deck.yaml`, { credentials: 'same-origin', cache: 'no-store' });
+      if (res.status === 404) a.hidden = true;
+    } catch {
+      // Studio unreachable: keep the link.
+    }
+  })();
+  return a;
 }
 
 async function homeView(gen: number): Promise<RenderReport[]> {
@@ -295,6 +326,7 @@ async function deckView(id: string, style: string | undefined, gen: number): Pro
         { class: 'lead' },
         `Szablon ${template.def.name ?? template.id} · ${cardsLabel(deck.cards.length)}`,
         deck.origin === 'published' && h('span', { class: 'badge' }, 'opublikowana'),
+        studioEditLink(deck),
       ),
       problemList(bundle.problems, `${deck.dir}/deck.yaml`),
       h(

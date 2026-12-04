@@ -7,10 +7,13 @@
 import { h } from './dom.ts';
 
 export interface AssistantContext {
-  view: 'decks' | 'deck' | 'templates' | 'template' | 'games';
+  view: 'home' | 'decks' | 'deck' | 'templates' | 'template' | 'games' | 'game' | 'type' | 'cards' | 'export';
   deck?: string;
   card?: string;
   template?: string;
+  /** A game and one of its card types (the router then works on the type's cards). */
+  game?: string;
+  type?: string;
   /** The card selected right now (the deck editor's selection changes without a re-render). */
   currentCard?: () => string | undefined;
   /** Called by the assistant after it changed workspace files, so the view reloads them. */
@@ -37,7 +40,7 @@ export function assistantPanel(ctx: AssistantContext): HTMLElement {
   const slot = h('aside', { class: 'assistant', ariaLabel: 'Asystent' });
   slot.dataset.slot = 'assistant';
   slot.dataset.view = ctx.view;
-  for (const key of ['deck', 'card', 'template'] as const) if (ctx[key]) slot.dataset[key] = ctx[key];
+  for (const key of ['deck', 'card', 'template', 'game', 'type'] as const) if (ctx[key]) slot.dataset[key] = ctx[key];
   if (renderer) renderer(slot, ctx);
   else slot.append(h('h2', {}, 'Asystent'), h('p', { class: 'muted' }, 'Asystent AI pojawi się tutaj w kolejnej wersji studia.'));
   return slot;

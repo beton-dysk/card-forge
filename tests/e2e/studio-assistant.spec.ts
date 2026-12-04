@@ -7,7 +7,7 @@
  *   -> diff + preview -> „Zachowaj” -> deck.yaml on disk -> „Cofnij”
  *
  *   a design from a photo: big preview, slots by role, colour zones -> „Zachowaj i otwórz
- *   wygląd” -> the template view -> „Użyj w grze” -> the games with the design chosen
+ *   wygląd” -> the template view -> „Użyj w grze” -> the studio home with the design chosen
  *
  * Run with `scripts/export-docker.sh test:e2e tests/e2e/studio-assistant.spec.ts`.
  */
@@ -110,7 +110,7 @@ test('assistant: plan -> run -> diff -> accept with the fake provider', async ({
   await page.goto(`${ORIGIN}/studio/login`);
   await page.getByLabel('Hasło').fill(PASSWORD);
   await page.getByRole('button', { name: 'Zaloguj' }).click();
-  await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Studio kart' })).toBeVisible();
   await expect(page.locator('.spend')).toContainText('Wydatki AI');
   // No claude-plan provider in use: no Claude plan meter.
   await expect(page.locator('.spend')).not.toContainText('plan Claude');
@@ -171,7 +171,7 @@ test('assistant: reject leaves the workspace unchanged', async ({ page }) => {
   await page.goto(`${ORIGIN}/studio/login`);
   await page.getByLabel('Hasło').fill(PASSWORD);
   await page.getByRole('button', { name: 'Zaloguj' }).click();
-  await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Studio kart' })).toBeVisible();
   await page.goto(`${ORIGIN}/studio/#/deck/e2e-ai`);
   const panel = page.locator('aside.assistant[data-view="deck"]');
   await panel.getByLabel('Prośba do asystenta').fill('Popraw nazwę tej karty');
@@ -193,8 +193,8 @@ test('assistant: a design from a photo shows its preview, slots and zones, and o
   await page.goto(`${ORIGIN}/studio/login`);
   await page.getByLabel('Hasło').fill(PASSWORD);
   await page.getByRole('button', { name: 'Zaloguj' }).click();
-  await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
-  const panel = page.locator('aside.assistant[data-view="decks"]');
+  await expect(page.getByRole('heading', { name: 'Studio kart' })).toBeVisible();
+  const panel = page.locator('aside.assistant[data-view="home"]');
 
   // A card photo with a band in the accent colour of the fake read.
   const photo = await sharp(
@@ -232,7 +232,16 @@ test('assistant: a design from a photo shows its preview, slots and zones, and o
   await expect(templatePanel).toContainText('Zachowano wygląd „Karta testowa”');
   await templatePanel.getByRole('link', { name: 'Użyj w grze' }).click();
   await expect(page).toHaveURL(/#\/games\?design=karta-testowa$/);
-  await expect(page.getByRole('heading', { name: 'Gry' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Gry', exact: true })).toBeVisible();
   await expect(page.locator('.design-banner')).toContainText('Wybrany wygląd: karta-testowa');
+  // No game yet: create one, then the banner offers a new type with this design picked.
+  await page.locator('form.new-item').getByLabel('Nazwa').fill('Gra testowa');
+  await page.locator('form.new-item').getByRole('button', { name: 'Utwórz grę' }).click();
+  await expect(page).toHaveURL(/#\/game\/gra-testowa$/);
+  await page.goto(`${ORIGIN}/studio/#/games?design=karta-testowa`);
+  await page.locator('.design-banner').getByRole('link', { name: 'Gra testowa: nowy typ karty' }).click();
+  await expect(page).toHaveURL(/#\/game\/gra-testowa\/new-type\?design=karta-testowa$/);
+  await expect(page.locator('.design-pick[data-design="karta-testowa"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.slot-layer .slot').first()).toBeVisible();
   expect(errors).toEqual([]);
 });

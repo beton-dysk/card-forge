@@ -16,6 +16,7 @@
 import { api, jobEventsUrl, jobFileUrl, previewUrl, type DesignSummary, type FileChange, type JobEvent, type JobInfo, type JobResult, type Plan, type PlannedStage } from './api.ts';
 import { setAssistantRenderer, viewIsDirty, type AssistantContext } from './assistant.ts';
 import { button, errorText, h } from './dom.ts';
+import { jobTarget, type JobTarget, type KnownTypes } from './job-target.ts';
 import { compactProgress, counted, stepsLabel, type ProgressItem } from './progress.ts';
 
 const INTENT_LABELS: Record<string, string> = {
@@ -26,7 +27,7 @@ const INTENT_LABELS: Record<string, string> = {
   icons: 'Ikony',
   'template-from-reference': 'Wygląd karty ze zdjęcia',
   'frame-from-description': 'Wygląd karty z opisu',
-  'game-setup': 'Gra z opisu',
+  'game-setup': 'Gra i typy kart',
   unknown: 'Nie rozpoznano',
 };
 
@@ -40,6 +41,7 @@ const STAGE_LABELS: Record<string, string> = {
   zones: 'Strefy koloru',
   'template-build': 'Budowa wyglądu',
   'template-agent': 'Agent szablonu',
+  'game-setup': 'Opis gry',
 };
 
 /** Polish names of the slot roles card-read gives (studio/server/pipeline/stages/image-common.ts). */
@@ -90,9 +92,16 @@ interface PanelState {
   openGroups: Set<number>;
   /** The design the last accepted job made: the panel keeps links to it. */
   saved?: DesignSummary;
+  /** What the last kept result created or changed („Otwórz”). */
+  opened?: JobTarget;
 }
 
 const state: PanelState = { prompt: '', attachments: [], excluded: new Set(), contextKey: '', busy: false, events: [], openGroups: new Set() };
+/** Card types of the studio's games, so a changed type deck opens its card editor. */
+let knownTypes: KnownTypes = {};
+export function setKnownTypes(types: KnownTypes): void {
+  knownTypes = types;
+}
 let slot: HTMLElement | null = null;
 let context: AssistantContext | null = null;
 let source: EventSource | null = null;
@@ -100,11 +109,50 @@ let source: EventSource | null = null;
 /** Tells the header to refresh the spend meter. */
 const spendChanged = () => window.dispatchEvent(new Event('cf-spend-changed'));
 
-function currentContext(): { view?: string; deck?: string; card?: string; template?: string } {
+type ContextKey = 'deck' | 'card' | 'template' | 'game' | 'type';
+
+function currentContext(): { view?: string; deck?: string; card?: string; template?: string; game?: string; type?: string } {
   if (!context) return {};
-  const c = { view: context.view, deck: context.deck, card: context.currentCard?.() ?? context.card, template: context.template };
-  for (const key of state.excluded) delete c[key as 'deck' | 'card' | 'template'];
+  const c = { view: context.view, deck: context.deck, card: context.currentCard?.() ?? context.card, template: context.template, game: context.game, type: context.type };
+  for (const key of state.excluded) delete c[key as ContextKey];
+  // A type belongs to its game: without the game the type means nothing.
+  if (!c.game) delete c.type;
   return c;
+}
+
+/** The object a finished job created or changed. */
+function resultTarget(job: JobInfo): JobTarget | undefined {
+  const files = job.result?.files.map((f) => f.path) ?? [];
+  return jobTarget(files, state.plan?.target ?? {}, knownTypes);
+}
+
+/** Goes to a job's result (a hash route); re-renders when it is the current view. */
+function open(target: JobTarget): void {
+  if (location.hash === target.hash) context?.refresh();
+  else location.hash = target.hash;
+}
+
+/**
+ * Fills the prompt (e.g. „Nowy wygląd ze zdjęcia”), scrolls to the panel and focuses it; with
+ * `attach` it also opens the picture picker. A running job is left alone.
+ */
+export function presetAssistant(prompt: string, opts: { attach?: boolean } = {}): void {
+  if (state.job?.status === 'running') {
+    slot?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  state.plan = undefined;
+  state.job = undefined;
+  state.message = undefined;
+  state.prompt = prompt;
+  redraw();
+  slot?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const area = slot?.querySelector('textarea');
+  if (area) {
+    area.focus();
+    area.setSelectionRange(area.value.length, area.value.length);
+  }
+  if (opts.attach) slot?.querySelector<HTMLInputElement>('input[type="file"]')?.click();
 }
 
 function redraw(): void {
@@ -122,6 +170,7 @@ function setMessage(text: string, kind: 'ok' | 'error' | 'info' = 'info', detail
 
 async function makePlan(): Promise<void> {
   state.busy = true;
+  state.opened = undefined;
   state.message = undefined;
   state.plan = undefined;
   redraw();
@@ -194,17 +243,20 @@ async function accept(then: 'open' | 'game' | 'stay' = 'stay'): Promise<void> {
   if (!job) return;
   if (viewIsDirty() && !confirm('Masz niezapisane zmiany w edytorze. Zachowanie wyniku asystenta przeładuje widok i je odrzuci. Kontynuować?')) return;
   try {
+    const target = resultTarget(job);
     const { files } = await api.accept(job.id);
     const design = job.result?.design;
     reset();
     state.saved = design;
+    state.opened = design ? undefined : target;
     state.message = design
       ? { text: `Zachowano wygląd „${design.name}” (${files.length} plików). „Cofnij ostatnią zmianę” przywraca poprzednią wersję.`, kind: 'ok' }
       : { text: `Zachowano: ${files.join(', ')}. „Cofnij ostatnią zmianę” przywraca poprzednią wersję.`, kind: 'ok' };
-    const target = design && then !== 'stay' ? designLinks(design.template)[then] : undefined;
-    if (target && location.hash !== target) {
+    window.dispatchEvent(new Event('cf-workspace-changed'));
+    const next = then === 'stay' ? undefined : design ? designLinks(design.template)[then] : target?.hash;
+    if (next && location.hash !== next) {
       // The new route renders the view (and this panel) again.
-      location.hash = target;
+      location.hash = next;
       return;
     }
     context?.refresh();
@@ -229,6 +281,7 @@ async function reject(): Promise<void> {
 }
 
 function reset(): void {
+  state.opened = undefined;
   state.plan = undefined;
   state.job = undefined;
   state.saved = undefined;
@@ -243,9 +296,11 @@ function chips(): HTMLElement {
   const box = h('div', { class: 'chips', ariaLabel: 'Kontekst' });
   if (!context) return box;
   const entries: [string, string, string | undefined][] = [
-    ['deck', 'Talia', context.deck],
+    ['game', 'Gra', context.game],
+    ['type', 'Typ', context.type],
+    ['deck', 'Talia', context.game ? undefined : context.deck],
     ['card', 'Karta', context.currentCard?.() ?? context.card],
-    ['template', 'Szablon', context.template],
+    ['template', 'Szablon', context.game ? undefined : context.template],
   ];
   for (const [key, label, value] of entries) {
     if (!value) continue;
@@ -310,7 +365,14 @@ function composer(): HTMLElement {
 
 function planCard(plan: Plan): HTMLElement {
   const card = h('section', { class: 'plan-card', ariaLabel: 'Plan' });
-  const target = [plan.target.deck && `talia ${plan.target.deck}`, plan.target.card && `karta ${plan.target.card}`].filter(Boolean).join(', ');
+  const target = [
+    plan.target.game && `gra ${plan.target.game}`,
+    plan.target.type && `typ ${plan.target.type}`,
+    !plan.target.type && plan.target.deck && `talia ${plan.target.deck}`,
+    plan.target.card && `karta ${plan.target.card}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
   card.append(h('h3', {}, `${INTENT_LABELS[plan.intent] ?? plan.intent}${target ? ` · ${target}` : ''}`));
   if (plan.configError) card.append(h('p', { class: 'warn small' }, `Plik pipeline.yaml jest błędny, więc używam konfiguracji domyślnej: ${plan.configError}`));
   if (plan.question) {
@@ -474,7 +536,12 @@ function designTables(design: DesignSummary): HTMLElement[] {
 /** A design the job made: big preview, overlays, slots and zones, then the buttons. */
 function designResult(job: JobInfo, result: JobResult, design: DesignSummary): HTMLElement[] {
   const shot = (p: JobResult['previews'][number], cls: string, caption: string) =>
-    h('figure', { class: cls }, h('img', { src: previewUrl(job.id, p.n), alt: `${caption}: ${p.card}`, loading: 'lazy' }), h('figcaption', {}, caption));
+    h(
+      'figure',
+      { class: cls },
+      h('a', { href: previewUrl(job.id, p.n), target: '_blank', rel: 'noopener', title: 'Otwórz w pełnym rozmiarze' }, h('img', { src: previewUrl(job.id, p.n), alt: `${caption}: ${p.card}`, loading: 'lazy' })),
+      h('figcaption', {}, caption),
+    );
   const trim = result.previews.find((p) => p.mode === 'trim') ?? result.previews[0];
   const rest = result.previews.filter((p) => p !== trim);
   const caption = (p: JobResult['previews'][number]) =>
@@ -550,16 +617,34 @@ function jobView(job: JobInfo): HTMLElement {
   if (result.warnings.length) box.append(h('ul', { class: 'warn small' }, ...result.warnings.map((d) => h('li', {}, d))));
   box.append(h('p', { class: 'muted small' }, `Koszt: ${money(result.costUsd)}${result.planUsd ? ` · plan Claude ${money(result.planUsd)}` : ''}`));
   if (result.previews.length) {
+    // Large and tappable: a tap opens the full-size picture (on a phone, long-press saves it).
     box.append(
       h(
         'div',
         { class: 'previews' },
-        ...result.previews.map((p) => h('figure', {}, h('img', { src: previewUrl(job.id, p.n), alt: `Podgląd karty ${p.card}`, loading: 'lazy' }), h('figcaption', {}, p.card))),
+        ...result.previews.map((p) =>
+          h(
+            'figure',
+            {},
+            h('a', { href: previewUrl(job.id, p.n), target: '_blank', rel: 'noopener', title: 'Otwórz w pełnym rozmiarze' }, h('img', { src: previewUrl(job.id, p.n), alt: `Podgląd karty ${p.card}`, loading: 'lazy' })),
+            h('figcaption', {}, p.card),
+          ),
+        ),
       ),
     );
   }
   box.append(...(result.files.length ? result.files.map((f) => diffView(job.id, f)) : [h('p', { class: 'muted' }, 'Brak zmian w plikach.')]));
-  box.append(h('div', { class: 'row' }, button('Zachowaj', () => accept(), { class: 'primary' }), button('Odrzuć', () => reject())));
+  const target = resultTarget(job);
+  const here = target && location.hash === target.hash;
+  box.append(
+    h(
+      'div',
+      { class: 'row' },
+      target && !here ? button(`Zachowaj i otwórz ${target.label}`, () => accept('open'), { class: 'primary' }) : null,
+      button('Zachowaj', () => accept(), { class: target && !here ? '' : 'primary' }),
+      button('Odrzuć', () => reject()),
+    ),
+  );
   return box;
 }
 
@@ -572,16 +657,23 @@ function panel(): Node[] {
     out.push(h('p', { class: state.message.kind === 'error' ? 'error' : state.message.kind === 'ok' ? 'ok' : 'muted' }, state.message.text));
     if (state.message.details?.length) out.push(h('ul', { class: 'error small' }, ...state.message.details.map((d) => h('li', {}, d))));
   }
+  const opened = state.opened;
+  if (opened && !job && location.hash !== opened.hash) out.push(h('div', { class: 'row' }, button(`Otwórz ${opened.label}`, () => open(opened), { class: 'primary' })));
   if (job) out.push(jobView(job));
   else if (state.plan) out.push(planCard(state.plan));
   else if (state.saved) out.push(savedDesign(state.saved));
   return out;
 }
 
+/** Redraws the panel after the view's selection changed (e.g. another card: the context chips follow). */
+export function refreshAssistantContext(): void {
+  if (state.job?.status !== 'running') redraw();
+}
+
 /** Installs the panel renderer (main.ts calls this once). */
 export function installAssistantPanel(): void {
   setAssistantRenderer((el, ctx) => {
-    const key = `${ctx.view}|${ctx.deck ?? ''}|${ctx.card ?? ''}|${ctx.template ?? ''}`;
+    const key = `${ctx.view}|${ctx.deck ?? ''}|${ctx.card ?? ''}|${ctx.template ?? ''}|${ctx.game ?? ''}|${ctx.type ?? ''}`;
     if (key !== state.contextKey) {
       state.contextKey = key;
       state.excluded.clear();

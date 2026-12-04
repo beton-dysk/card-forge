@@ -356,7 +356,9 @@ export function createStudioApp(options: StudioAppOptions): Hono {
     if (typeof body.deck !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]*$/.test(body.deck)) throw new StudioError(400, 'Podaj talię.');
     const mode = body.mode === 'debug' || body.mode === 'bleed' ? body.mode : 'trim';
     const width = typeof body.width === 'number' && body.width >= 40 && body.width <= 2000 ? body.width : undefined;
-    const result = await ctx.render.use((s) =>
+    // The render page reads the workspace once: reload it when files changed since (new cards, edits).
+    const state = JSON.stringify((await workspace.index()).files.map((f) => [f.path, f.mtime, f.size]));
+    const result = await ctx.render.useFresh(state, (s) =>
       s.snapCard({
         deck: body.deck as string,
         style: typeof body.style === 'string' ? body.style : undefined,

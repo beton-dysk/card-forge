@@ -1,0 +1,251 @@
+/**
+ * Pure parts of the studio's game workspace UI (studio/ui/game-model.ts, job-target.ts,
+ * deck-doc.ts moveCard, game-render.ts compileInBrowser) and the gallery's studio links
+ * (src/gallery/studio-link.ts). No DOM, no server.
+ */
+import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { publishedGames, studioDeckHref } from '../src/gallery/studio-link.ts';
+import { Library } from '../src/library.ts';
+import { parseGame } from '../src/schema.ts';
+import { designSlots } from '../studio/server/game-compile.ts';
+import { cardIds, moveCard, parseDeck } from '../studio/ui/deck-doc.ts';
+import {
+  asciiId,
+  defaultKind,
+  ensureChoiceField,
+  fieldIdFor,
+  fieldsWithoutSlot,
+  guessColor,
+  kindsForSlot,
+  newSlotField,
+  normalizeField,
+  parsePastedRows,
+  retargetType,
+  setZoneColor,
+  slotRect,
+  uniqueId,
+  valuesFromList,
+  type RawType,
+  type RawVariable,
+} from '../studio/ui/game-model.ts';
+import { compileInBrowser, loadDesign } from '../studio/ui/game-render.ts';
+import { jobTarget, typeOfDeck } from '../studio/ui/job-target.ts';
+
+const VARIABLES: Record<string, RawVariable> = {
+  kolor: { label: 'Kolor', values: { niebieski: { label: 'Niebieski', color: '#1e5bb8' }, zolty: { label: 'Żółty', color: '#e6b800' }, czerwony: '#c62828' } },
+};
+
+/** An original test design: a band zone, a name plate, a title, a value and rules. */
+const DESIGN = `name: Test design
+size: { width: 63, height: 88 }
+bleed: 3
+fonts: [{ family: Oswald, weight: 600 }]
+styles:
+  title: { font: Oswald, weight: 600, size: 10, color: "#ffffff" }
+layers:
+  - { id: frame, type: image, src: frame.svg, box: [-3, -3, 69, 94], fit: fill, zones: [{ mask: masks/band.svg, color: "#777777" }] }
+  - { id: plate, type: image, src: plate.svg, box: [10, 4, 43, 10], fit: fill }
+  - { id: title, type: text, field: title, style: title, box: [12, 5, 39, 8], align: center, valign: middle }
+  - { id: value, type: text, field: value, style: title, box: [3, 4, 6, 8] }
+  - { id: rules, type: richtext, field: rules, style: title, box: [6, 52, 51, 20], when: rules }
+`;
+const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#999"/></svg>';
+
+describe('game model', () => {
+  it('makes ASCII ids from Polish labels', () => {
+    expect(asciiId('Żółty kabel')).toBe('zolty-kabel');
+    expect(asciiId('Wyposażenie')).toBe('wyposazenie');
+    expect(asciiId('12 Łodzi')).toBe('lodzi');
+    expect(asciiId('!!!', 'typ')).toBe('typ');
+    expect(uniqueId('numer', ['numer', 'numer-2'])).toBe('numer-3');
+  });
+
+  it('names fields from labels, avoiding reserved keys and taken ids', () => {
+    const type: RawType = { id: 'k', name: 'K', fields: [{ id: 'numer', label: 'Numer', kind: 'number' }] };
+    expect(fieldIdFor('Numer', type)).toBe('numer-2');
+    expect(fieldIdFor('Numer', type, type.fields[0])).toBe('numer');
+    expect(fieldIdFor('Count', type)).toBe('count-pola');
+  });
+
+  it('offers the kinds a slot accepts and picks a sensible default', () => {
+    const slots = designSlots({ layers: parseDesignLayers() });
+    const title = slots.find((s) => s.slot === 'title')!;
+    const rules = slots.find((s) => s.slot === 'rules')!;
+    expect(kindsForSlot(title)).toEqual(['text', 'number', 'value', 'choice']);
+    expect(defaultKind(title)).toBe('text');
+    expect(defaultKind(rules)).toBe('richtext');
+    const type: RawType = { id: 't', name: 'T', fields: [] };
+    expect(newSlotField(title, type)).toEqual({ id: 'title', label: 'Title', kind: 'text', slot: 'title', required: true });
+    // An optional slot gives an optional field.
+    expect(newSlotField(rules, type).required).toBeUndefined();
+  });
+
+  it('normalises a field after its kind changes', () => {
+    const f = normalizeField({ id: 'n', label: 'N', kind: 'art', range: [1, 2], grow: 'x', max: 30, required: false, help: '' }, VARIABLES);
+    expect(f).toEqual({ id: 'n', label: 'N', kind: 'art' });
+    expect(normalizeField({ id: 'k', label: 'K', kind: 'choice' }, VARIABLES).variable).toBe('kolor');
+    expect(normalizeField({ id: 'k', label: 'K', kind: 'text', variable: 'kolor', grow: 'none', max: 3 }, VARIABLES)).toEqual({ id: 'k', label: 'K', kind: 'text', grow: 'none' });
+  });
+
+  it('colours a zone by a variable, adding the choice field it needs', () => {
+    const type: RawType = { id: 'kabel', name: 'Kabel', fields: [{ id: 'numer', label: 'Numer', kind: 'number', slot: 'title' }] };
+    setZoneColor(type, 'band', 'kolor', VARIABLES);
+    expect(type.colorBy).toEqual({ band: 'kolor' });
+    expect(type.fields[1]).toEqual({ id: 'kolor', label: 'Kolor', kind: 'choice', variable: 'kolor', required: true });
+    // Once is enough.
+    expect(ensureChoiceField(type, 'kolor', VARIABLES)).toBe(type.fields[1]);
+    setZoneColor(type, 'band', null, VARIABLES);
+    expect(type.colorBy).toBeUndefined();
+    expect(type.fields).toHaveLength(2);
+  });
+
+  it('drops slots and colour targets the new design does not have', () => {
+    const type: RawType = {
+      id: 't',
+      name: 'T',
+      design: 'a',
+      fields: [
+        { id: 'nazwa', label: 'Nazwa', kind: 'text', slot: 'title' },
+        { id: 'efekt', label: 'Efekt', kind: 'richtext', slot: 'body' },
+        { id: 'kolor', label: 'Kolor', kind: 'choice', variable: 'kolor' },
+      ],
+      colorBy: { band: 'kolor', frame: 'kolor' },
+    };
+    const lost = retargetType(type, [{ slot: 'title', accepts: ['text'] }], ['band']);
+    expect(lost).toEqual(['Efekt']);
+    expect(type.fields[1]!.slot).toBeUndefined();
+    expect(type.colorBy).toEqual({ band: 'kolor' });
+    expect(fieldsWithoutSlot(type).map((f) => f.id)).toEqual(['efekt']);
+  });
+
+  it('makes variable values from a list, with colours from Polish colour names', () => {
+    expect(valuesFromList('Niebieski, Żółty, czerwony, Mięta')).toEqual({
+      niebieski: { label: 'Niebieski', color: '#1e5bb8' },
+      zolty: { label: 'Żółty', color: '#e6b800' },
+      czerwony: { label: 'czerwony', color: '#c62828' },
+      mieta: { label: 'Mięta', color: '#888888' },
+    });
+    expect(guessColor('Zielona')).toBe('#2e7d32');
+  });
+
+  it('places slot boxes in percent of the rendered card', () => {
+    expect(slotRect([0, 0, 63, 88], { width: 63, height: 88 }, 3, 'trim')).toEqual({ left: 0, top: 0, width: 100, height: 100 });
+    const r = slotRect([0, 0, 63, 88], { width: 63, height: 88 }, 3, 'debug');
+    expect(r.left).toBeCloseTo((3 / 69) * 100, 1);
+    expect(r.width).toBeCloseTo((63 / 69) * 100, 1);
+    expect(r.top).toBeCloseTo((3 / 94) * 100, 1);
+  });
+});
+
+describe('pasting rows', () => {
+  const fields = [
+    { id: 'nazwa', label: 'Nazwa', kind: 'text' as const },
+    { id: 'numer', label: 'Numer', kind: 'number' as const },
+    { id: 'kolor', label: 'Kolor', kind: 'choice' as const },
+  ];
+  const choices = { kolor: [{ key: 'zolty', label: 'Żółty' }, { key: 'czerwony', label: 'Czerwony' }] };
+
+  it('takes columns in field order without a header', () => {
+    const r = parsePastedRows('Nożyce\t3\tŻółty\nKlucz\t4\tczerwony\n', fields, choices);
+    expect(r.rows).toEqual([
+      { nazwa: 'Nożyce', numer: '3', kolor: 'zolty' },
+      { nazwa: 'Klucz', numer: '4', kolor: 'czerwony' },
+    ]);
+    expect(r.problems).toEqual([]);
+  });
+
+  it('reads a header row (labels, ids, copies) and other separators', () => {
+    const r = parsePastedRows('Kolor;nazwa;Kopie;Coś\nzolty;Nożyce;2;x\n', fields, choices);
+    expect(r.columns).toEqual(['kolor', 'nazwa', 'count', '?3']);
+    expect(r.rows).toEqual([{ kolor: 'zolty', nazwa: 'Nożyce' }]);
+    expect(r.counts).toEqual([2]);
+    expect(r.problems).toEqual(['Kolumna „Coś” nie pasuje do żadnego pola; pomijam ją.']);
+  });
+
+  it('reports an empty paste', () => {
+    expect(parsePastedRows('  \n', fields).problems).toEqual(['Wklej co najmniej jeden wiersz.']);
+  });
+});
+
+describe('job targets („Otwórz”)', () => {
+  const games = { 'bomb-busters': ['kabel', 'wyposazenie'] };
+  it('opens a game, a type, a deck or a design', () => {
+    expect(jobTarget(['games/bomb-busters/game.yaml'])).toEqual({ hash: '#/game/bomb-busters', label: 'grę' });
+    expect(jobTarget(['decks/bomb-busters-kabel/deck.yaml'], {}, games)).toEqual({ hash: '#/game/bomb-busters/type/kabel/cards', label: 'karty' });
+    expect(jobTarget(['decks/x-y/deck.yaml'], { game: 'x', type: 'y' })).toEqual({ hash: '#/game/x/type/y/cards', label: 'karty' });
+    expect(jobTarget(['decks/demo/art/smok.png'])).toEqual({ hash: '#/deck/demo', label: 'talię' });
+    expect(jobTarget(['templates/ramka/template.yaml', 'templates/ramka/frame.svg'])).toEqual({ hash: '#/template/ramka', label: 'wygląd' });
+    expect(jobTarget([])).toBeUndefined();
+    expect(typeOfDeck('bomb-busters-kabel', games)).toEqual({ game: 'bomb-busters', type: 'kabel' });
+    expect(typeOfDeck('bomb-busters-inne', games)).toBeUndefined();
+  });
+});
+
+describe('moving cards', () => {
+  it('moves a card with its comment', () => {
+    const doc = parseDeck('cards:\n  - id: a\n  # komentarz b\n  - id: b\n  - id: c\n');
+    expect(moveCard(doc, 1, 0)).toBe(0);
+    expect(cardIds(doc)).toEqual(['b', 'a', 'c']);
+    expect(moveCard(doc, 0, 9)).toBe(2);
+    expect(cardIds(doc)).toEqual(['a', 'c', 'b']);
+    expect(doc.toString()).toContain('# komentarz b');
+  });
+});
+
+describe('gallery links to the studio', () => {
+  it('opens a card type deck in its card editor, other decks in the deck editor', () => {
+    const games = publishedGames({
+      'games/bb/game.yaml': 'name: BB\ntypes:\n  - { id: kabel, name: Kabel, fields: [] }\n',
+      'games/zly/game.yaml': ': nie yaml : [',
+      'decks/bb-kabel/deck.yaml': 'x',
+    });
+    expect(games).toEqual([{ id: 'bb', types: ['kabel'] }]);
+    expect(studioDeckHref('bb-kabel', games)).toBe('/studio/#/game/bb/type/kabel/cards');
+    expect(studioDeckHref('bb-inne', games)).toBe('/studio/#/deck/bb-inne');
+    expect(studioDeckHref('moja talia')).toBe('/studio/#/deck/moja%20talia');
+  });
+});
+
+describe('type preview compiled in the browser', () => {
+  it('builds the derived template the server would build', async () => {
+    const lib = new Library([
+      { path: 'templates/bb/template.yaml', origin: 'public', text: DESIGN },
+      { path: 'templates/bb/frame.svg', origin: 'public', text: SVG, url: '/templates/bb/frame.svg' },
+      { path: 'templates/bb/plate.svg', origin: 'public', text: SVG, url: '/templates/bb/plate.svg' },
+      { path: 'templates/bb/masks/band.svg', origin: 'public', text: SVG, url: '/templates/bb/masks/band.svg' },
+    ]);
+    const design = await loadDesign(lib, 'bb');
+    const parsed = parseGame({
+      name: 'Bomb Busters',
+      variables: VARIABLES,
+      types: [
+        {
+          id: 'kabel',
+          name: 'Kabel',
+          design: 'bb',
+          fields: [
+            { id: 'numer', label: 'Numer', kind: 'number', slot: 'title', required: true, grow: 'x' },
+            { id: 'kolor', label: 'Kolor', kind: 'choice', variable: 'kolor', required: true },
+          ],
+          colorBy: { band: 'kolor' },
+        },
+      ],
+    });
+    if (!parsed.ok) throw new Error(parsed.problems.join('\n'));
+    const { template, dropped } = await compileInBrowser(lib, 'bomb-busters', parsed.game, parsed.game.types[0]!, design);
+    expect(template.id).toBe('bomb-busters-kabel');
+    expect(dropped).toEqual(['value', 'rules']);
+    expect(template.def.varsBy.kolor?.czerwony).toEqual({ band: '#c62828' });
+    const plate = template.layers.find((l) => l.id === 'plate')!;
+    expect(plate.follow?.layer).toBe('title');
+    // The source design is untouched.
+    expect(lib.has('templates/bomb-busters-kabel/template.yaml')).toBe(false);
+  });
+});
+
+function parseDesignLayers() {
+  // designSlots needs validated layers (ids, defaults): use the schema through parseYaml.
+  const raw = parse(DESIGN) as { layers: Record<string, unknown>[] };
+  return raw.layers.map((l) => ({ optional: false, when: undefined, ...l })) as never;
+}
