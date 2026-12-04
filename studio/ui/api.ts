@@ -129,3 +129,5 @@ export const api = {
 /** URLs the browser opens itself (EventSource, <img>). */
 export const jobEventsUrl = (id: string) => `${BASE}/api/assistant/jobs/${encodeURIComponent(id)}/events`;
 export const previewUrl = (id: string, n: number) => `${BASE}/api/assistant/jobs/${encodeURIComponent(id)}/previews/${n}.png`;
+/** A picture among a finished job's changed files (path segments encoded, slashes kept). */
+export const jobFileUrl = (id: string, path: string) => `${BASE}/api/assistant/jobs/${encodeURIComponent(id)}/files/${path.split('/').map(encodeURIComponent).join('/')}`;

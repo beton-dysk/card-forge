@@ -138,6 +138,7 @@ Previews (`card-forge-prN`) get their own data root, `ops/card-forge-prN/data`.
 ${CF_STUDIO_DIR}/
   templates/<id>/template.yaml, frame.svg, icons/, reference.png ...
   decks/<id>/deck.yaml, art/...
+  decks/<id>/style/           style reference (reference.png, style.yaml); never published
   icons/<name>.svg            shared icons
   uploads/                    reference pictures; always private, never published or indexed
   .history/<stamp>/           snapshots for undo (change.json + previous content)
@@ -203,9 +204,9 @@ Plans live 30 minutes in memory, finished jobs one hour. One job runs at a time.
 |---|---|---|
 | `edit-cards` | change existing cards | `deck-edit` |
 | `add-cards` | add cards to a deck | `deck-edit` |
-| `style-reference` | a style reference picture | not yet (image stages) |
-| `art` | an illustration for a card | not yet (image stages) |
-| `icons` | icons, vectorised | not yet (image stages) |
+| `style-reference` | a style reference picture for a deck | `image-prompt` → `image-gen` |
+| `art` | an illustration for a card, in the deck's style | `image-prompt` → `image-edit` |
+| `icons` | icons, vectorised | `image-prompt` → `image-gen` → `vectorize` |
 | `template-from-reference` | a template from a photo of a card | not yet (agent stage) |
 | `frame-from-description` | a new frame from a description | not yet (agent stage) |
 | `unknown` | none of these; the router asks a question | – |
@@ -235,6 +236,68 @@ survive. It is then checked before it is offered:
 
 A failing answer is refused and not cached, and the step's fallback is tried.
 
+### Image stages
+
+Stages hand their results to the next one through the job's state. Every image call goes
+through the runtime (cache, budget, ledger, fallback). The diff view shows each produced
+picture (PNG or SVG, served by `GET …/jobs/<id>/files/<path>`) with what it cost.
+
+- **`image-prompt`** (a text provider, default Claude Haiku). It turns the request plus the
+  deck and template context into prompts: `{summary, style, images: [{name, prompt}]}`.
+  - Every prompt forbids text, lettering, frames and borders. The image stages repeat that
+    rule at the end of each prompt.
+  - It repeats the deck's style description from `style.yaml`, when the deck has one.
+  - For art it adds the card's texts and the aspect ratio of the template's art box.
+  - For icons it writes one prompt per icon (at most 12): a solid black glyph on a transparent
+    background. Icon names are normalised to `[a-z][a-z0-9_-]*`; a name that is already
+    taken gets a suffix (`miecz-2`).
+- **`image-gen`** (`openai-image`, `gpt-image-2.5-flare`).
+  - `style-reference`: writes `decks/<id>/style/reference.png` and `style.yaml`. `style.yaml`
+    holds `description`, `prompt`, `provider`, `model` and `params`. Edit `description` to
+    steer later art and icons. Default 1024x1536, quality `medium`.
+  - `icons`: one transparent PNG per icon, for `vectorize`. Default 1024x1024, quality `low`,
+    background `transparent`.
+- **`image-edit`** (`openai-image`, `gpt-image-2.5-sunburst`), intent `art`.
+  - The input picture is the deck's style reference, scaled and centre-cropped to 512x768 with
+    sharp. Without a style reference, the plan asks for one first.
+  - The result goes to `decks/<id>/art/<card>.png`. The card's art field (the field of the
+    template's first `art` layer) is set to `art/<card>.png` in `deck.yaml`, keeping comments.
+  - The card is rendered as a preview with the new art, passed as a data URL.
+  - Default size `match-art`: 1536x1024, 1024x1536 or 1024x1024, whichever is closest to the
+    art box. Default quality `low`.
+- **`vectorize`** (provider `local`, free). It uses vtracer through its Node binding
+  `@neplex/vectorizer` (N-API, prebuilt for linux-x64 glibc and musl, arm64 and macOS; no
+  network).
+  1. Mask: alpha for a transparent picture. For an opaque one, the distance from the corners'
+     colour.
+  2. The mask is cropped to the shape, padded into a square, and traced in binary mode.
+  3. The paths are normalised to one `<path fill="currentColor">` in `viewBox="0 0 24 24"`,
+     with the translations folded into the coordinates.
+  4. Written to `icons/<name>.svg`, plus a `<name>: { scale: 1 }` entry in `icons/icons.yaml`.
+  - Params: `mode` (`spline`, `polygon`, `none`), `filterSpeckle`, `colorPrecision`,
+    `layerDifference`, `cornerThreshold`, `lengthThreshold`, `spliceThreshold`,
+    `maxIterations`, `pathPrecision`; mask settings `threshold` (0-255), `padding`, `traceSize`.
+  - The committed `icons/icons.yaml` takes precedence over the workspace copy in the library,
+    so the workspace entries only hold metrics to tune by hand.
+
+Image step params (`image-gen`, `image-edit`):
+
+| Param | Meaning |
+|---|---|
+| `size` | `WxH` (e.g. `1024x1536`), `auto`, or `match-art` (image-edit) |
+| `quality` | `low`, `medium`, `high`, `xhigh`, `max`, `auto` |
+| `background` | `transparent`, `opaque`, `auto` |
+| `outputFormat` | `png`, `webp`, `jpeg` (results are stored as PNG) |
+| `extra` | other Image API parameters, passed as they are (e.g. `{ input_fidelity: high }`) |
+| `outputTokens` | expected image output tokens per picture, for the estimate |
+
+`null` drops a parameter (the API default applies). Use it when a model refuses a parameter,
+e.g. `params: { background: null }`; no code change is needed.
+
+**Estimates.** OpenAI does not publish image token counts for the 2.5 models. The estimate
+uses gpt-image-1's figures (1024x1024: low 272, medium 1056, high 4160 tokens) scaled by area,
+unless `outputTokens` is set. The ledger always records the real `usage` the API returns.
+
 ### Config
 
 `studio/pipeline.default.yaml` is the default. The optional override
@@ -252,7 +315,7 @@ until the file is fixed.
 |---|---|
 | `budget.monthlyUsd` | Monthly limit of paid calls (default 2 USD). |
 | `providers.<name>` | `type` (implementation), `billing` (`usd`, `claude-plan`, `free`), `timeoutSec`, `options`. |
-| `prices.<model>` | USD per million `input`/`output` tokens, per `image`, per `call`. Used for estimates, and for actual costs when the provider reports only tokens. |
+| `prices.<model>` | USD per million `input`/`output` text tokens and `imageInput`/`imageOutput` image tokens, per `image`, per `call`. Used for estimates, and for actual costs when the provider reports only tokens. GPT Image 2.5: text in 5, image in 8, image out 30 USD per million. |
 | `router` | `provider`, `model`, `effort`, optional `fallback {provider, model, effort}`. Default: `claude-code` with `haiku`, effort `low`; fallback `openai-text`. |
 | `intents.<intent>.stages` | Ordered steps: `stage`, `provider`, `model`, `effort`, `params`, optional `fallback`. |
 | `jobs` | `previews` (render the changed cards), `maxPreviews`. |
@@ -281,6 +344,8 @@ The registry (`pipeline/registry.ts`) maps provider types and stage ids to imple
 |---|---|---|
 | `claude-code` | text, agent | `claude-plan` |
 | `openai-text` | text | `usd` |
+| `openai-image` | image | `usd` |
+| `local` | nothing: marks stages that work in the studio process (`vectorize`) | `free` |
 | `fake` | text, image, agent | `free` |
 
 **`claude-code`** runs the unmodified Claude Code CLI, which the studio image installs:
@@ -302,10 +367,24 @@ The registry (`pipeline/registry.ts`) maps provider types and stage ids to imple
 - Pictures go in as data URLs.
 - Effort maps to `reasoning.effort`.
 
+**`openai-image`** uses the official `openai` SDK (`images.generate`, `images.edit`) and needs
+`OPENAI_API_KEY`.
+
+- Models: `gpt-image-2.5-flare` for fast generation and `gpt-image-2.5-sunburst` for edits.
+  Both take sizes 1024x1024, 1024x1536, 1536x1024 or a custom `WxH`, and qualities
+  `low`…`max`. A transparent background needs `png` or `webp` output.
+- Only the parameters a step sets are sent. `edit()` uploads the reference pictures as
+  `image[]`.
+- Usage: `input_tokens_details.{text_tokens, image_tokens}` and the image output tokens. It is
+  priced with `prices` and recorded in the ledger (`inputImageTokens`, `outputImageTokens`).
+
 **`fake`** gives deterministic answers and never calls anything. All tests and CI use it.
 `options.responses.<schema name>` sets a fixed answer, and `options.fail` makes calls fail.
+Its pictures are real PNGs of the requested size: a black ring on a transparent canvas for
+`background: transparent`, else an opaque picture. `options.imageTokens` sets the reported
+image output tokens.
 
-Image providers (t4) and agent stages (t5) plug into the same interfaces.
+Agent stages (t5) plug into the same interfaces.
 
 Every provider call goes through the runtime (`pipeline/runtime.ts`):
 
@@ -343,8 +422,10 @@ example above. The same note is at the top of `studio/pipeline.default.yaml`.
 
 ### Cache
 
-The cache key is the sha256 of the stage, provider, model, params (effort, schema), prompt,
-and the sha256 of every input file. Answers are stored in `$CF_STUDIO_DIR/.cache/<key>.json`.
+The cache key is the sha256 of the stage, provider, model, params (effort, schema; for
+images the operation, size, quality, background, format and `extra`), prompt, and the sha256
+of every input file (attachments, reference pictures). Pictures are stored base64 in the
+entry. Answers are stored in `$CF_STUDIO_DIR/.cache/<key>.json`.
 
 - A hit costs nothing. It is logged with cost 0 and shown as „z cache” in the plan and the
   progress.
@@ -441,3 +522,31 @@ preview change, save, check the file on disk, publish, and check the published i
 2. plan, run, diff and previews;
 3. accept (the file on disk), then undo;
 4. reject.
+
+The image tests (`tests/studio-images.test.ts`) run the style-reference, art and icon
+pipelines on the fake image provider. They check the `openai-image` request bodies against a
+mocked `fetch`, and vectorize `tests/fixtures/studio-images/ring.png` with the real vtracer
+binding locally. None of them uses the network.
+
+### Real-call smoke test (manual, costs about 0.05 $)
+
+Run these after a deploy that changes the image stages, or after switching models. They need
+`OPENAI_API_KEY` in the studio environment. Each step is one assistant request in the studio,
+from a deck's view (`card-forge.osabosa.pl/studio/`):
+
+1. „Styl talii: akwarela, ciepłe kolory”: `style-reference`, about 0.03-0.05 $ at medium.
+   Accept, then check `decks/<id>/style/reference.png` and `style.yaml`.
+2. Open a card, then „Zrób ilustrację do tej karty”: `art`, sunburst at low, about
+   0.01-0.02 $. The preview shows the card with the art. Accept, then check the card's art
+   field.
+3. „Zrób ikony: miecz, tarcza”: `icons`, two pictures at low, about 0.01 $ each. The diff
+   shows two SVGs. Accept, then use `:miecz:` in a card text.
+4. Check the ledger. Each image call has `outputImageTokens`, and its `costUsd` matches
+   `prices`; compare with the OpenAI usage page.
+
+       tail -n 5 /share/Container/stacks/ops/card-forge/data/studio/.ledger.jsonl
+
+5. Repeat step 3 unchanged. It is served from the cache: „z cache”, 0 $.
+
+If the API refuses a parameter (e.g. `background` for a model), drop it in `pipeline.yaml`
+with `null` (see „Image stages”) and repeat the step.

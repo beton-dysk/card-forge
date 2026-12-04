@@ -7,7 +7,13 @@
  *    the schema (the router, each stage), which derives an answer from the request.
  *
  * `options.fail: true` makes every call fail (to test fallbacks); `options.costUsd` is
- * reported as the provider's own cost. Every request is kept in `calls`.
+ * reported as the provider's own cost. Every request is kept in `calls` (`imageCalls` for
+ * pictures).
+ *
+ * Pictures are real PNGs of the requested size (sharp): a black ring with a bar on a
+ * transparent canvas for `background: transparent` (so vectorize has a shape to trace), else
+ * an opaque two-colour picture. Usage reports `options.imageTokens` (default 1000) image
+ * output tokens, so price lists can be tested.
  */
 import { ProviderError, type AgentProvider, type AgentRequest, type AgentResult, type ImageProvider, type ImageRequest, type ImageResult, type TextProvider, type TextRequest, type TextResult } from '../types.ts';
 
@@ -37,14 +43,28 @@ export interface FakeOptions {
   options?: Record<string, unknown>;
 }
 
-/** A 1x1 transparent PNG. */
-const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+/** A deterministic PNG of `size` (WxH, default 1024x1024). */
+export async function fakePicture(size: string | undefined, transparent: boolean): Promise<Buffer> {
+  const m = /^(\d{1,4})x(\d{1,4})$/.exec(size ?? '');
+  const width = m ? Number(m[1]) : 1024;
+  const height = m ? Number(m[2]) : 1024;
+  const r = Math.min(width, height) * 0.3;
+  const cx = width / 2;
+  const cy = height / 2;
+  const shape = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#000" stroke-width="${r * 0.35}"/><rect x="${cx - r * 0.12}" y="${cy - r * 1.4}" width="${r * 0.24}" height="${r * 2.8}" fill="#000"/>`;
+  const svg = transparent
+    ? `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${shape}</svg>`
+    : `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#d9c7a0"/><circle cx="${cx}" cy="${cy}" r="${r}" fill="#7a3b2e"/></svg>`;
+  const { default: sharp } = await import('sharp');
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
 
 const tokens = (s: string) => Math.ceil(s.length / 4);
 
 export class FakeProvider implements TextProvider, ImageProvider, AgentProvider {
   readonly name: string;
   readonly calls: TextRequest[] = [];
+  readonly imageCalls: ImageRequest[] = [];
   private readonly options: Record<string, unknown>;
 
   constructor(opts: FakeOptions) {
@@ -74,8 +94,15 @@ export class FakeProvider implements TextProvider, ImageProvider, AgentProvider 
   }
 
   async generate(req: ImageRequest): Promise<ImageResult> {
+    this.imageCalls.push(req);
     this.check();
-    return { images: [{ data: PIXEL, mediaType: 'image/png' }], model: req.model, usage: { images: 1, costUsd: this.cost() } };
+    const data = await fakePicture(req.size, req.background === 'transparent');
+    const imageTokens = typeof this.options.imageTokens === 'number' ? this.options.imageTokens : 1000;
+    return {
+      images: [{ data, mediaType: 'image/png' }],
+      model: req.model,
+      usage: { inputTokens: tokens(req.prompt), inputImageTokens: (req.refs?.length ?? 0) * 100, outputImageTokens: imageTokens, images: 1, costUsd: this.cost() },
+    };
   }
 
   async edit(req: ImageRequest): Promise<ImageResult> {

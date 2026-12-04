@@ -405,8 +405,8 @@ describe('assistant over HTTP (fake provider)', () => {
     expect(unclear.stages).toEqual([]);
     expect((await post('/studio/api/assistant/run', { plan: unclear.id })).status).toBe(404);
 
-    const later = (await (await post('/studio/api/assistant/plan', { prompt: 'zrób ikony: miecz', context: { deck: 'test' } })).json()) as Plan;
-    expect(later).toMatchObject({ intent: 'icons', stages: [] });
+    const later = (await (await post('/studio/api/assistant/plan', { prompt: 'zrób szablon z tego zdjęcia', context: { deck: 'test' } })).json()) as Plan;
+    expect(later).toMatchObject({ intent: 'template-from-reference', stages: [] });
     expect(later.unsupported).toMatch(/nie jest jeszcze dostępny/);
 
     expect((await post('/studio/api/assistant/plan', { prompt: '' })).status).toBe(400);

@@ -4,7 +4,7 @@
  * $CF_STUDIO_DIR/pipeline.yaml), so swapping a model or a vendor never changes code.
  *
  * - TextProvider: one structured completion (router, deck edits).
- * - ImageProvider: image generation and editing (stages come later).
+ * - ImageProvider: image generation and editing (image-gen, image-edit).
  * - AgentProvider: an agent run in a job directory (stages come later).
  * - Stage: one step of an intent; it estimates its cost and runs against a job.
  */
@@ -43,8 +43,14 @@ export interface InputImage {
 
 /** Token usage and cost as reported by a provider (any field may be missing). */
 export interface Usage {
+  /** Text input tokens. */
   inputTokens?: number;
+  /** Text output tokens. */
   outputTokens?: number;
+  /** Image input tokens (image models: the reference pictures). */
+  inputImageTokens?: number;
+  /** Image output tokens (image models: the generated pictures). */
+  outputImageTokens?: number;
   /** Images produced (image providers). */
   images?: number;
   /** Cost reported by the provider itself (Claude Code's total_cost_usd). */
@@ -78,14 +84,21 @@ export interface TextProvider {
   complete(request: TextRequest): Promise<TextResult>;
 }
 
+export type ImageQuality = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'auto';
+export type ImageBackground = 'transparent' | 'opaque' | 'auto';
+
 export interface ImageRequest {
   prompt: string;
-  /** Reference pictures (style, the card art to edit). */
+  /** Reference pictures (style, the card art to edit); edit() needs at least one. */
   refs?: InputImage[];
-  /** e.g. 1024x1536. */
+  /** e.g. 1024x1536; omitted: the API's default. */
   size?: string;
-  quality?: 'low' | 'medium' | 'high' | 'auto';
-  background?: 'transparent' | 'opaque' | 'auto';
+  quality?: ImageQuality;
+  background?: ImageBackground;
+  /** png (default), webp or jpeg. */
+  outputFormat?: string;
+  /** Extra API parameters passed through as they are (e.g. input_fidelity, moderation). */
+  extra?: Record<string, unknown>;
   model: string;
   signal?: AbortSignal;
 }
@@ -214,11 +227,35 @@ export interface CallOutcome extends TextResult {
   costUsd: number;
 }
 
+/** An image provider call as a stage asks for it (the model comes from the step). */
+export interface ImageCall extends Omit<ImageRequest, 'model' | 'signal'> {
+  /** generate: a new picture; edit: from the reference pictures. */
+  op: 'generate' | 'edit';
+}
+
+export interface ImageCallOptions {
+  /** Expected image output tokens per picture, for the budget check (see imageOutputTokens). */
+  outputImageTokens?: number;
+  signal?: AbortSignal;
+}
+
+export interface ImageOutcome extends ImageResult {
+  cached: boolean;
+  provider: string;
+  billing: Billing;
+  /** Actual cost, USD. */
+  costUsd: number;
+}
+
 /** Provider access for stages: cache, budget, ledger and fallback included (runtime.ts). */
 export interface StageRuntime {
   complete(step: StepConfig, call: TextCall, options?: CallOptions & { signal?: AbortSignal; workdir?: string }): Promise<CallOutcome>;
   /** Estimate of one text call: input from the prompt size, `outputTokens` as given. */
   estimateText(step: StepConfig, call: TextCall, outputTokens: number): Promise<StageEstimate>;
+  /** One image call (generate or edit), with the same cache, budget, ledger and fallback as text. */
+  image(step: StepConfig, call: ImageCall, options?: ImageCallOptions): Promise<ImageOutcome>;
+  /** Estimate of image calls whose prompt is not known yet: `count` pictures with `refs` reference pictures each. */
+  estimateImages(step: StepConfig, spec: { count: number; promptChars: number; refs: number; outputImageTokens: number }): StageEstimate;
 }
 
 /** Everything a stage gets (see jobs.ts). */
@@ -251,6 +288,8 @@ export interface StageOutput {
   warnings?: string[];
   /** Cards to render as previews. */
   previews?: { deck: string; template: string; cards: Record<string, unknown>[] }[];
+  /** Cost of a produced file (workspace path -> USD), shown next to the picture in the diff view. */
+  fileCosts?: Record<string, number>;
 }
 
 export interface Stage {

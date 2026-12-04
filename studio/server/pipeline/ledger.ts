@@ -26,6 +26,8 @@ export interface LedgerEntry {
   cached: boolean;
   inputTokens?: number;
   outputTokens?: number;
+  inputImageTokens?: number;
+  outputImageTokens?: number;
   images?: number;
   /** Set when the call failed (its cost is still recorded when known). */
   error?: string;
