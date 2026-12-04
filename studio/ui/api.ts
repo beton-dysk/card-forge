@@ -1,4 +1,7 @@
 /** Calls to the studio server (studio/server/app.ts). Errors carry the server's Polish message. */
+import type { JobInfo, Plan } from '../server/pipeline/assistant.ts';
+
+export type { FileChange, JobEvent, JobInfo, JobResult, Plan, PlannedStage } from '../server/pipeline/assistant.ts';
 
 export const BASE = '/studio';
 
@@ -70,7 +73,20 @@ export interface Spend {
   enabled: boolean;
   spentUsd: number;
   limitUsd: number;
+  /** Claude plan usage this month (USD equivalent; not part of the budget). */
+  planUsd?: number;
+  month?: string;
+  calls?: number;
+  cachedCalls?: number;
+  /** Pipeline config: where it came from, and why the override was not used. */
+  config?: { source: 'default' | 'override'; error?: string };
   note?: string;
+}
+
+export interface PlanRequest {
+  prompt: string;
+  attachments: string[];
+  context: { view?: string; deck?: string; card?: string; template?: string };
 }
 
 export const api = {
@@ -101,4 +117,15 @@ export const api = {
   publish: async (deck: string): Promise<{ deck: string; templates: string[]; files: string[] }> =>
     (await request('POST', '/api/publish', ...jsonBody({ deck }))).json(),
   spend: async (): Promise<Spend> => (await request('GET', '/api/spend')).json(),
+  plan: async (body: PlanRequest): Promise<Plan> => (await request('POST', '/api/assistant/plan', ...jsonBody(body))).json(),
+  run: async (plan: string): Promise<JobInfo> => (await request('POST', '/api/assistant/run', ...jsonBody({ plan }))).json(),
+  job: async (id: string): Promise<JobInfo> => (await request('GET', `/api/assistant/jobs/${encodeURIComponent(id)}`)).json(),
+  accept: async (id: string): Promise<{ files: string[] }> => (await request('POST', `/api/assistant/jobs/${encodeURIComponent(id)}/accept`)).json(),
+  reject: async (id: string): Promise<void> => {
+    await request('POST', `/api/assistant/jobs/${encodeURIComponent(id)}/reject`);
+  },
 };
+
+/** URLs the browser opens itself (EventSource, <img>). */
+export const jobEventsUrl = (id: string) => `${BASE}/api/assistant/jobs/${encodeURIComponent(id)}/events`;
+export const previewUrl = (id: string, n: number) => `${BASE}/api/assistant/jobs/${encodeURIComponent(id)}/previews/${n}.png`;

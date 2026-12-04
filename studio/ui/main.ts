@@ -12,7 +12,8 @@ import { defineCfCard } from '../../src/element.ts';
 import { templateFields } from '../../src/fields.ts';
 import { loadDeck, loadTemplate } from '../../src/loader.ts';
 import { api, setUnauthorizedHandler, type SessionInfo } from './api.ts';
-import { assistantPanel } from './assistant.ts';
+import { assistantPanel, setDirtyProbe } from './assistant.ts';
+import { installAssistantPanel, money } from './assistant-panel.ts';
 import { ID_RE, newDeckYaml, sampleCard } from './deck-doc.ts';
 import { deckView } from './deck-editor.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
@@ -22,6 +23,7 @@ import type { ViewContext } from './view.ts';
 import './studio.css';
 
 defineCfCard();
+installAssistantPanel();
 const app = document.querySelector<HTMLElement>('#app')!;
 
 /* ---------------------------------------------------------------- shell */
@@ -39,6 +41,7 @@ function status(message: string, kind: 'ok' | 'error' | 'info' = 'info'): void {
 
 let dirtyCheck: (() => boolean) | null = null;
 const isDirty = () => dirtyCheck?.() ?? false;
+setDirtyProbe(isDirty);
 
 const ctx: ViewContext = {
   setDirty: (check) => (dirtyCheck = check),
@@ -46,17 +49,28 @@ const ctx: ViewContext = {
   status,
 };
 
-const spend = h('span', { class: 'spend', title: 'Wydatki na płatne API w tym miesiącu' }, 'Wydatki AI: …');
+const spend = h('span', { class: 'spend', title: 'Wydatki na płatne API w tym miesiącu (limit miesięczny); plan Claude liczony osobno' }, 'Wydatki AI: …');
 
 async function refreshSpend(): Promise<void> {
   try {
     const s = await api.spend();
-    const money = (n: number) => `${n.toFixed(2).replace('.', ',')} $`;
-    spend.textContent = `Wydatki AI: ${money(s.spentUsd)} z ${money(s.limitUsd)}${s.enabled ? '' : ' (asystent nieaktywny)'}`;
+    const ratio = s.limitUsd > 0 ? Math.min(1, s.spentUsd / s.limitUsd) : 1;
+    const meter = h('meter', { min: 0, max: 1, value: ratio, low: 0.6, high: 0.9, optimum: 0, ariaLabel: 'Budżet' });
+    const parts: (Node | string)[] = [`Wydatki AI: ${money(s.spentUsd)} z ${money(s.limitUsd)} `, meter];
+    if (s.enabled && s.planUsd !== undefined) parts.push(` · plan Claude: ${money(s.planUsd)}`);
+    if (!s.enabled) parts.push(' (asystent nieaktywny)');
+    spend.replaceChildren(...parts);
+    spend.title = s.config?.error
+      ? `Błędny pipeline.yaml (używam domyślnej konfiguracji): ${s.config.error}`
+      : 'Wydatki na płatne API w tym miesiącu (limit miesięczny); plan Claude liczony osobno';
+    spend.classList.toggle('config-error', Boolean(s.config?.error));
+    if (s.config?.error) spend.append(' · ⚠ pipeline.yaml');
   } catch {
     spend.textContent = 'Wydatki AI: —';
   }
 }
+
+window.addEventListener('cf-spend-changed', () => void refreshSpend());
 
 function header(): HTMLElement {
   const route = location.hash.replace(/^#\/?/, '');

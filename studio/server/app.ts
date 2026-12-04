@@ -333,9 +333,6 @@ export function createStudioApp(options: StudioAppOptions): Hono {
     return json(200, result);
   });
 
-  // Spend counter placeholder; the AI pipeline (later) fills it in.
-  api.get('/spend', () => json(200, { enabled: false, spentUsd: 0, limitUsd: 2, note: 'Asystent AI nie jest jeszcze włączony.' }));
-
   // Server-side render (Chromium starts on first use, closes after 5 min idle).
   api.post('/render/snap', bodyLimit({ maxSize: 16 * 1024, onError: tooLarge }), async (c) => {
     if (!ctx.render) throw new StudioError(503, 'Renderowanie po stronie serwera jest niedostępne.');
@@ -356,6 +353,9 @@ export function createStudioApp(options: StudioAppOptions): Hono {
   });
 
   for (const plugin of options.plugins ?? []) plugin(api, ctx);
+
+  // Spend counter fallback when the AI pipeline plugin is not installed (its route wins).
+  api.get('/spend', () => json(200, { enabled: false, spentUsd: 0, limitUsd: 2, planUsd: 0, note: 'Asystent AI nie jest włączony.' }));
 
   app.route('/studio/api', api);
   app.all('/studio/*', () => json(404, { error: 'Nie ma takiej strony.' }));

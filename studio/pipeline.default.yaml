@@ -1,0 +1,82 @@
+# card-forge studio: AI pipeline config (docs/studio.md, "AI assistant").
+#
+# This is the default. To change it without a deploy, write only the keys you want to change
+# into $CF_STUDIO_DIR/pipeline.yaml on the NAS (/share/Container/stacks/ops/card-forge/data/studio/pipeline.yaml).
+# Mappings merge key by key, lists replace. The file is re-read when it changes; an invalid
+# file is reported in the assistant panel and this default is used instead.
+#
+# POLICY: the `claude-code` provider runs the Claude Code CLI with the owner's personal Claude
+# subscription (token from `claude setup-token`). That is allowed only while the studio is
+# used by the owner alone. If the studio password is shared with anyone else, switch every
+# stage and the router to `openai-text` (or to an Anthropic API key provider) first, e.g.:
+#
+#   router: { provider: openai-text, model: gpt-5-mini, effort: low }
+#   intents:
+#     edit-cards: { stages: [{ stage: deck-edit, provider: openai-text, model: gpt-5-mini, effort: medium }] }
+#     add-cards:  { stages: [{ stage: deck-edit, provider: openai-text, model: gpt-5-mini, effort: medium }] }
+version: 1
+
+budget:
+  # Paid calls (billing: usd) are refused once month-to-date + the estimate would exceed this.
+  # Claude plan usage (billing: claude-plan) is shown separately and never counts here.
+  monthlyUsd: 2
+
+providers:
+  # Claude Code CLI (`claude -p`), isolated HOME, env CLAUDE_CODE_OAUTH_TOKEN. See POLICY above.
+  claude-code:
+    type: claude-code
+    billing: claude-plan
+    timeoutSec: 180
+    options:
+      command: claude
+  # OpenAI Responses API (official SDK), env OPENAI_API_KEY; structured output.
+  openai-text:
+    type: openai-text
+    billing: usd
+    timeoutSec: 120
+  # Deterministic answers for tests and CI; never calls anything.
+  fake:
+    type: fake
+    billing: free
+    timeoutSec: 10
+
+# USD per million tokens (input/output), per image (image), per call (call).
+# Check before relying on them: https://openai.com/api/pricing, https://claude.com/pricing.
+# Claude prices only turn Claude Code's reported usage into the "plan usage" figure.
+prices:
+  gpt-5-mini: { input: 0.25, output: 2.0 }
+  gpt-5-nano: { input: 0.05, output: 0.4 }
+  haiku: { input: 1.0, output: 5.0 }
+  sonnet: { input: 3.0, output: 15.0 }
+  opus: { input: 5.0, output: 25.0 }
+
+# The router reads the request and returns {intent, target, params, question?}.
+# When the request is ambiguous it asks a question instead of guessing.
+router:
+  provider: claude-code
+  model: haiku
+  effort: low
+  fallback: { provider: openai-text, model: gpt-5-mini, effort: low }
+
+# Intent -> ordered stages. Intents without stages here are recognised but not offered yet
+# (style-reference, art, icons, template-from-reference, frame-from-description).
+intents:
+  edit-cards:
+    stages:
+      - stage: deck-edit
+        provider: claude-code
+        model: sonnet
+        effort: medium
+        fallback: { provider: openai-text, model: gpt-5-mini, effort: medium }
+  add-cards:
+    stages:
+      - stage: deck-edit
+        provider: claude-code
+        model: sonnet
+        effort: medium
+        fallback: { provider: openai-text, model: gpt-5-mini, effort: medium }
+
+jobs:
+  # Render the changed cards with the server's render session (Chromium) for the diff view.
+  previews: true
+  maxPreviews: 6

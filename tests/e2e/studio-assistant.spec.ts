@@ -1,0 +1,171 @@
+/**
+ * Studio assistant end to end, with the `fake` provider (no network, no cost): the real
+ * server on a temporary workspace whose pipeline.yaml switches the router and stages to
+ * `fake`, the built UI, Chromium.
+ *
+ *   assistant panel: question -> plan (intent, stages, estimate) -> run (SSE progress)
+ *   -> diff + preview -> „Zachowaj” -> deck.yaml on disk -> „Cofnij”
+ *
+ * Run with `scripts/export-docker.sh test:e2e tests/e2e/studio-assistant.spec.ts`.
+ */
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, test } from '@playwright/test';
+import { parse } from 'yaml';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const PORT = Number(process.env.CF_E2E_ASSISTANT_PORT ?? 5197);
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const PASSWORD = 'e2e-asystent';
+const DATA = join(ROOT, 'out/e2e/studio-ai-data');
+const WORKSPACE = join(DATA, 'studio');
+const DECK_FILE = join(WORKSPACE, 'decks/e2e-ai/deck.yaml');
+
+const DECK = `# Talia do testu asystenta
+name: Talia AI
+template: demo-equipment
+lang: pl
+defaults:
+  type: Wyposażenie
+  kind: gear
+cards:
+  - id: kabel
+    name: Kabel
+    text: Zyskaj :bolt:.
+`;
+
+const PIPELINE = `# e2e: everything on the fake provider
+router: { provider: fake, model: fake-router, effort: low, fallback: null }
+intents:
+  edit-cards: { stages: [{ stage: deck-edit, provider: fake, model: fake-model }] }
+  add-cards: { stages: [{ stage: deck-edit, provider: fake, model: fake-model }] }
+`;
+
+let server: ChildProcess | undefined;
+let serverLog = '';
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async () => {
+  test.setTimeout(240_000);
+  rmSync(DATA, { recursive: true, force: true });
+  mkdirSync(dirname(DECK_FILE), { recursive: true });
+  writeFileSync(DECK_FILE, DECK);
+  writeFileSync(join(WORKSPACE, 'pipeline.yaml'), PIPELINE);
+  execFileSync('npx', ['vite', 'build', '--mode', 'studio', '--logLevel', 'warn'], { cwd: ROOT, stdio: 'inherit' });
+  server = spawn(process.execPath, ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', 'studio/server/main.ts'], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      STUDIO_PASSWORD: PASSWORD,
+      STUDIO_SESSION_SECRET: 'e2e-assistant-secret-0123456789abcdef',
+      COOKIE_SECURE: '0',
+      CF_STUDIO_DIR: WORKSPACE,
+      STUDIO_HOST: '127.0.0.1',
+      STUDIO_PORT: String(PORT),
+      // Never reach a real model from a test, whatever the config says.
+      CLAUDE_CODE_OAUTH_TOKEN: '',
+      OPENAI_API_KEY: '',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  server.stdout?.on('data', (d: Buffer) => (serverLog += d.toString()));
+  server.stderr?.on('data', (d: Buffer) => (serverLog += d.toString()));
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      if ((await fetch(`${ORIGIN}/studio/api/session`)).ok) break;
+    } catch {
+      // Not listening yet.
+    }
+    if (Date.now() > deadline || server.exitCode !== null) throw new Error(`studio server did not start:\n${serverLog}`);
+    await new Promise((r) => setTimeout(r, 200));
+  }
+});
+
+test.afterAll(() => {
+  server?.kill('SIGTERM');
+});
+
+test('assistant: plan -> run -> diff -> accept with the fake provider', async ({ page }) => {
+  test.setTimeout(180_000);
+  page.on('dialog', (d) => void d.accept());
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  await page.goto(`${ORIGIN}/studio/login`);
+  await page.getByLabel('Hasło').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Zaloguj' }).click();
+  await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
+  await expect(page.locator('.spend')).toContainText('plan Claude');
+
+  await page.goto(`${ORIGIN}/studio/#/deck/e2e-ai`);
+  await expect(page.getByRole('heading', { name: 'Talia AI' })).toBeVisible();
+  const panel = page.locator('aside.assistant[data-view="deck"]');
+  await expect(panel.getByRole('heading', { name: 'Asystent' })).toBeVisible();
+  await expect(panel.locator('.chip', { hasText: 'Talia: e2e-ai' })).toBeVisible();
+  await expect(panel.locator('.chip', { hasText: 'Karta: kabel' })).toBeVisible();
+
+  // An unclear request gets a question instead of a plan.
+  const prompt = panel.getByLabel('Prośba do asystenta');
+  await prompt.fill('??');
+  await panel.getByRole('button', { name: 'Zaplanuj' }).click();
+  await expect(panel.locator('.question')).toContainText('Asystent pyta');
+
+  // Plan: intent, stage, provider/model and the estimate.
+  await prompt.fill('Dodaj 2 karty pułapek');
+  await panel.getByRole('button', { name: 'Zaplanuj' }).click();
+  const plan = panel.locator('.plan-card');
+  await expect(plan.getByRole('heading')).toContainText('Nowe karty · talia e2e-ai');
+  await expect(plan.locator('.stages')).toContainText('Edycja talii — fake / fake-model · bez kosztów');
+  await expect(plan.locator('.estimate')).toContainText('Szacunek: 0,00 $ z budżetu');
+
+  // Run: progress, then the diff (and a preview when the render session works).
+  await plan.getByRole('button', { name: 'Wykonaj' }).click();
+  const job = panel.locator('.job');
+  await expect(job.getByRole('heading', { name: 'Wynik' })).toBeVisible({ timeout: 120_000 });
+  await expect(job).toContainText('Dodano 2 karty.');
+  await expect(job.locator('.progress')).toContainText('fake / fake-model: bez kosztów');
+  await expect(job.locator('pre.diff .add', { hasText: '- id: nowa-1' })).toBeVisible();
+  await expect(job.locator('pre.diff .add', { hasText: 'name: Nowa karta 2' })).toBeVisible();
+  // Previews of the new cards from the server's render session.
+  await expect(job.locator('.previews img')).toHaveCount(2);
+  await expect(job.locator('.previews figcaption')).toHaveText(['nowa-1', 'nowa-2']);
+  if (process.env.CF_E2E_SHOTS) await page.screenshot({ path: join(ROOT, 'out/e2e/studio-assistant.png'), fullPage: true });
+  // Nothing is written before „Zachowaj”.
+  expect(readFileSync(DECK_FILE, 'utf8')).toBe(DECK);
+
+  await job.getByRole('button', { name: 'Zachowaj' }).click();
+  await expect(panel).toContainText('Zachowano: decks/e2e-ai/deck.yaml');
+  const saved = readFileSync(DECK_FILE, 'utf8');
+  expect(saved).toContain('# Talia do testu asystenta');
+  expect((parse(saved) as { cards: { id: string }[] }).cards.map((c) => c.id)).toEqual(['kabel', 'nowa-1', 'nowa-2']);
+  // The editor reloaded with the new cards.
+  await expect(page.locator('.card-list')).toContainText('nowa-2');
+
+  // „Cofnij ostatnią zmianę” takes the assistant's change back.
+  await page.getByRole('button', { name: 'Cofnij ostatnią zmianę' }).click();
+  await expect(page.locator('.status')).toContainText('Cofnięto zmianę: decks/e2e-ai/deck.yaml');
+  expect(readFileSync(DECK_FILE, 'utf8')).toBe(DECK);
+  expect(errors).toEqual([]);
+});
+
+test('assistant: reject leaves the workspace unchanged', async ({ page }) => {
+  page.on('dialog', (d) => void d.accept());
+  await page.goto(`${ORIGIN}/studio/login`);
+  await page.getByLabel('Hasło').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Zaloguj' }).click();
+  await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
+  await page.goto(`${ORIGIN}/studio/#/deck/e2e-ai`);
+  const panel = page.locator('aside.assistant[data-view="deck"]');
+  await panel.getByLabel('Prośba do asystenta').fill('Popraw nazwę tej karty');
+  await panel.getByRole('button', { name: 'Zaplanuj' }).click();
+  await expect(panel.locator('.plan-card').getByRole('heading')).toContainText('Zmiana kart');
+  await panel.getByRole('button', { name: 'Wykonaj' }).click();
+  await expect(panel.locator('pre.diff .add', { hasText: 'name: Kabel (poprawione)' })).toBeVisible({ timeout: 120_000 });
+  await panel.getByRole('button', { name: 'Odrzuć' }).click();
+  await expect(panel).toContainText('Odrzucono wynik');
+  expect(readFileSync(DECK_FILE, 'utf8')).toBe(DECK);
+});

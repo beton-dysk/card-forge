@@ -10,6 +10,7 @@ import { serve } from '@hono/node-server';
 import { COOKIE_NAME, signSession } from './auth.ts';
 import { createStudioApp } from './app.ts';
 import { loadConfig } from './config.ts';
+import { pipelinePlugin } from './pipeline/plugin.ts';
 import { RenderPool } from './render.ts';
 import { Workspace } from './workspace.ts';
 
@@ -42,7 +43,7 @@ const render = new RenderPool({
   },
 });
 
-const app = createStudioApp({ config, workspace, render, workspaceError });
+const app = createStudioApp({ config, workspace, render, workspaceError, plugins: [pipelinePlugin()] });
 
 const server = serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
   console.log(`studio: listening on http://${config.host}:${info.port}/studio/ (workspace ${config.studioDir})`);
