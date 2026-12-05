@@ -8,14 +8,15 @@ origin) render card-forge cards with one ES module served by the card-forge site
 It registers `<cf-card>` and exposes a small API. Through it the app sees the bundled
 library (the committed templates, decks, icons and fonts) and the runtime published library
 of the site (`/published/`, design.md §10). Decks with styles, per-card backs, `varsBy`
-and fonts work as in the gallery.
+and fonts work as in the studio.
 
 ## Build and serving
 
-- `npm run build` runs `vite build` (the gallery) and then `vite build --mode embed`, which
-  writes `dist/embed/card-forge.js` from `src/embed/index.ts`. It is one self-contained
-  module (no chunks). The bundled library's YAML and SVG texts are inlined in it. Fonts and
-  art stay files in `dist/assets/`, shared with the gallery (same content hashes).
+- `npm run build` runs `vite build --mode embed` (plain `vite build` is the same build),
+  which writes `dist/embed/card-forge.js` from `src/embed/index.ts`, and then the studio UI.
+  The module is self-contained (no chunks). The bundled library's YAML and SVG texts are
+  inlined in it. Fonts and art stay files in `dist/assets/`. dist/ has no page: card-forge's
+  home is the studio, and nginx redirects `/` to `/studio/`.
 - Asset URLs are made absolute against the site that served the module
   (`new URL('../', import.meta.url)`), so fonts, template images, deck art and the
   published library always load from card-forge, never from the host page
@@ -26,7 +27,9 @@ and fonts work as in the gallery.
   script, the fonts because of the FontFace API, and the published YAML/SVG because they are
   read with `fetch`. `/embed/card-forge.js` is sent with `Cache-Control: no-cache` (stable
   URL); `/published/` keeps its `Content-Security-Policy: sandbox` and `nosniff` headers.
-- The private library is never part of the embed build, as for the gallery.
+- The private library is never part of the embed build (tests/build.test.ts).
+- tests/e2e/embed.spec.ts imports the built module from a page on another origin and renders
+  a card of a published deck.
 
 ## API
 

@@ -4,14 +4,15 @@ import { cardForge } from './src/vite/plugin.ts';
 /** URL path of the embeddable bundle (docs/embed.md); stable, so other apps can import it. */
 export const EMBED_FILE = 'embed/card-forge.js';
 
-/** Output of the studio UI build (served by studio/server, never by the gallery's nginx). */
+/** Output of the studio UI build (served by studio/server, never by the nginx of dist/). */
 export const STUDIO_OUT_DIR = 'build/studio-ui';
 
-// `vite build` builds the gallery (index.html); `vite build --mode embed` adds the
-// embeddable ES module to the same dist/ (src/embed/index.ts -> dist/embed/card-forge.js).
-// The embed build shares assets/ with the gallery (same content hashes) and never empties dist/.
+// `vite build` (or `vite build --mode embed`) builds the embeddable ES module
+// (src/embed/index.ts -> dist/embed/card-forge.js) with the fonts and art of the bundled
+// library in dist/assets/; nginx serves dist/ next to the published library (docker/nginx.conf).
+// There is no public gallery page any more: `/` redirects to the studio.
 // `vite build --mode studio` builds the studio UI (studio/ui/index.html) for the /studio
-// prefix into build/studio-ui/ (docs/studio.md); like the gallery it bundles only the public library.
+// prefix into build/studio-ui/ (docs/studio.md); like the embed it bundles only the public library.
 export default defineConfig(({ mode }) => ({
   plugins: [cardForge({ privateDir: process.env.CF_PRIVATE_DIR })],
   ...(mode === 'studio' ? { base: '/studio/' } : {}),
@@ -28,10 +29,9 @@ export default defineConfig(({ mode }) => ({
           modulePreload: { polyfill: false },
           rolldownOptions: { input: 'studio/ui/index.html' },
         }
-      : {}),
-    ...(mode === 'embed'
-      ? {
-          emptyOutDir: false,
+      : {
+          // Every other build (default, `--mode embed`) is the embeddable module.
+          emptyOutDir: true,
           copyPublicDir: false,
           modulePreload: false,
           rolldownOptions: {
@@ -45,8 +45,7 @@ export default defineConfig(({ mode }) => ({
               codeSplitting: false,
             },
           },
-        }
-      : {}),
+        }),
   },
   test: {
     include: ['tests/**/*.test.ts'],

@@ -1,16 +1,17 @@
 /**
  * Game workspace end to end (the user's Bomb Busters flow), with the `fake` provider: the
  * real studio server on a temporary workspace with an original fixture design, the built
- * gallery and studio UI, Chromium.
+ * embed and studio UI, Chromium.
  *
- *   gallery „Studio” link -> login -> game Bomb Busters with variable kolor (niebieski, żółty,
- *   czerwony) -> type Kabel from the fixture design (numer, kolor) -> type Wyposażenie (nazwa,
- *   numer, efekt) -> a Kabel card: kolor changes the preview's colour -> a Wyposażenie card
- *   with a long name widens its plate -> table view -> assistant adds cards, „Zachowaj i
- *   otwórz” opens them -> export PNG
+ *   `/` redirects to the studio -> login -> game Bomb Busters, its settings: variable kolor
+ *   (niebieski, żółty, czerwony) -> element Kabel (karty) from the fixture design (numer,
+ *   kolor) -> element Wyposażenie (żetony; nazwa, numer, efekt) -> a Kabel card: kolor changes
+ *   the preview's colour -> a Wyposażenie card with a long name widens its plate -> table view
+ *   -> element tabs Pola and Wygląd, old hashes -> assistant adds cards, „Zachowaj i otwórz”
+ *   opens them -> the game's Galeria -> export PNG
  *
- * The gallery has no server of its own here: page.route serves dist/ on the studio's origin,
- * so the „Studio” link and the session cookie behave as in production.
+ * nginx has no server here: page.route answers every path outside /studio on the studio's
+ * origin as nginx does (`/` redirects to /studio/, dist/ for the rest).
  *
  * Run with `scripts/export-docker.sh test:e2e tests/e2e/studio-games.spec.ts`.
  */
@@ -74,8 +75,9 @@ test.beforeAll(async () => {
   writeFileSync(join(WORKSPACE, 'templates/bb-ramka/plate.svg'), RECT('#ffffff'));
   writeFileSync(join(WORKSPACE, 'templates/bb-ramka/masks/band.svg'), RECT('#000', 3));
   writeFileSync(join(WORKSPACE, 'pipeline.yaml'), PIPELINE);
-  execFileSync('npx', ['vite', 'build', '--logLevel', 'warn'], { cwd: ROOT, stdio: 'inherit' });
-  execFileSync('npx', ['vite', 'build', '--mode', 'studio', '--logLevel', 'warn'], { cwd: ROOT, stdio: 'inherit' });
+  const shell = process.platform === 'win32';
+  execFileSync('npx', ['vite', 'build', '--mode', 'embed', '--logLevel', 'warn'], { cwd: ROOT, stdio: 'inherit', shell });
+  execFileSync('npx', ['vite', 'build', '--mode', 'studio', '--logLevel', 'warn'], { cwd: ROOT, stdio: 'inherit', shell });
   server = spawn(process.execPath, ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', 'studio/server/main.ts'], {
     cwd: ROOT,
     env: {
@@ -114,14 +116,15 @@ test.afterEach(({}, info) => {
   if (info.status !== info.expectedStatus) console.log(`studio server log (tail):\n${serverLog.slice(-4000)}`);
 });
 
-/** Serves the built gallery (dist/) for every path outside /studio, like nginx in production. */
-async function serveGallery(page: Page): Promise<void> {
+/** Answers every path outside /studio like nginx in production (docker/nginx.conf). */
+async function serveSite(page: Page): Promise<void> {
   await page.route(
     (url) => url.origin === ORIGIN && !url.pathname.startsWith('/studio'),
     (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path === '/') return route.fulfill({ status: 302, headers: { Location: '/studio/' } });
       if (path === '/published/index.json') return route.fulfill({ status: 200, contentType: 'application/json', body: '{"generated":0,"files":[]}' });
-      const file = join(DIST, path === '/' ? 'index.html' : decodeURIComponent(path));
+      const file = join(DIST, decodeURIComponent(path));
       if (!file.startsWith(DIST) || !existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
       return route.fulfill({ status: 200, contentType: TYPES[extname(file)] ?? 'application/octet-stream', body: readFileSync(file) });
     },
@@ -144,35 +147,39 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   page.on('dialog', (d) => void d.accept());
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await serveGallery(page);
+  await serveSite(page);
 
-  // The gallery links to the studio; without a session the studio asks for the password.
+  // card-forge's home is the studio; without a session it asks for the password.
   await page.goto(`${ORIGIN}/`);
-  await expect(page.getByRole('heading', { name: 'Talie' })).toBeVisible();
-  await page.getByRole('link', { name: 'Studio' }).click();
   await expect(page).toHaveURL(`${ORIGIN}/studio/login`);
   await page.getByLabel('Hasło').fill(PASSWORD);
   await page.getByRole('button', { name: 'Zaloguj' }).click();
-  await expect(page.getByRole('heading', { name: 'Studio kart' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Gry', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Wygląd kart' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Zaawansowane' })).toBeVisible();
   await expect(page.locator('.design-list li[data-design="bb-ramka"]')).toContainText('Ramka testowa');
-  // The studio header keeps the way back to the gallery.
-  await expect(page.locator('header.top').getByRole('link', { name: 'Galeria' })).toBeVisible();
+  // There is no public gallery any more, so no link to it.
+  await expect(page.getByRole('link', { name: 'Galeria' })).toHaveCount(0);
 
-  // „Nowy wygląd z opisu” prepares the assistant.
+  // „Nowy wygląd z opisu” prepares the assistant (the design generator).
   await page.getByRole('button', { name: 'Nowy wygląd z opisu' }).click();
   await expect(page.locator('aside.assistant textarea')).toHaveValue(/Zaprojektuj ramkę karty/);
 
-  // New game.
+  // New game: its page has breadcrumbs and the tabs Elementy, Galeria, Eksport, Ustawienia.
   const form = page.locator('form.new-item');
   await form.getByLabel('Nazwa').fill('Bomb Busters');
   await form.getByLabel('Cudza gra (prywatna)').check();
   await form.getByRole('button', { name: 'Utwórz grę' }).click();
   await expect(page).toHaveURL(/#\/game\/bomb-busters$/);
   await expect(page.getByRole('heading', { name: /Bomb Busters/ })).toBeVisible();
+  await expect(page.locator('nav.crumb')).toHaveText('Gry › Bomb Busters');
+  const gameTabs = page.locator('nav.tabs');
+  await expect(gameTabs.getByRole('link')).toHaveText(['Elementy', 'Galeria', 'Eksport', 'Ustawienia']);
+  await expect(gameTabs.getByRole('link', { name: 'Elementy' })).toHaveAttribute('aria-current', 'page');
 
-  // Variable kolor with three values; colours come from the names, the picker can change them.
+  // Settings: variable kolor with three values; colours come from the names, the picker can change them.
+  await gameTabs.getByRole('link', { name: 'Ustawienia' }).click();
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/settings$/);
   await page.getByLabel('Nowa zmienna').fill('Kolor');
   await page.getByLabel('Wartości nowej zmiennej').fill('Niebieski, Żółty, Czerwony');
   await page.getByRole('button', { name: 'Dodaj zmienną' }).click();
@@ -183,10 +190,14 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await expect(page.locator('.status')).toContainText('Zapisano grę.');
   expect(gameFile()).toMatchObject({ name: 'Bomb Busters', private: true, variables: { kolor: { label: 'Kolor', values: { niebieski: { color: '#1e5bb8' }, czerwony: { color: '#c62828' } } } } });
 
-  // Type Kabel: number in the title slot (grows sideways), the band zone coloured by kolor.
-  await page.getByRole('link', { name: 'Nowy typ karty' }).click();
-  await expect(page.getByRole('heading', { name: 'Nowy typ karty' })).toBeVisible();
-  await page.getByLabel('Nazwa typu').fill('Kabel');
+  // Element Kabel (kind: karty, the default): number in the title slot (grows sideways), the band zone coloured by kolor.
+  await page.locator('nav.tabs').getByRole('link', { name: 'Elementy' }).click();
+  await page.getByRole('link', { name: 'Nowy element' }).click();
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/new-element$/);
+  await expect(page.getByRole('heading', { name: 'Nowy element' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'Karty' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.generator-links').getByRole('link', { name: 'Nowy wygląd z opisu' })).toHaveAttribute('href', '#/designs?generate=description');
+  await page.getByLabel('Nazwa elementu').fill('Kabel');
   await page.locator('.design-pick[data-design="bb-ramka"]').click();
   await expect(page.locator('.slot-layer .slot')).toHaveCount(3);
   await assignSlot(page, 'title', 'Numer', 'number');
@@ -198,14 +209,18 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await editor.getByRole('radio', { name: 'poziomo' }).click();
   await page.getByLabel('Kolor: strefa band').selectOption('kolor');
   await expect(page.locator('.slot-layer .slot[data-slot="title"]')).toHaveText('Numer');
-  await expect(page.locator('.wizard-problems')).toContainText('Typ pasuje do wyglądu.');
+  await expect(page.locator('.wizard-problems')).toContainText('Element pasuje do wyglądu.');
   if (process.env.CF_E2E_SHOTS) await page.screenshot({ path: join(ROOT, 'out/e2e/studio-type-wizard.png'), fullPage: true });
   await page.getByRole('button', { name: 'Zapisz i przejdź do kart' }).click();
-  await expect(page).toHaveURL(/#\/game\/bomb-busters\/type\/kabel\/cards$/);
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/kabel$/);
+  await expect(page.locator('nav.crumb')).toHaveText('Gry › Bomb Busters › Kabel');
+  await expect(page.locator('nav.tabs').getByRole('link')).toHaveText(['Dane', 'Pola', 'Wygląd']);
+  await expect(page.locator('nav.tabs').getByRole('link', { name: 'Dane' })).toHaveAttribute('aria-current', 'page');
   const kabel = (gameFile().types as Record<string, unknown>[])[0]!;
   expect(kabel).toMatchObject({
     id: 'kabel',
     name: 'Kabel',
+    kind: 'cards',
     design: 'bb-ramka',
     fields: [
       { id: 'numer', label: 'Numer', kind: 'number', slot: 'title', required: true, grow: 'x', range: [1, 12] },
@@ -228,10 +243,11 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await expect(page.locator('.save-state')).toHaveText('Zapisano.');
   expect(deckFile('kabel').cards.some((c) => c.numer === 7 && c.kolor === 'czerwony')).toBe(true);
 
-  // Type Wyposażenie: name (grows), number, optional effect text.
-  await page.getByRole('link', { name: '← Bomb Busters' }).click();
-  await page.getByRole('link', { name: 'Nowy typ karty' }).click();
-  await page.getByLabel('Nazwa typu').fill('Wyposażenie');
+  // Element Wyposażenie (kind: żetony): name (grows), number, optional effect text.
+  await page.locator('nav.crumb').getByRole('link', { name: 'Bomb Busters' }).click();
+  await page.getByRole('link', { name: 'Nowy element' }).click();
+  await page.getByRole('radio', { name: 'Żetony' }).click();
+  await page.getByLabel('Nazwa elementu').fill('Wyposażenie');
   await expect(page.locator('.wizard-step input[placeholder="np. kabel"]')).toHaveValue('wyposazenie');
   await page.locator('.design-pick[data-design="bb-ramka"]').click();
   await assignSlot(page, 'title', 'Nazwa');
@@ -239,9 +255,10 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await assignSlot(page, 'value', 'Numer', 'number');
   await assignSlot(page, 'rules', 'Efekt');
   await expect(editor.getByLabel('Rodzaj')).toHaveValue('richtext');
-  await expect(page.locator('.wizard-problems')).toContainText('Typ pasuje do wyglądu.');
+  await expect(page.locator('.wizard-problems')).toContainText('Element pasuje do wyglądu.');
   await page.getByRole('button', { name: 'Zapisz i przejdź do kart' }).click();
-  await expect(page).toHaveURL(/#\/game\/bomb-busters\/type\/wyposazenie\/cards$/);
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/wyposazenie$/);
+  expect((gameFile().types as { kind: string }[])[1]!.kind).toBe('tokens');
   expect((gameFile().types as { fields: unknown[] }[])[1]!.fields).toEqual([
     { id: 'nazwa', label: 'Nazwa', kind: 'text', slot: 'title', required: true, grow: 'x' },
     { id: 'numer', label: 'Numer', kind: 'number', slot: 'value', required: true },
@@ -281,8 +298,33 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await expect(panel.locator('.chip', { hasText: 'Gra: bomb-busters' })).toBeVisible();
   await expect(panel.locator('.chip', { hasText: 'Typ: wyposazenie' })).toBeVisible();
 
-  // From the game page: „Dodaj 2 karty wyposażenia” -> „Zachowaj i otwórz karty” opens the type's cards.
-  await page.getByRole('link', { name: '← Bomb Busters' }).click();
+  // Tab Pola: the slots of the design with their fields; tab Wygląd: the design, zones, the generator.
+  await page.locator('nav.tabs').getByRole('link', { name: 'Pola' }).click();
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/wyposazenie\/fields$/);
+  await expect(page.locator('.slot-layer .slot.assigned')).toHaveCount(3);
+  await expect(page.getByRole('radio', { name: 'Żetony' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('.design-pick')).toHaveCount(0);
+  await page.locator('nav.tabs').getByRole('link', { name: 'Wygląd' }).click();
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/wyposazenie\/look$/);
+  await expect(page.locator('.design-pick[data-design="bb-ramka"]')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByLabel('Kolor: strefa band')).toBeVisible();
+  await expect(page.locator('.generator-links').getByRole('link', { name: 'Nowy wygląd ze zdjęcia' })).toHaveAttribute('href', '#/designs?generate=photo');
+  await expect(page.locator('.slot-layer')).toHaveCount(0);
+
+  // Hashes of the earlier studio open the same views under their new hashes.
+  await page.goto(`${ORIGIN}/studio/#/game/bomb-busters/type/kabel/cards`);
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/kabel$/);
+  await expect(page.locator('.thumbs li')).toHaveCount(2);
+  await page.goto(`${ORIGIN}/studio/#/game/bomb-busters/type/kabel`);
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/kabel\/fields$/);
+  await expect(page.locator('.slot-layer .slot[data-slot="title"]')).toHaveText('Numer');
+  await page.goto(`${ORIGIN}/studio/#/game/bomb-busters/new-type`);
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/new-element$/);
+  await expect(page.getByRole('heading', { name: 'Nowy element' })).toBeVisible();
+
+  // From the game page: „Dodaj 2 karty wyposażenia” -> „Zachowaj i otwórz karty” opens the element's cards.
+  await page.locator('nav.crumb').getByRole('link', { name: 'Bomb Busters' }).click();
+  await expect(page.locator('.type-card[data-type="wyposazenie"] .badge.kind')).toHaveText('Żetony');
   const gamePanel = page.locator('aside.assistant[data-view="game"]');
   await gamePanel.getByLabel('Prośba do asystenta').fill('Dodaj 2 karty wyposażenia');
   await gamePanel.getByRole('button', { name: 'Zaplanuj' }).click();
@@ -290,12 +332,29 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await gamePanel.getByRole('button', { name: 'Wykonaj' }).click();
   await expect(gamePanel.locator('.job').getByRole('heading', { name: 'Wynik' })).toBeVisible({ timeout: 120_000 });
   await gamePanel.getByRole('button', { name: 'Zachowaj i otwórz karty' }).click();
-  await expect(page).toHaveURL(/#\/game\/bomb-busters\/type\/wyposazenie\/cards$/);
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/wyposazenie$/);
   await expect(page.locator('.thumbs li')).toHaveCount(7);
 
-  // Export: every card of both types as PNG.
-  await page.goto(`${ORIGIN}/studio/#/game/bomb-busters/export`);
-  await expect(page.getByRole('heading', { name: 'Eksport: Bomb Busters' })).toBeVisible();
+  // Galeria: every card of every element, grouped by element; a tap enlarges a card.
+  await page.locator('nav.crumb').getByRole('link', { name: 'Bomb Busters' }).click();
+  await page.locator('nav.tabs').getByRole('link', { name: 'Galeria' }).click();
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/gallery$/);
+  await expect(page.locator('.gallery-element')).toHaveCount(2);
+  await expect(page.locator('.gallery-element[data-element="kabel"] .gallery-card')).toHaveCount(2);
+  await expect(page.locator('.gallery-element[data-element="wyposazenie"] .gallery-card')).toHaveCount(7);
+  await page.locator('.gallery-element[data-element="wyposazenie"] .gallery-card').first().click();
+  const lightbox = page.locator('dialog.lightbox');
+  await expect(lightbox.locator('cf-card')).toBeVisible();
+  await expect(lightbox).toContainText('(3/9)');
+  await lightbox.getByRole('button', { name: 'Następna →' }).click();
+  await expect(lightbox).toContainText('(4/9)');
+  await lightbox.getByRole('button', { name: 'Zamknij' }).click();
+  await expect(lightbox).toBeHidden();
+
+  // Export: every card of both elements as PNG.
+  await page.locator('nav.tabs').getByRole('link', { name: 'Eksport' }).click();
+  await expect(page).toHaveURL(/#\/game\/bomb-busters\/export$/);
+  await expect(page.locator('nav.tabs').getByRole('link', { name: 'Eksport' })).toHaveAttribute('aria-current', 'page');
   await page.getByRole('button', { name: 'Renderuj PNG' }).click();
   await expect(page.locator('.png-grid img')).toHaveCount(9, { timeout: 120_000 });
   await expect(page.getByRole('status').filter({ hasText: 'Gotowe: 9 PNG' })).toBeVisible({ timeout: 120_000 });
@@ -303,6 +362,5 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   expect(widths.every((w) => w >= 600)).toBe(true);
   await expect(page.locator('.png-grid a[download]').first()).toHaveAttribute('download', /^bomb-busters-.*\.png$/);
 
-  // The gallery's studio link is in the header of every page.
   expect(errors).toEqual([]);
 });

@@ -1,15 +1,14 @@
 /**
  * Pure parts of the studio's game workspace UI (studio/ui/game-model.ts, job-target.ts,
- * deck-doc.ts moveCard, game-render.ts compileInBrowser) and the gallery's studio links
- * (src/gallery/studio-link.ts). No DOM, no server.
+ * routes.ts, deck-doc.ts moveCard, game-render.ts compileInBrowser). No DOM, no server.
  */
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { publishedGames, studioDeckHref } from '../src/gallery/studio-link.ts';
 import { Library } from '../src/library.ts';
 import { parseGame } from '../src/schema.ts';
 import { designSlots } from '../studio/server/game-compile.ts';
 import { cardIds, moveCard, parseDeck } from '../studio/ui/deck-doc.ts';
+import { elementHash, elementKindLabel, gameHash, newElementHash, parseHash, routeHash, type Route } from '../studio/ui/routes.ts';
 import {
   asciiId,
   defaultKind,
@@ -172,8 +171,8 @@ describe('job targets („Otwórz”)', () => {
   const games = { 'bomb-busters': ['kabel', 'wyposazenie'] };
   it('opens a game, a type, a deck or a design', () => {
     expect(jobTarget(['games/bomb-busters/game.yaml'])).toEqual({ hash: '#/game/bomb-busters', label: 'grę' });
-    expect(jobTarget(['decks/bomb-busters-kabel/deck.yaml'], {}, games)).toEqual({ hash: '#/game/bomb-busters/type/kabel/cards', label: 'karty' });
-    expect(jobTarget(['decks/x-y/deck.yaml'], { game: 'x', type: 'y' })).toEqual({ hash: '#/game/x/type/y/cards', label: 'karty' });
+    expect(jobTarget(['decks/bomb-busters-kabel/deck.yaml'], {}, games)).toEqual({ hash: '#/game/bomb-busters/element/kabel', label: 'karty' });
+    expect(jobTarget(['decks/x-y/deck.yaml'], { game: 'x', type: 'y' })).toEqual({ hash: '#/game/x/element/y', label: 'karty' });
     expect(jobTarget(['decks/demo/art/smok.png'])).toEqual({ hash: '#/deck/demo', label: 'talię' });
     expect(jobTarget(['templates/ramka/template.yaml', 'templates/ramka/frame.svg'])).toEqual({ hash: '#/template/ramka', label: 'wygląd' });
     expect(jobTarget([])).toBeUndefined();
@@ -193,17 +192,64 @@ describe('moving cards', () => {
   });
 });
 
-describe('gallery links to the studio', () => {
-  it('opens a card type deck in its card editor, other decks in the deck editor', () => {
-    const games = publishedGames({
-      'games/bb/game.yaml': 'name: BB\ntypes:\n  - { id: kabel, name: Kabel, fields: [] }\n',
-      'games/zly/game.yaml': ': nie yaml : [',
-      'decks/bb-kabel/deck.yaml': 'x',
-    });
-    expect(games).toEqual([{ id: 'bb', types: ['kabel'] }]);
-    expect(studioDeckHref('bb-kabel', games)).toBe('/studio/#/game/bb/type/kabel/cards');
-    expect(studioDeckHref('bb-inne', games)).toBe('/studio/#/deck/bb-inne');
-    expect(studioDeckHref('moja talia')).toBe('/studio/#/deck/moja%20talia');
+describe('studio routes', () => {
+  it('parses the current hashes', () => {
+    expect(parseHash('')).toEqual({ route: { view: 'home' } });
+    expect(parseHash('#/')).toEqual({ route: { view: 'home' } });
+    expect(parseHash('#/?design=ramka')).toEqual({ route: { view: 'home', design: 'ramka' } });
+    expect(parseHash('#/designs?generate=photo')).toEqual({ route: { view: 'designs', generate: 'photo' } });
+    expect(parseHash('#/designs?generate=x')).toEqual({ route: { view: 'designs' } });
+    expect(parseHash('#/game/bb')).toEqual({ route: { view: 'game', game: 'bb', tab: 'elements' } });
+    expect(parseHash('#/game/bb/')).toEqual({ route: { view: 'game', game: 'bb', tab: 'elements' } });
+    expect(parseHash('#/game/bb/gallery')).toEqual({ route: { view: 'game', game: 'bb', tab: 'gallery' } });
+    expect(parseHash('#/game/bb/export')).toEqual({ route: { view: 'game', game: 'bb', tab: 'export' } });
+    expect(parseHash('#/game/bb/settings')).toEqual({ route: { view: 'game', game: 'bb', tab: 'settings' } });
+    expect(parseHash('#/game/bb/new-element?design=ramka')).toEqual({ route: { view: 'new-element', game: 'bb', design: 'ramka' } });
+    expect(parseHash('#/game/bb/element/kabel')).toEqual({ route: { view: 'element', game: 'bb', element: 'kabel', tab: 'data' } });
+    expect(parseHash('#/game/bb/element/kabel/fields')).toEqual({ route: { view: 'element', game: 'bb', element: 'kabel', tab: 'fields' } });
+    expect(parseHash('#/game/bb/element/kabel/look')).toEqual({ route: { view: 'element', game: 'bb', element: 'kabel', tab: 'look' } });
+    expect(parseHash('#/deck/moja%20talia')).toEqual({ route: { view: 'deck', deck: 'moja talia' } });
+    expect(parseHash('#/deck/%E0')).toEqual({ route: { view: 'deck', deck: '%E0' } });
+    expect(parseHash('#/templates')).toEqual({ route: { view: 'templates' } });
+    expect(parseHash('#/template/ramka')).toEqual({ route: { view: 'template', template: 'ramka' } });
+    expect(parseHash('#/cokolwiek')).toEqual({ route: { view: 'home' } });
+  });
+
+  it('rewrites the hashes of the earlier studio to the current ones', () => {
+    expect(parseHash('#/games')).toEqual({ route: { view: 'home' }, redirect: '#/' });
+    expect(parseHash('#/games?design=ramka')).toEqual({ route: { view: 'home', design: 'ramka' }, redirect: '#/?design=ramka' });
+    expect(parseHash('#/game/bb/new-type?design=ramka').redirect).toBe('#/game/bb/new-element?design=ramka');
+    expect(parseHash('#/game/bb/type/kabel')).toEqual({ route: { view: 'element', game: 'bb', element: 'kabel', tab: 'fields' }, redirect: '#/game/bb/element/kabel/fields' });
+    expect(parseHash('#/game/bb/type/kabel/cards')).toEqual({ route: { view: 'element', game: 'bb', element: 'kabel', tab: 'data' }, redirect: '#/game/bb/element/kabel' });
+    expect(parseHash('#/game/bb/export').redirect).toBeUndefined();
+  });
+
+  it('round-trips hashes', () => {
+    const routes: Route[] = [
+      { view: 'home' },
+      { view: 'home', design: 'a b' },
+      { view: 'designs' },
+      { view: 'designs', generate: 'description' },
+      { view: 'game', game: 'g', tab: 'elements' },
+      { view: 'game', game: 'g', tab: 'gallery' },
+      { view: 'new-element', game: 'g' },
+      { view: 'new-element', game: 'g', design: 'x/y' },
+      { view: 'element', game: 'g', element: 'e', tab: 'data' },
+      { view: 'element', game: 'g', element: 'e', tab: 'look' },
+      { view: 'deck', deck: 'd?x' },
+      { view: 'template', template: 't' },
+    ];
+    for (const r of routes) expect(parseHash(routeHash(r)).route).toStrictEqual(r);
+    expect(elementHash('bb', 'kabel', 'fields')).toBe('#/game/bb/element/kabel/fields');
+    expect(gameHash('bb', 'gallery')).toBe('#/game/bb/gallery');
+    expect(newElementHash('bb')).toBe('#/game/bb/new-element');
+  });
+
+  it('names the element kinds in Polish', () => {
+    expect(elementKindLabel(undefined)).toBe('Karty');
+    expect(elementKindLabel('tokens')).toBe('Żetony');
+    expect(elementKindLabel('board')).toBe('Plansza');
+    expect(elementKindLabel('other')).toBe('Inne');
   });
 });
 

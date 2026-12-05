@@ -85,7 +85,7 @@ export const ROLE_LABELS: Record<string, string> = {
 /** Where a design opens (the template view) and where it is used in a game (the games, design preselected). */
 export const designLinks = (template: string) => ({
   open: `#/template/${encodeURIComponent(template)}`,
-  game: `#/games?design=${encodeURIComponent(template)}`,
+  game: `#/?design=${encodeURIComponent(template)}`,
 });
 
 /** 0,0123 $ for small amounts, 1,25 $ otherwise. */

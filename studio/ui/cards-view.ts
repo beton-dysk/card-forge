@@ -1,5 +1,5 @@
 /**
- * Card editor of a card type (`#/game/<game>/type/<type>/cards`):
+ * Card editor of an element (a card type; `#/game/<game>/element/<element>`, its tab Dane):
  *
  * - thumbnails of the cards (tap to select; add, duplicate, delete, move up/down),
  * - a form generated from the type's fields; every keystroke updates the live <cf-card>
@@ -22,12 +22,13 @@ import { button, cardsLabel, errorText, h, plural } from './dom.ts';
 import { cardData, cardElement, cardPlaceholder, loadTypeAssets } from './game-render.ts';
 import { kindLabel, parsePastedRows } from './game-model.ts';
 import { loadStudioLibrary } from './library.ts';
+import { breadcrumbs, elementHead } from './nav.ts';
+import { elementHash, gameHash } from './routes.ts';
 import { buildTypeForm, errorsByField } from './type-form.ts';
 import type { ViewContext } from './view.ts';
 import type { CfCardElement } from '../../src/element.ts';
 
 const PICTURE = /\.(png|jpe?g|webp|avif|gif|svg)$/i;
-const enc = encodeURIComponent;
 
 /** Form or table, kept while the studio is open. */
 let layout: 'form' | 'table' = 'form';
@@ -40,21 +41,19 @@ const copiesLabel = (n: number) => plural(n, 'kopia', 'kopie', 'kopii');
 export async function cardsView(gameId: string, typeId: string, ctx: ViewContext): Promise<HTMLElement> {
   const [gameView, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
   const game = gameView.game;
-  const back = h('p', { class: 'crumb' }, h('a', { href: `#/game/${enc(gameId)}` }, `← ${game?.name ?? gameId}`));
-  if (!game) return h('main', { class: 'page' }, back, h('h1', {}, 'Gra ma błędy'), h('pre', { class: 'error' }, gameView.problems.join('\n')));
+  const crumbs = (here: string) => breadcrumbs([{ label: 'Gry', href: '#/' }, { label: game?.name ?? gameId, href: gameHash(gameId) }, { label: here }]);
+  if (!game) return h('main', { class: 'page' }, crumbs(typeId), h('h1', {}, 'Gra ma błędy'), h('pre', { class: 'error' }, gameView.problems.join('\n')));
   const type = game.types.find((t) => t.id === typeId);
-  if (!type) return h('main', { class: 'page' }, back, h('p', { class: 'error' }, `Gra nie ma typu kart „${typeId}”.`));
+  if (!type) return h('main', { class: 'page' }, crumbs(typeId), h('p', { class: 'error' }, `Gra nie ma elementu „${typeId}”.`));
   const status = gameView.types.find((t) => t.id === typeId);
-  const wizard = `#/game/${enc(gameId)}/type/${enc(typeId)}`;
   if (!type.design || (status && status.problems.length && !lib.library.has(`templates/${typeAssetId(gameId, typeId)}/template.yaml`))) {
     return h(
       'main',
       { class: 'page' },
-      back,
-      h('h1', {}, type.name),
-      h('p', {}, 'Ten typ kart nie ma jeszcze wyglądu. Wybierz wygląd i przypisz pola do miejsc na karcie, potem dodawaj karty.'),
+      ...elementHead({ id: gameId, name: game.name }, type, 'data'),
+      h('p', {}, 'Ten element nie ma jeszcze gotowego wyglądu. Wybierz wygląd i przypisz pola do miejsc na karcie, potem dodawaj karty.'),
       status?.problems.length ? h('ul', { class: 'error' }, ...status.problems.map((p) => h('li', {}, p))) : null,
-      h('p', {}, h('a', { class: 'button primary', href: wizard }, 'Ustaw wygląd typu')),
+      h('p', {}, h('a', { class: 'button primary', href: elementHash(gameId, typeId, type.design ? 'fields' : 'look') }, type.design ? 'Popraw pola' : 'Wybierz wygląd')),
     );
   }
   const view = await api.cards(gameId, typeId);
@@ -480,17 +479,18 @@ async function editor(gameId: string, game: GameDef, type: GameType, initial: Ca
   local = { ...(current()?.values ?? {}) };
   renderAll();
 
-  const gameHref = `#/game/${enc(gameId)}`;
+  const [crumbNav, title, tabNav] = elementHead({ id: gameId, name: game.name }, type, 'data');
   return h(
     'main',
     { class: 'page cards-page' },
-    h('p', { class: 'crumb' }, h('a', { href: gameHref }, `← ${game.name}`)),
+    crumbNav,
     h(
       'div',
       { class: 'editor-head' },
-      h('div', {}, h('h1', {}, type.name), h('p', { class: 'muted' }, count, ' · ', h('a', { href: `#/game/${enc(gameId)}/type/${enc(type.id)}` }, 'Ustawienia typu'), ' · ', h('a', { href: `${gameHref}/export` }, 'Eksport'))),
+      h('div', {}, title, h('p', { class: 'muted' }, count, ' · ', h('a', { href: gameHash(gameId, 'export') }, 'Eksport gry'))),
       h('div', { class: 'controls' }, layoutToggle),
     ),
+    tabNav,
     deckProblems,
     h(
       'div',

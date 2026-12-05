@@ -122,7 +122,7 @@ The mask is stretched like the image (`fit`: `cover`, `contain` or `fill`, centr
 with the same size as the image lines up with it. Zones are painted in order and blend only
 with their own image (the layer is an isolated group), never with layers below it. Inside the
 mask, transparent parts of the image get the plain colour, so draw the mask over the frame
-only. Zones are CSS masks: they look the same in the gallery, `snap` and every export (PNG,
+only. Zones are CSS masks: they look the same in the studio, the embed, `snap` and every export (PNG,
 TTS sheets, PDF, where they stay vector). Rendering waits until the masks are loaded. A zone
 uses no card field by itself; the field comes in through `varsBy`.
 
@@ -434,10 +434,10 @@ An unknown style, or any style asked of a deck without styles, throws. For a dec
 styles, validation problems start with the style: `[anime] cards[2].art (kebab): art not
 found: decks/kebab/art/anime/kebab.png`. `loadDeckWithTemplate` checks every style.
 
-The gallery shows a style switcher (the labels) on the deck and card pages of a deck with
-styles; the style is part of the route, `#/deck/<id>?style=<style>`, and a
-`?deck=<id>&style=<style>` link opens the same page. The exporter takes `--style <id>|all`
-and writes to `out/<deck>/<style>/<format>/` (see docs/authoring.md).
+card-forge has no public gallery page any more: its home is the studio (docs/studio.md).
+Apps that show decks pick the style through the embed: `cf.deck(id, style)`, with
+`deck.styles` (ids and labels) for a style switcher (docs/embed.md). The exporter takes
+`--style <id>|all` and writes to `out/<deck>/<style>/<format>/` (see docs/authoring.md).
 
 ## 10. Copyright and the three libraries
 
@@ -447,7 +447,7 @@ three sources with the same layout (`templates/<id>/`, `decks/<id>/`, `icons/`, 
 | Library | Where | Who sees it | What goes there |
 |---|---|---|---|
 | public (`origin: public`) | the repository | everyone; bundled into the build | original templates, decks, icons, art (demo content) |
-| published (`origin: published`) | the NAS folder `/share/Container/stacks/ops/card-forge/data/public`, never in git | everyone who opens the production site | decks the owner wants on the site but not in the public repository (e.g. art that may be shown but not redistributed as source) |
+| published (`origin: published`) | the NAS folder `/share/Container/stacks/ops/card-forge/data/public`, never in git | everyone: the site serves it at `/published/` (apps such as boardgame-studio load it through the embed) | decks the owner wants public but not in the public repository (e.g. art that may be shown but not redistributed as source) |
 | private (`origin: private`) | `CF_PRIVATE_DIR` (default `./private`, gitignored; on the server `/share/Container/stacks/ops/card-forge/data`) | only the dev server and the exporter | third-party scans, traced frames, reference pictures, work in progress |
 
 Precedence on a path conflict: private > public > published. A published file never replaces
@@ -456,9 +456,10 @@ a committed one, so a published deck or template must use an id that is not comm
 folder sits inside the private one (`data/public`); the private library only reads its
 `templates/`, `decks/`, `icons/` and `fonts/`, so the two do not mix.
 
-**Private.** The dev server loads it (`includesPrivate`). `vite build` never reads it, and
-`.dockerignore` keeps it out of the image build context. The gallery never lists private
-decks; one opens only with `?deck=<id>` on the dev server.
+**Private.** The dev server loads it (`includesPrivate`), and so the exporter, which runs
+one (`npm run export` / `snap`; `--mode debug` draws the reference picture under labelled slot
+boxes). `vite build` never reads it, and `.dockerignore` keeps it out of the image build
+context.
 
 **Published.** Served publicly but never committed; it is loaded at runtime, not built:
 
@@ -477,12 +478,14 @@ decks; one opens only with `?deck=<id>` on the dev server.
   `Content-Security-Policy: sandbox` and `nosniff`. It also carries
   `Access-Control-Allow-Origin: *`, so that the embeddable bundle (`docs/embed.md`) can read
   the library from other origins.
-- At startup the production gallery fetches the index (`loadPublished` in `src/library.ts`;
-  404, a network error or a non-JSON answer means no published library, without an error)
-  and adds the files to the library with `origin: published`: text files are fetched lazily
-  (once), images and fonts are used by URL. Then the home page lists the published decks
-  with a small „opublikowana” badge, and `?deck=<id>&style=<style>`, styles, backs and
-  `varsBy` work exactly as for committed decks.
+- `/` itself is no gallery: nginx redirects it to the studio (`/studio/`). What other apps
+  load at runtime stays: `/embed/card-forge.js`, `/assets/`, `/published/` and its index.
+- `loadLibrary()` of the embed fetches the index (`loadPublished` in `src/library.ts`; 404,
+  a network error or a non-JSON answer means no published library, without an error) and
+  adds the files to the library with `origin: published`: text files are fetched lazily
+  (once), images and fonts are used by URL. `cf.decks()` then lists the published decks
+  (`origin: "published"`), and styles, backs and `varsBy` work exactly as for committed
+  decks. The studio reads the same folder through `/studio/published/`.
 - The dev server does not fetch `/published/`; set `CF_PUBLISHED_DIR` to a local copy to see
   published decks there and in `npm run export` / `snap` (also through
   `scripts/export-docker.sh`). `vite build` never reads it.

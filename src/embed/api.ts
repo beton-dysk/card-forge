@@ -8,7 +8,7 @@
  */
 import type { CfCardElement } from '../element.ts';
 import { CardForgeError, type Problem } from '../errors.ts';
-import { buildDeckIndex, mergeDeckIndexes, publishedDeckIndex, type DeckIndexEntry } from '../gallery/deck-index.ts';
+import { buildDeckIndex, mergeDeckIndexes, publishedDeckIndex, type DeckIndexEntry } from '../deck-index.ts';
 import { Library, loadPublished, type FontFaceSource, type LibraryFile, type PublishedLoadResult } from '../library.ts';
 import { loadDeck, loadTemplate, resolveBack, validateDeck, withStyle, type DeckStyle, type LoadedCard, type LoadedDeck, type LoadedTemplate } from '../loader.ts';
 import type { RenderReport } from '../render.ts';

@@ -1,5 +1,5 @@
 /**
- * Export of a game (`#/game/<game>/export`), every card type at once, without publishing
+ * Export of a game (`#/game/<game>/export`, the game's tab Eksport), every element at once, without publishing
  * (a private game exports too):
  *
  * - PNG: each card rendered by the server's render session (`POST /studio/api/render/snap`);
@@ -16,9 +16,9 @@ import { assistantPanel } from './assistant.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
 import { cardElement, loadTypeAssets } from './game-render.ts';
 import { loadStudioLibrary } from './library.ts';
+import { gameHead } from './nav.ts';
 import type { ViewContext } from './view.ts';
 
-const enc = encodeURIComponent;
 const SNAP_WIDTH = 600;
 
 interface TypeAssets {
@@ -48,7 +48,6 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
   // Fresh PNGs for every visit: cards may have changed since.
   snaps.clear();
   const [view, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
-  const back = h('p', { class: 'crumb' }, h('a', { href: `#/game/${enc(gameId)}` }, `← ${view.game?.name ?? gameId}`));
   const types: TypeAssets[] = [];
   const skipped: string[] = [];
   for (const t of view.types) {
@@ -56,7 +55,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
     if (template && deck?.cards.length) types.push({ id: t.id, name: t.name, deck, template });
     else skipped.push(`${t.name}: ${template ? 'brak kart' : 'brak wyglądu'}`);
   }
-  const head = [back, h('h1', {}, `Eksport: ${view.game?.name ?? gameId}`)];
+  const head = gameHead({ id: gameId, name: view.game?.name ?? gameId, private: view.game?.private }, 'export');
   if (!types.length) {
     return h('main', { class: 'page' }, ...head, h('p', {}, 'Nie ma jeszcze kart do eksportu.'), skipped.length ? h('ul', { class: 'muted' }, ...skipped.map((s) => h('li', {}, s))) : null);
   }

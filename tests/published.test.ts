@@ -1,13 +1,13 @@
 /**
  * The runtime published library: index parsing, merging into the bundled library
  * (public files win), published decks with styles, backs, varsBy and fonts, and the
- * gallery index. Fixtures only; no real published content.
+ * deck index of the embed. Fixtures only; no real published content.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { buildDeckIndex, mergeDeckIndexes, publishedDeckIndex } from '../src/gallery/deck-index.ts';
+import { buildDeckIndex, mergeDeckIndexes, publishedDeckIndex } from '../src/deck-index.ts';
 import { Library, loadPublished, parsePublishedIndex, publishedFiles, publishedUrl } from '../src/library.ts';
 import { loadBackTemplates, loadDeck, loadDeckWithTemplate, loadTemplate, validateDeck } from '../src/loader.ts';
 import { createNodeLibrary, publishedDir } from '../src/node/library.ts';
@@ -229,7 +229,7 @@ describe('loading the published library', () => {
   });
 });
 
-describe('gallery index with published decks', () => {
+describe('deck index with published decks', () => {
   it('lists published decks with their origin, committed decks win on a duplicate id', async () => {
     const { lib } = await withPublished();
     const published = await publishedDeckIndex(lib);

@@ -16,16 +16,16 @@ Use `/lab:new-project <name> "<description>"` in Claude Code, or `lab new-projec
 
 | File | Purpose |
 |---|---|
-| `Dockerfile`, `index.html` | The app: replace them with the real service. `.dockerignore` keeps repository files out of the image. |
+| `Dockerfile`, `docker/nginx.conf` | nginx image: the embeddable module (`/embed/card-forge.js`, `/assets/`) and the published library (`/published/`) that other apps load; `/` redirects to the studio. `.dockerignore` keeps repository files out of the image. |
 | `docker-compose.yml` | Service definition with the standard labels; never add `ports:`. Pulls `ghcr.io/beton-dysk/card-forge:${IMAGE_TAG:-latest}` (`pull_policy: always`), no local build. |
 | `lab.toml`, `CLAUDE.md` | Agent tooling configuration and project rules. |
-| `.github/workflows/deploy.yml` | `main` → build and push both images (gallery and studio) to GHCR (`latest`, `sha-<short>`), then the QNAP webhook (`/hooks/deploy-project`) pulls them. Needs the `WEBHOOK_SECRET` secret. |
+| `.github/workflows/deploy.yml` | `main` → build and push both images (nginx and studio) to GHCR (`latest`, `sha-<short>`), then the QNAP webhook (`/hooks/deploy-project`) pulls them. Needs the `WEBHOOK_SECRET` secret. |
 | `.github/workflows/validate.yml` | PR check: homelab policies (`.github/lab/labcheck.py`) and `[test] cmd`. |
 | `.github/workflows/preview.yml` | Label a PR `preview` to build `:pr-<N>` and deploy `<app>-pr<N>.osabosa.pl` (`IMAGE_TAG=pr-<N>`); removed when the PR closes. |
 
 ## Studio
 
-`https://card-forge.osabosa.pl/studio/` is a password-protected editor. It edits decks and templates in a private workspace, previews cards live and publishes finished decks to the gallery. It runs as a second container (`Dockerfile.studio`, `ghcr.io/beton-dysk/card-forge-studio`). It needs the `STUDIO_PASSWORD` and `STUDIO_SESSION_SECRET` secrets. See [docs/studio.md](docs/studio.md).
+card-forge is the studio: `https://card-forge.osabosa.pl/` redirects to `https://card-forge.osabosa.pl/studio/`, a password-protected editor (there is no public gallery). Its home lists games; a game has elements (karty, żetony, plansza, inne), a Galeria of all its cards, export (PNG, TTS, PDF) and settings. It edits games, designs, decks and templates in a private workspace, previews cards live and publishes finished cards to the published library, which other apps (e.g. boardgame-studio) load through the embed ([docs/embed.md](docs/embed.md)). It runs as a second container (`Dockerfile.studio`, `ghcr.io/beton-dysk/card-forge-studio`). It needs the `STUDIO_PASSWORD` and `STUDIO_SESSION_SECRET` secrets. See [docs/studio.md](docs/studio.md).
 
 ## Image (GHCR)
 

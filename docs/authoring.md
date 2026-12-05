@@ -13,13 +13,14 @@ follows when the user hands over a picture of a card. The format itself is speci
 | Finished decks to show on the production site without committing them | the published library: `/share/Container/stacks/ops/card-forge/data/public` on the NAS (see [Publishing a deck](#publishing-a-deck)) |
 
 Never commit a picture of somebody else's card, not even as `reference`. When in doubt,
-put it in `private/`. The build and the gallery never include the private library; open a
-private deck on the dev server with `http://localhost:5173/?deck=<id>`.
+put it in `private/`. The build never includes the private library; render a private deck
+with the exporter (`npm run snap -- --deck <id>`), which reads it.
 
 ## Publishing a deck
 
-The published library is a folder on the NAS that the production site serves as is and
-lists in the gallery (design.md, section 10). Its content is public on the site but never
+The published library is a folder on the NAS that the production site serves as is at
+`/published/`, for other apps through the embed (design.md, section 10; docs/embed.md). The
+studio's „Publikuj” writes to it too (docs/studio.md). Its content is public on the site but never
 committed. Publish only what may be shown publicly; reference pictures and traced scans stay
 private.
 
@@ -44,9 +45,9 @@ private.
        cp -r "$priv/decks/<deck>/art" "$pub/decks/<deck>/"
        chown -R 1000:100 "$pub"
 
-3. Within 30 s the deck appears on `https://card-forge.osabosa.pl/` with an „opublikowana”
-   badge; `?deck=<deck>&style=<style>` links work. No redeploy is needed, and removing the
-   files unpublishes the deck the same way.
+3. Within 30 s the deck is in `https://card-forge.osabosa.pl/published/index.json` and the
+   embed's `cf.decks()` lists it (`origin: "published"`). No redeploy is needed, and removing
+   the files unpublishes the deck the same way.
 
 Rules: ids must not collide with committed templates or decks (committed files win); fonts
 must come from `fonts/fonts.yaml` (every registry face is available) or be local OFL fonts
@@ -83,9 +84,10 @@ of it.
    empty (art).
 
 6. **Check alignment in debug mode.** Create a small deck in `private/decks/<id>/` with one
-   or two cards copied from the picture, run `npm run dev`, open `?deck=<id>` and switch the
-   debug card to the right card. Raise the *Reference* slider: the reference picture is
-   overlaid on the trim; slot boxes are labelled. Adjust boxes until the text and icons sit
+   or two cards copied from the picture and run
+   `npm run snap -- --deck <id> --card <card> --mode debug`: the reference picture is
+   overlaid on the trim and slot boxes are labelled (the studio's template editor has the
+   same debug preview with a *Reference* slider). Adjust boxes until the text and icons sit
    on the picture's. Red boxes mean the text does not fit: enlarge the box, lower `fit.min`
    or shorten the text.
 
@@ -240,8 +242,8 @@ cards:
   and names it: `[anime] cards[0].art (kebab): art not found: ...`.
 - A top-level `template` is the fallback for styles that do not name their own.
 - Every style needs its art file; a missing one is reported like any missing art.
-- In the dev page, switch styles with the buttons above the cards. The style stays in the
-  URL (`#/deck/<id>?style=anime`; `?deck=<id>&style=anime` works too).
+- Render one style with `npm run snap -- --deck <id> --style anime` (or `--style all`); apps
+  pick it with the embed's `cf.deck(<id>, 'anime')`.
 - `decks/demo-styles/` is a small example (two styles, same template, different art).
 
 ### Rich text cheat sheet

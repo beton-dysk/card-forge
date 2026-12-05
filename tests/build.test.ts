@@ -1,11 +1,12 @@
 /**
  * Build check: a production build must never contain the private library or a local copy
  * of the published library, even when CF_PRIVATE_DIR / CF_PUBLISHED_DIR point at one, and
- * must contain the committed demo deck and every face of the font registry.
+ * must contain the embeddable module, the committed demo deck and every face of the font
+ * registry.
  */
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, relative } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { build } from 'vite';
 import { registryFaces } from '../src/node/fonts.ts';
@@ -60,7 +61,9 @@ describe('production build', () => {
 
     const files = walk(outDir);
     const names = files.map((f) => relative(outDir, f));
-    expect(names).toContain('index.html');
+    // The default build is the embeddable module (there is no gallery page any more).
+    expect(names.map((n) => n.split(sep).join('/'))).toContain('embed/card-forge.js');
+    expect(names).not.toContain('index.html');
     expect(names.filter((n) => /secret/.test(n))).toEqual([]);
     // Every registry face ships (published templates may use faces no committed template declares).
     for (const face of registryFaces(ROOT)) {

@@ -19,7 +19,7 @@ export function loadLibrary(opts: LoadLibraryOptions = {}): Promise<CardForge> {
 }
 
 export { CardForge, type CardOptions, type EmbedCard, type EmbedDeck, type LoadLibraryOptions } from './api.ts';
-export type { DeckIndexEntry } from '../gallery/deck-index.ts';
+export type { DeckIndexEntry } from '../deck-index.ts';
 export { CfCardElement, defineCfCard } from '../element.ts';
 export { CardForgeError, type Problem } from '../errors.ts';
 export { renderCard, type RenderOptions, type RenderReport, type RenderedCard } from '../render.ts';

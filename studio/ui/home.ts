@@ -1,8 +1,8 @@
 /**
- * Studio home (`#/`): „Gry” (each game with its types and cards and a preview card, plus
- * „Nowa gra”) and „Wygląd” (design thumbnails; „Nowy wygląd ze zdjęcia / z opisu” opens the
- * assistant ready for that request). The raw deck and template views stay under
- * „Zaawansowane”.
+ * Studio home (`#/`): „Gry” (each game with a preview card and its elements and cards, plus
+ * „Nowa gra”), then two secondary sections: „Wygląd kart” (design thumbnails; „Nowy wygląd ze
+ * zdjęcia / z opisu” opens the assistant ready for that request, the design generator) and
+ * „Zaawansowane” (the raw deck and template views). `#/designs` shows „Wygląd kart” alone.
  */
 import { api, ApiError, type DesignInfo, type GameSummary } from './api.ts';
 import { assistantPanel } from './assistant.ts';
@@ -10,12 +10,15 @@ import { presetAssistant } from './assistant-panel.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
 import { cardPlaceholder, designCard, loadDesign, typePreview } from './game-render.ts';
 import { loadStudioLibrary } from './library.ts';
+import { gameHash, newElementHash, type Generate } from './routes.ts';
 import type { ViewContext } from './view.ts';
 
 const enc = encodeURIComponent;
 
 export const PHOTO_PROMPT = 'Zrób szablon (wygląd karty) ze zdjęcia karty w załączniku. Rozmiar karty: 63x88 mm.';
 export const DESCRIPTION_PROMPT = 'Zaprojektuj ramkę karty: ';
+
+type Lib = Awaited<ReturnType<typeof loadStudioLibrary>>;
 
 /** `design`: a design chosen for a game („Użyj w grze” after the assistant made it). */
 export async function homeView(ctx: ViewContext, design?: string): Promise<HTMLElement> {
@@ -39,7 +42,7 @@ export async function homeView(ctx: ViewContext, design?: string): Promise<HTMLE
     }
     try {
       const result = await api.createGame({ name: text, ...(priv.checked ? { private: true } : {}), variables: {}, types: [] });
-      location.hash = `#/game/${enc(result.id)}`;
+      location.hash = gameHash(result.id);
     } catch (err) {
       message.textContent = `${errorText(err)}${err instanceof ApiError && err.details.length ? `\n${err.details.join('\n')}` : ''}`;
       message.hidden = false;
@@ -49,8 +52,51 @@ export async function homeView(ctx: ViewContext, design?: string): Promise<HTMLE
     if (e.key === 'Enter') create.click();
   });
 
-  /* ------------------------------------------------------------ designs */
+  const banner = design
+    ? h(
+        'section',
+        { class: 'design-banner' },
+        h('p', {}, h('strong', {}, `Wybrany wygląd: ${design}. `), games.length ? 'Zrób z niego element gry:' : 'Utwórz grę (niżej), potem „Nowy element” z tym wyglądem.'),
+        games.length
+          ? h('div', { class: 'row' }, ...games.map((g) => h('a', { class: 'button', href: newElementHash(g.id, design) }, `${g.name}: nowy element`)))
+          : null,
+      )
+    : null;
 
+  return h(
+    'main',
+    { class: 'page with-assistant home' },
+    h(
+      'div',
+      {},
+      h('h1', {}, 'Gry'),
+      banner,
+      h('p', { class: 'lead' }, 'Gra ma elementy: karty, żetony, planszę. Element to wygląd ze stałymi polami; jego karty tworzysz w formularzu z podglądem.'),
+      h('section', { class: 'home-section' }, games.length ? gameList : h('p', { class: 'muted' }, 'Brak gier. Utwórz pierwszą poniżej.'),
+        h('form', { class: 'new-item', onsubmit: (e: Event) => e.preventDefault() }, h('h2', {}, 'Nowa gra'), h('label', {}, 'Nazwa ', name), h('label', { class: 'check' }, priv, ' Cudza gra (prywatna)'), create, message),
+      ),
+      designsSection(designs, lib, 'h2'),
+      h(
+        'section',
+        { class: 'home-section advanced' },
+        h('h2', {}, 'Zaawansowane'),
+        h('ul', { class: 'links' }, h('li', {}, h('a', { href: '#/decks' }, 'Talie'), h('span', { class: 'muted' }, ' – wszystkie talie studia jako pliki (także talie elementów)')), h('li', {}, h('a', { href: '#/templates' }, 'Szablony'), h('span', { class: 'muted' }, ' – edytor template.yaml'))),
+      ),
+    ),
+    assistantPanel({ view: 'home', refresh: ctx.rerender }),
+  );
+}
+
+/** „Wygląd kart” alone (`#/designs`); `generate` opens the design generator (the assistant, preset). */
+export async function designsView(ctx: ViewContext, generate?: Generate): Promise<HTMLElement> {
+  const [designs, lib] = await Promise.all([api.designs().catch((): DesignInfo[] => []), loadStudioLibrary()]);
+  // After the view is on the page: the assistant panel must exist to take the request.
+  if (generate) setTimeout(() => (generate === 'photo' ? presetAssistant(PHOTO_PROMPT, { attach: true }) : presetAssistant(DESCRIPTION_PROMPT)), 0);
+  return h('main', { class: 'page with-assistant home' }, h('div', {}, designsSection(designs, lib, 'h1')), assistantPanel({ view: 'home', refresh: ctx.rerender }));
+}
+
+/** Design thumbnails with the generator buttons. */
+function designsSection(designs: DesignInfo[], lib: Lib, heading: 'h1' | 'h2'): HTMLElement {
   const designList = h('ul', { class: 'design-list' });
   for (const d of designs) {
     const holder = h('div', { class: 'thumb-card' }, cardPlaceholder('…'));
@@ -66,56 +112,24 @@ export async function homeView(ctx: ViewContext, design?: string): Promise<HTMLE
     designList.append(li);
   }
 
-  const banner = design
-    ? h(
-        'section',
-        { class: 'design-banner' },
-        h('p', {}, h('strong', {}, `Wybrany wygląd: ${design}. `), games.length ? 'Zrób z niego typ karty w grze:' : 'Utwórz grę (niżej), potem „Nowy typ karty” z tym wyglądem.'),
-        games.length
-          ? h('div', { class: 'row' }, ...games.map((g) => h('a', { class: 'button', href: `#/game/${enc(g.id)}/new-type?design=${enc(design)}` }, `${g.name}: nowy typ karty`)))
-          : null,
-      )
-    : null;
-
   return h(
-    'main',
-    { class: 'page with-assistant home' },
+    'section',
+    { class: 'home-section' },
+    h(heading, {}, 'Wygląd kart'),
+    h('p', { class: 'muted' }, 'Sam wygląd: ramka, miejsca na tekst, strefy koloru. Element gry przypisuje do nich pola.'),
     h(
       'div',
-      {},
-      h('h1', {}, 'Studio kart'),
-      banner,
-      h('p', { class: 'lead' }, 'Wygląd karty robisz raz (ze zdjęcia albo z opisu). Gra ma typy kart: każdy typ to wygląd ze stałymi polami. Karty tworzysz w formularzu z podglądem.'),
-      h('section', { class: 'home-section' }, h('h2', {}, 'Gry'), games.length ? gameList : h('p', { class: 'muted' }, 'Brak gier. Utwórz pierwszą poniżej.'),
-        h('form', { class: 'new-item', onsubmit: (e: Event) => e.preventDefault() }, h('h2', {}, 'Nowa gra'), h('label', {}, 'Nazwa ', name), h('label', { class: 'check' }, priv, ' Cudza gra (prywatna)'), create, message),
-      ),
-      h(
-        'section',
-        { class: 'home-section' },
-        h('h2', {}, 'Wygląd kart'),
-        h('p', { class: 'muted' }, 'Sam wygląd: ramka, miejsca na tekst, strefy koloru. Typ karty w grze przypisuje do nich pola.'),
-        h(
-          'div',
-          { class: 'controls' },
-          button('Nowy wygląd ze zdjęcia', () => presetAssistant(PHOTO_PROMPT, { attach: true }), { class: 'primary' }),
-          button('Nowy wygląd z opisu', () => presetAssistant(DESCRIPTION_PROMPT)),
-        ),
-        designs.length ? designList : h('p', { class: 'muted' }, 'Brak wyglądów.'),
-      ),
-      h(
-        'section',
-        { class: 'home-section advanced' },
-        h('h2', {}, 'Zaawansowane'),
-        h('ul', { class: 'links' }, h('li', {}, h('a', { href: '#/decks' }, 'Talie'), h('span', { class: 'muted' }, ' – wszystkie talie studia jako pliki (także talie typów kart)')), h('li', {}, h('a', { href: '#/templates' }, 'Szablony'), h('span', { class: 'muted' }, ' – edytor template.yaml'))),
-      ),
+      { class: 'controls' },
+      button('Nowy wygląd ze zdjęcia', () => presetAssistant(PHOTO_PROMPT, { attach: true }), { class: 'primary' }),
+      button('Nowy wygląd z opisu', () => presetAssistant(DESCRIPTION_PROMPT)),
     ),
-    assistantPanel({ view: 'home', refresh: ctx.rerender }),
+    designs.length ? designList : h('p', { class: 'muted' }, 'Brak wyglądów.'),
   );
 }
 
-function gameCard(g: GameSummary, lib: Awaited<ReturnType<typeof loadStudioLibrary>>): HTMLElement {
+function gameCard(g: GameSummary, lib: Lib): HTMLElement {
   const cards = g.types.reduce((n, t) => n + t.cards, 0);
-  const holder = h('div', { class: 'thumb-card' }, cardPlaceholder(g.types.length ? '…' : 'Brak typów'));
+  const holder = h('div', { class: 'thumb-card' }, cardPlaceholder(g.types.length ? '…' : 'Brak elementów'));
   const first = g.types.find((t) => t.cards > 0 && t.design) ?? g.types.find((t) => t.design);
   if (first) void typePreview(lib, g.id, first.id).then((el) => holder.replaceChildren(el));
   const li = h(
@@ -123,10 +137,10 @@ function gameCard(g: GameSummary, lib: Awaited<ReturnType<typeof loadStudioLibra
     {},
     h(
       'a',
-      { href: `#/game/${enc(g.id)}`, class: 'game-item' },
+      { href: gameHash(g.id), class: 'game-item' },
       holder,
       h('span', { class: 'deck-name' }, g.name, g.private ? h('span', { class: 'badge' }, 'prywatna') : null),
-      h('span', { class: 'deck-meta' }, `${plural(g.types.length, 'typ kart', 'typy kart', 'typów kart')} · ${cardsLabel(cards)}`),
+      h('span', { class: 'deck-meta' }, `${plural(g.types.length, 'element', 'elementy', 'elementów')} · ${cardsLabel(cards)}`),
       g.problems.length ? h('span', { class: 'error small' }, 'błędy w game.yaml') : null,
     ),
   );

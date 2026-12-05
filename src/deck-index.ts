@@ -1,14 +1,13 @@
 /**
- * Deck index for the gallery home page, built from raw `decks/<id>/deck.yaml` texts.
- * The browser entry feeds it from `import.meta.glob('/decks/*\/deck.yaml')` for committed
- * decks and from the library for published decks (see mergeDeckIndexes); the private
- * library is never part of the index.
+ * Deck index of the embeddable bundle (CardForge.decks(), docs/embed.md), built from raw
+ * `decks/<id>/deck.yaml` texts: the committed decks of the bundled library and the decks of
+ * the published library (see mergeDeckIndexes); the private library is never part of it.
  */
-import { CardForgeError } from '../errors.ts';
-import type { Library, Origin } from '../library.ts';
-import { deckStyles } from '../loader.ts';
-import { DeckSchema } from '../schema.ts';
-import { parseYamlWith } from '../yaml.ts';
+import { CardForgeError } from './errors.ts';
+import type { Library, Origin } from './library.ts';
+import { deckStyles } from './loader.ts';
+import { DeckSchema } from './schema.ts';
+import { parseYamlWith } from './yaml.ts';
 
 export interface DeckIndexEntry {
   id: string;

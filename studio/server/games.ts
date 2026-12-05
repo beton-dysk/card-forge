@@ -24,7 +24,7 @@ import { CardForgeError } from '../../src/errors.ts';
 import { checkCard } from '../../src/fields.ts';
 import type { Library } from '../../src/library.ts';
 import { loadDeck, loadTemplate, validateDeck, type LoadedTemplate } from '../../src/loader.ts';
-import { GameIdSchema, parseGame, TemplateSchema, typeAssetId, type GameDef, type GameType } from '../../src/schema.ts';
+import { GameIdSchema, parseGame, TemplateSchema, typeAssetId, type GameDef, type GameType, type GameTypeKind } from '../../src/schema.ts';
 import {
   addCard as appendCard,
   cardIds,
@@ -72,6 +72,8 @@ export interface GamesOptions {
 export interface TypeStatus {
   id: string;
   name: string;
+  /** Element kind (display only). */
+  kind: GameTypeKind;
   design: string | null;
   /** Derived template and deck id: `<game>-<type>`. */
   template: string;
@@ -92,7 +94,7 @@ export interface GameSummary {
   name: string;
   description?: string;
   private: boolean;
-  types: { id: string; name: string; design: string | null; deck: string; cards: number }[];
+  types: { id: string; name: string; kind: GameTypeKind; design: string | null; deck: string; cards: number }[];
   problems: string[];
 }
 
@@ -316,7 +318,7 @@ export class Games {
       const r = await this.read(id);
       const types = [];
       for (const t of r.game?.types ?? []) {
-        types.push({ id: t.id, name: t.name, design: t.design ?? null, deck: typeAssetId(id, t.id), cards: await this.cardCount(id, t.id) });
+        types.push({ id: t.id, name: t.name, kind: t.kind, design: t.design ?? null, deck: typeAssetId(id, t.id), cards: await this.cardCount(id, t.id) });
       }
       const name = r.game?.name ?? (isPlain(r.raw) && typeof r.raw.name === 'string' ? r.raw.name : id);
       out.push({ id, name, description: r.game?.description, private: r.game?.private ?? false, types, problems: r.problems });
@@ -416,7 +418,9 @@ export class Games {
     const icons: string[] = [];
     for (const path of lib.paths(`templates/${design.id}/icons/`)) icons.push(`${path}:${sha256(await this.fileBytes(lib, path))}`);
     const variables = Object.fromEntries(type.fields.filter((f) => f.variable).map((f) => [f.variable, game.variables[f.variable!]]));
-    return sha256(JSON.stringify({ v: COMPILER_VERSION, name: game.name, type, variables, design: design.text, icons }));
+    // `kind` is display only: changing it never rebuilds the template.
+    const { kind: _kind, ...built } = type;
+    return sha256(JSON.stringify({ v: COMPILER_VERSION, name: game.name, type: built, variables, design: design.text, icons }));
   }
 
   private async fileBytes(lib: Library, path: string): Promise<Buffer> {
@@ -440,6 +444,7 @@ export class Games {
     const status: TypeStatus = {
       id: type.id,
       name: type.name,
+      kind: type.kind,
       design: type.design ?? null,
       template: assetId,
       deck: assetId,
@@ -855,11 +860,12 @@ export class Games {
     return {
       deck,
       exists,
-      studio: `/studio/#/deck/${encodeURIComponent(deck)}`,
+      studio: `/studio/#/game/${encodeURIComponent(gameId)}/element/${encodeURIComponent(type.id)}`,
+      gallery: `/studio/#/game/${encodeURIComponent(gameId)}/gallery`,
+      export: `/studio/#/game/${encodeURIComponent(gameId)}/export`,
       snap: { method: 'POST', url: '/studio/api/render/snap', body: { deck } },
-      gallery: `/#/deck/${encodeURIComponent(deck)}`,
       published,
-      note: 'Eksport PNG, arkuszy TTS i PDF: otwórz talię w studiu albo, po „Publikuj”, w galerii.',
+      note: 'Eksport PNG, arkuszy TTS i PDF: zakładka „Eksport” gry w studiu (działa bez publikowania).',
     };
   }
 

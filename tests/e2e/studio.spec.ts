@@ -31,7 +31,7 @@ test.beforeAll(async () => {
   test.setTimeout(240_000);
   rmSync(DATA, { recursive: true, force: true });
   mkdirSync(PUBLISHED, { recursive: true });
-  execFileSync('npx', ['vite', 'build', '--mode', 'studio', '--logLevel', 'warn'], { cwd: ROOT, stdio: 'inherit' });
+  execFileSync('npx', ['vite', 'build', '--mode', 'studio', '--logLevel', 'warn'], { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' });
   server = spawn(process.execPath, ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', 'studio/server/main.ts'], {
     cwd: ROOT,
     env: {
@@ -78,7 +78,7 @@ test('login, new deck, edit with live preview, save, publish', async ({ page }) 
   await page.getByLabel('Hasło').fill(PASSWORD);
   await page.getByRole('button', { name: 'Zaloguj' }).click();
   // Home: games and designs; the raw decks are under „Zaawansowane”.
-  await expect(page.getByRole('heading', { name: 'Studio kart' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Gry', exact: true })).toBeVisible();
   await page.locator('header.top').getByRole('link', { name: 'Talie' }).click();
   await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
   await expect(page.locator('aside.assistant[data-view="decks"]')).toBeVisible();
@@ -132,7 +132,7 @@ test('template editor: copy a template, live validation, debug preview, undo', a
   await page.goto(`${ORIGIN}/studio/login`);
   await page.getByLabel('Hasło').fill(PASSWORD);
   await page.getByRole('button', { name: 'Zaloguj' }).click();
-  await expect(page.getByRole('heading', { name: 'Studio kart' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Gry', exact: true })).toBeVisible();
   await page.locator('header.top').getByRole('link', { name: 'Szablony' }).click();
   await expect(page.getByRole('heading', { name: 'Szablony studia' })).toBeVisible();
   const form = page.locator('form.new-item');

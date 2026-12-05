@@ -1,7 +1,12 @@
 /**
- * Game page (`#/game/<game>`): the game's name, its variables (values with colour pickers),
- * its card types with a preview card each, „Nowy typ karty”, „Opisz grę asystentowi”, export
- * and „Publikuj”. Saves game.yaml through the games API (comments of unchanged parts stay).
+ * Game page, two of its tabs (the others: Galeria, game-gallery.ts; Eksport, export-view.ts):
+ *
+ * - Elementy (`#/game/<game>`): the game's elements (card types of game.yaml) with a preview
+ *   card and kind each, „Nowy element”, „Opisz grę asystentowi” and „Publikuj”,
+ * - Ustawienia (`#/game/<game>/settings`): name, private, description, the game's variables
+ *   (values with colour pickers), the raw game.yaml and „Usuń grę”.
+ *
+ * Saves game.yaml through the games API (comments of unchanged parts stay).
  */
 import { parse } from 'yaml';
 import { api, ApiError, type GameView } from './api.ts';
@@ -10,11 +15,11 @@ import { presetAssistant } from './assistant-panel.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
 import { asciiId, uniqueId, valueColor, valueLabel, valuesFromList, type RawGame, type RawValue, type RawVariable } from './game-model.ts';
 import { cardPlaceholder, typePreview } from './game-render.ts';
-import { cardsHash } from './job-target.ts';
 import { loadStudioLibrary } from './library.ts';
+import { gameHead } from './nav.ts';
+import { elementHash, elementKindLabel, newElementHash } from './routes.ts';
 import type { ViewContext } from './view.ts';
 
-const enc = encodeURIComponent;
 const HEX6 = /^#[0-9a-f]{6}$/i;
 
 /** `#abc` -> `#aabbcc` (the colour input only takes six digits). */
@@ -30,25 +35,25 @@ function valueObject(v: RawValue): Exclude<RawValue, string> {
   return typeof v === 'string' ? { color: v } : { ...v };
 }
 
-export async function gameView(gameId: string, ctx: ViewContext): Promise<HTMLElement> {
+export type GameViewTab = 'elements' | 'settings';
+
+export async function gameView(gameId: string, ctx: ViewContext, tab: GameViewTab = 'elements'): Promise<HTMLElement> {
   const [view, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
   const raw = (parse(view.text) ?? {}) as RawGame;
-  const back = h('p', { class: 'crumb' }, h('a', { href: '#/' }, '← Start'));
   if (!view.game) {
     return h(
       'main',
       { class: 'page' },
-      back,
-      h('h1', {}, typeof raw.name === 'string' ? raw.name : gameId),
+      ...gameHead({ id: gameId, name: typeof raw.name === 'string' ? raw.name : gameId }, tab),
       h('p', { class: 'error' }, 'Plik gry ma błędy:'),
       h('pre', { class: 'error' }, view.problems.join('\n')),
       h('details', { open: true }, h('summary', {}, `games/${gameId}/game.yaml`), h('pre', { class: 'yaml' }, view.text)),
     );
   }
-  return page(gameId, view, raw, lib, ctx, back);
+  return page(gameId, view, raw, lib, ctx, tab);
 }
 
-function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnType<typeof loadStudioLibrary>>, ctx: ViewContext, back: HTMLElement): HTMLElement {
+function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnType<typeof loadStudioLibrary>>, ctx: ViewContext, tab: GameViewTab): HTMLElement {
   const game = view.game!;
   raw.variables ??= {};
   let saved = JSON.stringify(raw);
@@ -70,7 +75,7 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
       saved = JSON.stringify(raw);
       touched();
       const broken = result.view.types.filter((t) => t.problems.length);
-      ctx.status(broken.length ? `Zapisano grę; typy z problemami: ${broken.map((t) => t.name).join(', ')}.` : 'Zapisano grę.', broken.length ? 'info' : 'ok');
+      ctx.status(broken.length ? `Zapisano grę; elementy z problemami: ${broken.map((t) => t.name).join(', ')}.` : 'Zapisano grę.', broken.length ? 'info' : 'ok');
       ctx.setDirty(null);
       ctx.rerender();
     } catch (err) {
@@ -166,7 +171,7 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
           delete variables[vid];
           renderVariables();
           touched();
-        }, { class: 'small', title: used(vid) ? 'Zmienna jest używana przez typ kart' : '' });
+        }, { class: 'small', title: used(vid) ? 'Zmienna jest używana przez element gry' : '' });
         removeVar.disabled = used(vid);
         const box = h(
           'section',
@@ -202,18 +207,18 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
     if (e.key === 'Enter') addVar.click();
   });
 
-  /* ------------------------------------------------------------ types */
+  /* ------------------------------------------------------------ elements */
 
   const typeList = h('ul', { class: 'type-list' });
   for (const status of view.types) {
     const holder = h('div', { class: 'thumb-card' }, cardPlaceholder('…'));
     void typePreview(lib, gameId, status.id).then((el) => holder.replaceChildren(el));
-    const remove = button('Usuń typ', async () => {
+    const remove = button('Usuń element', async () => {
       if (dirty()) return ctx.status('Najpierw zapisz zmiany gry.', 'error');
-      if (!confirm(`Usunąć typ „${status.name}”? Jego karty zostają w decks/${status.deck}/ (Zaawansowane → Talie).`)) return;
+      if (!confirm(`Usunąć element „${status.name}”? Jego karty zostają w decks/${status.deck}/ (Zaawansowane → Talie).`)) return;
       try {
         const result = await api.saveGame(gameId, { game: { ...raw, types: (raw.types ?? []).filter((t) => t.id !== status.id) } });
-        ctx.status(`Usunięto typ ${status.name}.${result.orphanDecks.length ? ` Karty zostały w: ${result.orphanDecks.join(', ')}.` : ''}`, 'ok');
+        ctx.status(`Usunięto element ${status.name}.${result.orphanDecks.length ? ` Karty zostały w: ${result.orphanDecks.join(', ')}.` : ''}`, 'ok');
         ctx.setDirty(null);
         ctx.rerender();
       } catch (err) {
@@ -223,19 +228,20 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
     const li = h(
       'li',
       { class: 'type-card' },
-      h('a', { href: status.design ? cardsHash(gameId, status.id) : `#/game/${enc(gameId)}/type/${enc(status.id)}`, class: 'type-thumb' }, holder),
+      h('a', { href: elementHash(gameId, status.id, status.design ? 'data' : 'look'), class: 'type-thumb' }, holder),
       h(
         'div',
         { class: 'type-info' },
-        h('strong', { class: 'type-name' }, status.name),
+        h('strong', { class: 'type-name' }, status.name, h('span', { class: 'badge kind' }, elementKindLabel(status.kind))),
         h('span', { class: 'muted small' }, `${cardsLabel(status.cards)} · ${status.design ? `wygląd ${status.design}` : 'bez wyglądu'}`),
         status.problems.length ? h('ul', { class: 'error small' }, ...status.problems.map((p) => h('li', {}, p))) : null,
         status.warnings.length ? h('ul', { class: 'warn small' }, ...status.warnings.map((p) => h('li', {}, p))) : null,
         h(
           'div',
           { class: 'row' },
-          status.design ? h('a', { class: 'button primary', href: cardsHash(gameId, status.id) }, 'Karty') : null,
-          h('a', { class: 'button', href: `#/game/${enc(gameId)}/type/${enc(status.id)}` }, status.design ? 'Ustawienia typu' : 'Wybierz wygląd'),
+          status.design ? h('a', { class: 'button primary', href: elementHash(gameId, status.id) }, 'Dane') : null,
+          status.design ? h('a', { class: 'button', href: elementHash(gameId, status.id, 'fields') }, 'Pola') : null,
+          h('a', { class: 'button', href: elementHash(gameId, status.id, 'look') }, status.design ? 'Wygląd' : 'Wybierz wygląd'),
           remove,
         ),
       ),
@@ -249,20 +255,20 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
   const publish = button('Publikuj', async () => {
     if (dirty()) return ctx.status('Najpierw zapisz zmiany gry.', 'error');
     if (game.private) {
-      ctx.status(`Gra „${game.name}” jest prywatna (cudza gra), więc nie trafia do galerii. Eksport PNG/TTS/PDF działa bez publikowania.`, 'error');
+      ctx.status(`Gra „${game.name}” jest prywatna (cudza gra), więc nie jest publikowana. Eksport PNG/TTS/PDF działa bez publikowania.`, 'error');
       return;
     }
-    if (!confirm(`Opublikować grę „${game.name}”? Karty wszystkich typów będą publicznie widoczne w galerii.`)) return;
+    if (!confirm(`Opublikować grę „${game.name}”? Karty wszystkich elementów będą publiczne (dla innych aplikacji, np. boardgame-studio).`)) return;
     try {
       const r = await api.publishGame(gameId);
-      ctx.status(`Opublikowano: ${r.decks.join(', ')} (${r.files.length} plików). W galerii w ciągu 30 s.`, 'ok');
+      ctx.status(`Opublikowano: ${r.decks.join(', ')} (${r.files.length} plików). Widoczne w opublikowanej bibliotece w ciągu 30 s.`, 'ok');
     } catch (err) {
       const details = err instanceof ApiError && err.details.length ? `\n${err.details.join('\n')}` : '';
       ctx.status(`Nie opublikowano: ${errorText(err)}${details}`, 'error');
     }
   });
   const deleteGame = button('Usuń grę', async () => {
-    if (!confirm(`Usunąć grę „${game.name}” razem z kartami wszystkich typów? „Cofnij ostatnią zmianę” przywraca pliki jeden po drugim.`)) return;
+    if (!confirm(`Usunąć grę „${game.name}” razem z kartami wszystkich elementów? „Cofnij ostatnią zmianę” przywraca pliki jeden po drugim.`)) return;
     try {
       await api.deleteGame(gameId);
       ctx.setDirty(null);
@@ -274,35 +280,31 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
 
   const totalCards = view.types.reduce((n, t) => n + t.cards, 0);
   touched();
+  const head = gameHead({ id: gameId, name: game.name, private: game.private }, tab);
+  const content =
+    tab === 'settings'
+      ? [
+          h('h2', {}, 'Gra'),
+          h('div', { class: 'game-form' }, h('label', {}, 'Nazwa ', name), h('label', { class: 'check' }, priv, ' Cudza gra (prywatna: nigdy nie jest publikowana)'), h('label', {}, 'Opis ', description)),
+          h('h2', {}, 'Zmienne gry'),
+          h('p', { class: 'muted small' }, 'Wartości zmiennych wybiera się na kartach; kolor wartości barwi strefę wyglądu (ustawiasz to w zakładce „Wygląd” elementu).'),
+          varsBox,
+          h('div', { class: 'row new-variable' }, newVar, newValues, addVar),
+          h('div', { class: 'controls sticky-save' }, saveButton, saveState),
+          h('details', { class: 'advanced' }, h('summary', {}, 'Zaawansowane'), h('p', { class: 'muted small' }, `Plik: games/${gameId}/game.yaml`), h('pre', { class: 'yaml' }, view.text), deleteGame),
+        ]
+      : [
+          h('p', { class: 'lead' }, `${plural(view.types.length, 'element', 'elementy', 'elementów')} · ${cardsLabel(totalCards)}`),
+          view.problems.length ? h('ul', { class: 'error' }, ...view.problems.map((p) => h('li', {}, p))) : null,
+          h('div', { class: 'controls game-actions' }, publish, button('Opisz grę asystentowi', () => presetAssistant(`Gra ${game.name} ma `))),
+          h('h2', {}, 'Elementy'),
+          view.types.length ? typeList : h('p', { class: 'muted' }, 'Gra nie ma jeszcze elementów. Element to np. karty Kabel, żetony albo plansza: jeden wygląd i stały zestaw pól.'),
+          h('p', {}, h('a', { class: 'button primary', href: newElementHash(gameId) }, 'Nowy element')),
+        ];
   return h(
     'main',
-    { class: 'page with-assistant game-page' },
-    h(
-      'div',
-      {},
-      back,
-      h('h1', {}, game.name, game.private ? h('span', { class: 'badge', title: 'Cudza gra: nie trafia do galerii' }, 'prywatna') : null),
-      h('p', { class: 'lead' }, `${plural(view.types.length, 'typ kart', 'typy kart', 'typów kart')} · ${cardsLabel(totalCards)}`),
-      view.problems.length ? h('ul', { class: 'error' }, ...view.problems.map((p) => h('li', {}, p))) : null,
-      h(
-        'div',
-        { class: 'controls game-actions' },
-        h('a', { class: 'button', href: `#/game/${enc(gameId)}/export` }, 'Eksport PNG / TTS / PDF'),
-        publish,
-        button('Opisz grę asystentowi', () => presetAssistant(`Gra ${game.name} ma `)),
-      ),
-      h('h2', {}, 'Typy kart'),
-      view.types.length ? typeList : h('p', { class: 'muted' }, 'Gra nie ma jeszcze typów kart. Typ to rodzaj karty (np. Kabel, Wyposażenie): jeden wygląd i stały zestaw pól.'),
-      h('p', {}, h('a', { class: 'button primary', href: `#/game/${enc(gameId)}/new-type` }, 'Nowy typ karty')),
-      h('h2', {}, 'Zmienne gry'),
-      h('p', { class: 'muted small' }, 'Wartości zmiennych wybiera się na kartach; kolor wartości barwi strefę wyglądu (ustawiasz to w typie karty).'),
-      varsBox,
-      h('div', { class: 'row new-variable' }, newVar, newValues, addVar),
-      h('h2', {}, 'Gra'),
-      h('div', { class: 'game-form' }, h('label', {}, 'Nazwa ', name), h('label', { class: 'check' }, priv, ' Cudza gra (prywatna: nigdy nie trafia do galerii)'), h('label', {}, 'Opis ', description)),
-      h('div', { class: 'controls sticky-save' }, saveButton, saveState),
-      h('details', { class: 'advanced' }, h('summary', {}, 'Zaawansowane'), h('p', { class: 'muted small' }, `Plik: games/${gameId}/game.yaml`), h('pre', { class: 'yaml' }, view.text), deleteGame),
-    ),
+    { class: `page with-assistant game-page game-${tab}` },
+    h('div', {}, ...head, ...content),
     assistantPanel({ view: 'game', game: gameId, refresh: ctx.rerender }),
   );
 }

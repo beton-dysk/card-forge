@@ -1,16 +1,20 @@
 /**
- * card-forge studio: the password-protected editor served by studio/server under /studio.
- * Hash routing like the gallery (src/gallery/main.ts):
+ * card-forge studio: the password-protected editor served by studio/server under /studio,
+ * and the home page of card-forge (nginx redirects `/` here). Hash routes (routes.ts):
  *
- * - `#/` (`#/games?design=<id>`: „Użyj w grze” of a new design): home: games and designs (home.ts),
- * - `#/game/<game>`: a game: variables, card types, export, publish (game-view.ts),
- * - `#/game/<game>/new-type`, `#/game/<game>/type/<type>`: the type wizard (type-wizard.ts),
- * - `#/game/<game>/type/<type>/cards`: the card editor of a type (cards-view.ts),
- * - `#/game/<game>/export`: PNG, TTS sheets and print/PDF of a game (export-view.ts),
+ * - `#/`: home: „Gry” (home.ts), with „Wygląd kart” and „Zaawansowane” below,
+ * - `#/designs`: „Wygląd kart” (designs; `?generate=photo|description` opens the generator),
+ * - `#/game/<game>` with tabs Elementy (game-view.ts), Galeria (game-gallery.ts), Eksport
+ *   (export-view.ts) and Ustawienia (game-view.ts),
+ * - `#/game/<game>/new-element`: a new element (type-wizard.ts),
+ * - `#/game/<game>/element/<element>` with tabs Dane (the card editor, cards-view.ts), Pola and
+ *   Wygląd (both type-wizard.ts),
  * - „Zaawansowane”: `#/decks` (studio decks and „Nowa talia z szablonu”), `#/deck/<id>` (deck
  *   editor, deck-editor.ts), `#/templates`, `#/template/<id>` (template editor).
  *
- * Without a session the login page is shown instead. UI strings are Polish (the users' language).
+ * Hashes of the earlier studio (`#/games`, `.../new-type`, `.../type/<t>[/cards]`) are rewritten
+ * to the current ones. Without a session the login page is shown instead. UI strings are
+ * Polish (the users' language).
  */
 import { defineCfCard } from '../../src/element.ts';
 import { templateFields } from '../../src/fields.ts';
@@ -24,8 +28,10 @@ import { deckView } from './deck-editor.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
 import { exportView } from './export-view.ts';
 import { gameView } from './game-view.ts';
-import { homeView } from './home.ts';
+import { gameGalleryView } from './game-gallery.ts';
+import { designsView, homeView } from './home.ts';
 import { loadStudioLibrary } from './library.ts';
+import { parseHash, type Route } from './routes.ts';
 import { typeWizardView } from './type-wizard.ts';
 import { templatesView, templateSelect, templateView } from './template-editor.ts';
 import type { ViewContext } from './view.ts';
@@ -82,8 +88,7 @@ async function refreshSpend(): Promise<void> {
 
 window.addEventListener('cf-spend-changed', () => void refreshSpend());
 
-function header(): HTMLElement {
-  const route = location.hash.replace(/^#\/?/, '');
+function header(route: Route): HTMLElement {
   const nav = (href: string, label: string, active: boolean) => {
     const a = h('a', { href }, label);
     if (active) a.setAttribute('aria-current', 'page');
@@ -114,13 +119,13 @@ function header(): HTMLElement {
       'nav',
       { class: 'crumbs' },
       h('strong', {}, 'card-forge studio'),
-      nav('#/', 'Gry i wyglądy', route === '' || route.startsWith('game')),
-      h('span', { class: 'nav-group' }, h('span', { class: 'muted small' }, 'Zaawansowane:'), nav('#/decks', 'Talie', route.startsWith('deck')), nav('#/templates', 'Szablony', route.startsWith('template'))),
+      nav('#/', 'Gry', ['home', 'game', 'new-element', 'element'].includes(route.view)),
+      nav('#/designs', 'Wygląd kart', route.view === 'designs'),
+      h('span', { class: 'nav-group' }, h('span', { class: 'muted small' }, 'Zaawansowane:'), nav('#/decks', 'Talie', route.view === 'decks' || route.view === 'deck'), nav('#/templates', 'Szablony', route.view === 'templates' || route.view === 'template')),
     ),
     h('span', { class: 'grow' }),
     spend,
     undo,
-    h('a', { href: '/', target: '_blank', rel: 'noopener' }, 'Galeria'),
     logout,
   );
 }
@@ -219,7 +224,7 @@ async function decksView(): Promise<HTMLElement> {
       'div',
       {},
       h('h1', {}, 'Talie studia'),
-      h('p', { class: 'lead' }, 'Prywatne talie z przestrzeni roboczej. Do galerii trafiają dopiero po kliknięciu „Publikuj”.'),
+      h('p', { class: 'lead' }, 'Prywatne talie z przestrzeni roboczej. Publiczne (dla innych aplikacji, np. boardgame-studio) stają się dopiero po kliknięciu „Publikuj”.'),
       ids.length ? list : h('p', {}, 'Brak talii w studiu.'),
       h(
         'form',
@@ -246,21 +251,29 @@ function refreshKnownTypes(): void {
 
 /* ---------------------------------------------------------------- router */
 
-function routeView(route: string[], params: URLSearchParams): Promise<HTMLElement> {
-  const [head, a, b, c, d] = route;
-  const design = params.get('design') ?? undefined;
-  if (head === 'game' && a) {
-    if (b === 'new-type') return typeWizardView(a, null, ctx, design);
-    if (b === 'export') return exportView(a, ctx);
-    if (b === 'type' && c) return d === 'cards' ? cardsView(a, c, ctx) : typeWizardView(a, c, ctx);
-    return gameView(a, ctx);
+function routeView(route: Route): Promise<HTMLElement> {
+  switch (route.view) {
+    case 'home':
+      return homeView(ctx, route.design);
+    case 'designs':
+      return designsView(ctx, route.generate);
+    case 'game':
+      if (route.tab === 'gallery') return gameGalleryView(route.game, ctx);
+      if (route.tab === 'export') return exportView(route.game, ctx);
+      return gameView(route.game, ctx, route.tab);
+    case 'new-element':
+      return typeWizardView(route.game, null, ctx, { design: route.design });
+    case 'element':
+      return route.tab === 'data' ? cardsView(route.game, route.element, ctx) : typeWizardView(route.game, route.element, ctx, { part: route.tab });
+    case 'decks':
+      return decksView();
+    case 'deck':
+      return deckView(route.deck, ctx);
+    case 'templates':
+      return templatesView(ctx);
+    case 'template':
+      return templateView(route.template, ctx);
   }
-  if (head === 'decks') return decksView();
-  if (head === 'deck' && a) return deckView(a, ctx);
-  if (head === 'templates') return templatesView(ctx);
-  if (head === 'template' && a) return templateView(a, ctx);
-  // `#/games` was the games list before the game workspace; „Użyj w grze” still links to it.
-  return homeView(ctx, head === 'games' ? design : undefined);
 }
 
 let generation = 0;
@@ -270,20 +283,22 @@ async function render(): Promise<void> {
   const gen = ++generation;
   dirtyCheck = null;
   delete document.body.dataset.ready;
-  // `#/games?design=x`, `#/game/<g>/new-type?design=x`: the query is not part of the route.
-  const [path = '', query = ''] = location.hash.replace(/^#\/?/, '').split('?');
-  const route = path.split('/').map(decodeURIComponent);
-  const params = new URLSearchParams(query);
+  const { route, redirect } = parseHash(location.hash);
+  // An old hash (bookmark, earlier link): show the current one without a new history entry.
+  if (redirect && redirect !== location.hash) {
+    history.replaceState(null, '', redirect);
+    shownHash = location.hash;
+  }
   refreshKnownTypes();
   let view: HTMLElement;
   try {
-    view = await routeView(route, params);
+    view = await routeView(route);
   } catch (err) {
     console.error(err);
     view = h('main', { class: 'page' }, h('pre', { class: 'error' }, errorText(err)));
   }
   if (gen !== generation) return;
-  app.replaceChildren(header(), statusBar, view);
+  app.replaceChildren(header(route), statusBar, view);
   const h1 = view.querySelector('h1')?.textContent;
   document.title = h1 ? `${h1} · studio` : 'Studio · card-forge';
   document.body.dataset.ready = 'true';

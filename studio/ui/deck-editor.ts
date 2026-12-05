@@ -132,10 +132,10 @@ function editor(id: string, file: string, doc: DeckDocument, deck: LoadedDeck, t
 
   const publish = button('Publikuj', async () => {
     if (dirty && !(await saveDeck())) return;
-    if (!confirm(`Opublikować talię „${id}”? Będzie publicznie widoczna w galerii (bez obrazów referencyjnych i uploads/).`)) return;
+    if (!confirm(`Opublikować talię „${id}”? Będzie publiczna w opublikowanej bibliotece (dla innych aplikacji, np. boardgame-studio), bez obrazów referencyjnych i uploads/.`)) return;
     try {
       const result = await api.publish(id);
-      ctx.status(`Opublikowano talię ${result.deck} (${result.files.length} plików). Pojawi się w galerii w ciągu 30 s.`, 'ok');
+      ctx.status(`Opublikowano talię ${result.deck} (${result.files.length} plików). Widoczna w opublikowanej bibliotece w ciągu 30 s.`, 'ok');
     } catch (err) {
       const details = err instanceof ApiError ? err.details : [];
       ctx.status(`Nie opublikowano: ${errorText(err)}${details.length ? `\n${details.join('\n')}` : ''}`, 'error');

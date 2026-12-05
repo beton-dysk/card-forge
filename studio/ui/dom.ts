@@ -1,4 +1,4 @@
-/** DOM helpers of the studio UI (same h() style as src/gallery/main.ts). */
+/** DOM helpers of the studio UI. */
 import { CardForgeError } from '../../src/errors.ts';
 
 export type Child = Node | string | null | undefined | false;
