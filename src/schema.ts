@@ -500,10 +500,15 @@ export type FontRegistry = z.output<typeof FontRegistrySchema>;
 
 /*
  * games/<game>/game.yaml (studio, docs/studio.md "Gry i typy kart"): a game names its
- * variables (e.g. kolor: niebieski, zolty, czerwony) and its card types. A card type is one
- * design (a template) plus a fixed set of fields mapped to the design's slots (layer ids).
- * The studio compiles each type into a derived template templates/<game>-<type>/ and keeps
- * its cards in decks/<game>-<type>/deck.yaml. Messages are Polish: the studio shows them.
+ * variables (e.g. kolor: niebieski, zolty, czerwony), its styles (looks of the whole game,
+ * the first is the default) and its card types. A card type is a fixed set of fields mapped
+ * to slots (layer ids) plus one design (a template) per style. The studio compiles each type
+ * and style into a derived template templates/<game>-<type>-<style>/ and keeps the type's
+ * cards, shared by every style, in decks/<game>-<type>/deck.yaml. Messages are Polish: the
+ * studio shows them.
+ *
+ * Games written before styles had one `design` per type and no `styles`: they still parse
+ * (the design belongs to the default style, `podstawowy`), and migrateGameRaw rewrites them.
  */
 
 /** Game, type and variable ids: lowercase ASCII (they become template and deck ids `<game>-<type>`). */
@@ -592,6 +597,21 @@ export const GameFieldSchema = z
     if (f.slot?.endsWith(':icon') && f.kind !== 'icons' && f.kind !== 'choice') ctx.addIssue({ code: 'custom', path: ['slot'], message: 'miejsce „:icon” przyjmuje tylko ikonę (icons albo choice)' });
   });
 
+/** Style ids are game ids too: they become part of template ids (`<game>-<type>-<style>`) and `{style}` art paths. */
+const styleId = z
+  .string({ error: 'musi być tekstem' })
+  .max(40, 'najwyżej 40 znaków')
+  .regex(GAME_ID_RE, 'identyfikator stylu: małe litery bez polskich znaków, cyfry, _ lub -, na początku litera');
+const designId = z.string({ error: 'musi być tekstem' }).regex(ID_RE, 'identyfikator wyglądu (szablonu)');
+
+/** The style a game written before styles gets (its types' `design` belongs to it). */
+export const DEFAULT_STYLE = { id: 'podstawowy', label: 'Podstawowy' } as const;
+
+/** A style of a game: one look of every element (its label is shown in the style switcher). */
+export const GameStyleSchema = z.strictObject({
+  label: gameLabel.optional(),
+});
+
 /** What a type (an „element” in the studio) is; display only, every kind compiles the same. */
 export const GAME_TYPE_KINDS = ['cards', 'tokens', 'board', 'other'] as const;
 export type GameTypeKind = (typeof GAME_TYPE_KINDS)[number];
@@ -603,8 +623,10 @@ export const GameTypeSchema = z
     /** Karty, żetony, plansza, inne: how the studio lists the element (default: cards). */
     kind: z.enum(GAME_TYPE_KINDS, { error: `rodzaj elementu: jeden z ${GAME_TYPE_KINDS.join(', ')}` }).default('cards'),
     description: z.string().optional(),
-    /** Template id of the design (look only). A type without a design cannot be compiled yet. */
-    design: z.string().regex(ID_RE, 'identyfikator wyglądu (szablonu)').optional(),
+    /** Old format (before styles): the design of the default style. Parsed into `designs`. */
+    design: designId.optional(),
+    /** Style id -> template id of the design (look only). A type without any design cannot be compiled yet. */
+    designs: z.record(styleId, designId).default({}),
     fields: z.array(GameFieldSchema).min(1, 'typ karty potrzebuje co najmniej jednego pola'),
     /** Design var or zone name -> game variable: the zone (var) takes the colour of the card's value. */
     colorBy: z.record(z.string().regex(CSS_VAR_RE, 'nazwa strefy albo zmiennej wyglądu'), z.string().regex(GAME_ID_RE, 'identyfikator zmiennej gry')).default({}),
@@ -621,7 +643,7 @@ export const GameTypeSchema = z
         if (slots.has(f.slot)) ctx.addIssue({ code: 'custom', path: ['fields', i, 'slot'], message: `miejsce „${f.slot}” ma już pole „${t.fields[slots.get(f.slot)!]!.id}”` });
         slots.set(f.slot, i);
       }
-      if (t.design !== undefined && f.slot === undefined && f.kind !== 'choice') {
+      if ((t.design !== undefined || Object.keys(t.designs).length > 0) && f.slot === undefined && f.kind !== 'choice') {
         ctx.addIssue({ code: 'custom', path: ['fields', i, 'slot'], message: `pole „${f.id}” nie ma miejsca na karcie (slot)` });
       }
     });
@@ -638,14 +660,21 @@ export const GameSchema = z
     description: z.string().optional(),
     /** A third-party game (e.g. cards of a published game): it is never published. */
     private: z.boolean().default(false),
+    /** Looks of the whole game, the first is the default (omitted: one style, `podstawowy`). */
+    styles: z.record(styleId, GameStyleSchema).optional(),
     variables: z.record(z.string().regex(GAME_ID_RE, 'identyfikator zmiennej: małe litery bez polskich znaków, cyfry, _ lub -'), GameVariableSchema).default({}),
     types: z.array(GameTypeSchema).default([]),
   })
   .superRefine((g, ctx) => {
+    const styleIds = g.styles === undefined ? [DEFAULT_STYLE.id] : Object.keys(g.styles);
+    if (!styleIds.length) ctx.addIssue({ code: 'custom', path: ['styles'], message: 'gra potrzebuje co najmniej jednego stylu' });
     const ids = new Map<string, number>();
     g.types.forEach((t, i) => {
       if (ids.has(t.id)) ctx.addIssue({ code: 'custom', path: ['types', i, 'id'], message: `typ „${t.id}” występuje dwa razy (także types[${ids.get(t.id)}])` });
       ids.set(t.id, i);
+      for (const style of Object.keys(t.designs)) {
+        if (!styleIds.includes(style)) ctx.addIssue({ code: 'custom', path: ['types', i, 'designs', style], message: `gra nie ma stylu „${style}” (style: ${styleIds.join(', ')})` });
+      }
       t.fields.forEach((f, j) => {
         if (f.variable !== undefined && !Object.hasOwn(g.variables, f.variable)) {
           ctx.addIssue({ code: 'custom', path: ['types', i, 'fields', j, 'variable'], message: `nie ma zmiennej „${f.variable}” (zmienne: ${Object.keys(g.variables).join(', ') || 'brak'})` });
@@ -664,14 +693,73 @@ export const GameSchema = z
         }
       }
     }
+  })
+  .transform((g): GameDef => {
+    const styles: Record<string, GameStyle> = g.styles === undefined ? { [DEFAULT_STYLE.id]: { label: DEFAULT_STYLE.label } } : Object.fromEntries(Object.entries(g.styles).map(([id, s]) => [id, { label: s.label ?? id }]));
+    const first = Object.keys(styles)[0]!;
+    const types = g.types.map(({ design, ...t }): GameType => ({ ...t, designs: design !== undefined && t.designs[first] === undefined ? { [first]: design, ...t.designs } : t.designs }));
+    return { name: g.name, ...(g.description !== undefined ? { description: g.description } : {}), private: g.private, styles, variables: g.variables, types };
   });
 
-export type GameDef = z.output<typeof GameSchema>;
 export type GameInput = z.input<typeof GameSchema>;
-export type GameType = z.output<typeof GameTypeSchema>;
+/** A card type as parsed: `designs` per style (the old `design` already moved into it). */
+export type GameType = Omit<z.output<typeof GameTypeSchema>, 'design'>;
 export type GameField = z.output<typeof GameFieldSchema>;
 export type GameVariable = z.output<typeof GameVariableSchema>;
 export type GameValue = z.output<typeof GameValueSchema>;
+export interface GameStyle {
+  label: string;
+}
+/** A validated game: every style has a label, the first style is the default. */
+export interface GameDef {
+  name: string;
+  description?: string;
+  private: boolean;
+  styles: Record<string, GameStyle>;
+  variables: Record<string, GameVariable>;
+  types: GameType[];
+}
+
+/** The default style of a game (its first). */
+export const defaultStyle = (game: Pick<GameDef, 'styles'>): string => Object.keys(game.styles)[0] ?? DEFAULT_STYLE.id;
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * A game as written in the old format (no `styles`, a `design` per type) in the current one:
+ * `styles: {podstawowy: {label: Podstawowy}}` and each `design` moved into `designs` of the
+ * default style, keys in place. Anything else is kept as written (validation reports it).
+ */
+export function migrateGameRaw(raw: unknown): { raw: unknown; changed: boolean } {
+  if (!isPlainObject(raw)) return { raw, changed: false };
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  const hasStyles = raw.styles !== undefined;
+  const first = isPlainObject(raw.styles) && Object.keys(raw.styles).length ? Object.keys(raw.styles)[0]! : DEFAULT_STYLE.id;
+  const addStyles = () => {
+    if (hasStyles || Object.hasOwn(out, 'styles')) return;
+    out.styles = { [DEFAULT_STYLE.id]: { label: DEFAULT_STYLE.label } };
+    changed = true;
+  };
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === 'variables' || key === 'types') addStyles();
+    if (key === 'types' && Array.isArray(value)) {
+      out.types = value.map((t) => {
+        if (!isPlainObject(t) || typeof t.design !== 'string') return t;
+        changed = true;
+        const type: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(t)) {
+          if (k === 'designs') continue;
+          if (k !== 'design') type[k] = v;
+          else type.designs = { [first]: v, ...(isPlainObject(t.designs) ? Object.fromEntries(Object.entries(t.designs).filter(([s]) => s !== first)) : {}) };
+        }
+        return type;
+      });
+    } else out[key] = value;
+  }
+  addStyles();
+  return { raw: out, changed };
+}
 
 /** Polish messages for zod's built-in checks (types, enums, missing keys) of the game schema. */
 const GAME_ERROR_MAP = z.locales.pl().localeError;
@@ -683,5 +771,8 @@ export function parseGame(raw: unknown): { ok: true; game: GameDef } | { ok: fal
   return { ok: false, problems: r.error.issues.map((i) => `${i.path.length ? i.path.join('.') : 'gra'}: ${i.message}`) };
 }
 
-/** Template and deck id of a compiled card type. */
+/** Deck id of a card type (its cards, shared by every style); before styles also its template id. */
 export const typeAssetId = (game: string, type: string): string => `${game}-${type}`;
+
+/** Template id of a card type compiled in one style. */
+export const typeStyleAssetId = (game: string, type: string, style: string): string => `${game}-${type}-${style}`;

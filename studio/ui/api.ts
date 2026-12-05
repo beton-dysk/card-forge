@@ -4,7 +4,7 @@ import type { JobInfo, Plan } from '../server/pipeline/assistant.ts';
 
 export type { FileChange, JobEvent, JobInfo, JobResult, JobStatus, Plan, PlannedStage } from '../server/pipeline/assistant.ts';
 export type { Confirmation, DesignSummary, QualityVerdict } from '../server/pipeline/types.ts';
-export type { CardsView, CardView, DesignInfo, GameSummary, GameView, SaveResult, TypeStatus } from '../server/games.ts';
+export type { CardsView, CardView, DesignInfo, GameSummary, GameView, SaveResult, StyleStatus, TypeStatus } from '../server/games.ts';
 
 export const BASE = '/studio';
 
@@ -152,7 +152,7 @@ export const api = {
   duplicateCard: async (game: string, type: string, card: string): Promise<{ card: CardView; view: CardsView }> =>
     (await request('POST', typePath(game, type, `/cards/${encodeURIComponent(card)}/duplicate`))).json(),
   /** A card rendered to PNG by the server's render session. */
-  snap: async (body: { deck: string; card?: string; mode?: 'trim' | 'bleed' | 'debug'; width?: number }): Promise<Blob> =>
+  snap: async (body: { deck: string; style?: string; card?: string; mode?: 'trim' | 'bleed' | 'debug'; width?: number }): Promise<Blob> =>
     (await request('POST', '/api/render/snap', ...jsonBody(body))).blob(),
   spend: async (): Promise<Spend> => (await request('GET', '/api/spend')).json(),
   plan: async (body: PlanRequest): Promise<Plan> => (await request('POST', '/api/assistant/plan', ...jsonBody(body))).json(),

@@ -1,6 +1,7 @@
 /**
- * Navigation parts of the game and element pages: breadcrumbs (Gry › <gra> › <element>) and
- * tabs. Game tabs: Elementy, Galeria, Eksport, Ustawienia; element tabs: Dane, Pola, Wygląd.
+ * Navigation parts of the game and element pages: breadcrumbs (Gry › <gra> › <element>), the
+ * style switcher (game-style.ts, under the title) and tabs. Game tabs: Elementy, Galeria,
+ * Eksport, Ustawienia; element tabs: Dane, Pola, Wygląd.
  */
 import { h } from './dom.ts';
 import { elementHash, elementKindLabel, gameHash, type ElementTab, type GameTab } from './routes.ts';
@@ -48,20 +49,20 @@ const ELEMENT_TABS: { tab: ElementTab; label: string }[] = [
   { tab: 'look', label: 'Wygląd' },
 ];
 
-/** Breadcrumbs, title and tabs of a game page. */
-export function gameHead(game: { id: string; name: string; private?: boolean }, tab: GameTab): HTMLElement[] {
+/** Breadcrumbs, title (with the style switcher) and tabs of a game page. */
+export function gameHead(game: { id: string; name: string; private?: boolean }, tab: GameTab, switcher?: HTMLElement | null): HTMLElement[] {
   return [
     breadcrumbs([{ label: 'Gry', href: '#/' }, { label: game.name }]),
-    h('h1', {}, game.name, game.private ? h('span', { class: 'badge', title: 'Cudza gra: nigdy nie jest publikowana' }, 'prywatna') : null),
+    h('div', { class: 'page-title' }, h('h1', {}, game.name, game.private ? h('span', { class: 'badge', title: 'Cudza gra: nigdy nie jest publikowana' }, 'prywatna') : null), switcher),
     tabs('Gra', GAME_TABS.map((t) => ({ label: t.label, href: gameHash(game.id, t.tab), active: t.tab === tab }))),
   ];
 }
 
-/** Breadcrumbs, title and tabs of an element page. */
-export function elementHead(game: { id: string; name: string }, element: { id: string; name: string; kind?: string }, tab: ElementTab): HTMLElement[] {
+/** Breadcrumbs, title (with the style switcher) and tabs of an element page. */
+export function elementHead(game: { id: string; name: string }, element: { id: string; name: string; kind?: string }, tab: ElementTab, switcher?: HTMLElement | null): HTMLElement[] {
   return [
     breadcrumbs([{ label: 'Gry', href: '#/' }, { label: game.name, href: gameHash(game.id) }, { label: element.name }]),
-    h('h1', {}, element.name, h('span', { class: 'badge kind' }, elementKindLabel(element.kind))),
+    h('div', { class: 'page-title' }, h('h1', {}, element.name, h('span', { class: 'badge kind' }, elementKindLabel(element.kind))), switcher),
     tabs('Element', ELEMENT_TABS.map((t) => ({ label: t.label, href: elementHash(game.id, element.id, t.tab), active: t.tab === tab }))),
   ];
 }

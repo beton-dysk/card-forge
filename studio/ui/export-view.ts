@@ -1,6 +1,6 @@
 /**
- * Export of a game (`#/game/<game>/export`, the game's tab Eksport), every element at once, without publishing
- * (a private game exports too):
+ * Export of a game (`#/game/<game>/export`, the game's tab Eksport), every element at once, in
+ * the style shown (the style switcher), without publishing (a private game exports too):
  *
  * - PNG: each card rendered by the server's render session (`POST /studio/api/render/snap`);
  *   tap a card to open it, „Pobierz” saves it;
@@ -15,6 +15,7 @@ import { api } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
 import { cardElement, loadTypeAssets } from './game-render.ts';
+import { shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
 import { gameHead } from './nav.ts';
 import type { ViewContext } from './view.ts';
@@ -28,14 +29,14 @@ interface TypeAssets {
   template: LoadedTemplate;
 }
 
-/** PNGs rendered in this session (object URLs), by `<deck>/<card>`. */
+/** PNGs rendered in this session (object URLs), by `<deck>/<style>/<card>`. */
 const snaps = new Map<string, Promise<Blob>>();
 
-function snap(deck: string, card: string): Promise<Blob> {
-  const key = `${deck}/${card}`;
+function snap(deck: string, style: string | null, card: string): Promise<Blob> {
+  const key = `${deck}/${style ?? ''}/${card}`;
   let p = snaps.get(key);
   if (!p) {
-    p = api.snap({ deck, card, mode: 'trim', width: SNAP_WIDTH });
+    p = api.snap({ deck, ...(style ? { style } : {}), card, mode: 'trim', width: SNAP_WIDTH });
     p.catch(() => snaps.delete(key));
     snaps.set(key, p);
   }
@@ -48,14 +49,19 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
   // Fresh PNGs for every visit: cards may have changed since.
   snaps.clear();
   const [view, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
+  const style = shownStyle(gameId, view.game?.styles ?? {});
+  const multi = Object.keys(view.game?.styles ?? {}).length > 1;
   const types: TypeAssets[] = [];
   const skipped: string[] = [];
   for (const t of view.types) {
-    const { template, deck } = await loadTypeAssets(lib, gameId, t.id);
-    if (template && deck?.cards.length) types.push({ id: t.id, name: t.name, deck, template });
-    else skipped.push(`${t.name}: ${template ? 'brak kart' : 'brak wyglądu'}`);
+    const { template, deck } = t.designs[style.id] ? await loadTypeAssets(lib, gameId, t.id, style.id) : { template: null, deck: null };
+    // The deck must be open in the style (a style just added may not be in deck.yaml until the game compiles).
+    if (template && deck?.cards.length && (deck.style === style.id || deck.style === null)) types.push({ id: t.id, name: t.name, deck, template });
+    else skipped.push(`${t.name}: ${!t.designs[style.id] ? `brak wyglądu w stylu „${style.label}”` : template ? 'brak kart' : 'brak wyglądu'}`);
   }
-  const head = gameHead({ id: gameId, name: view.game?.name ?? gameId, private: view.game?.private }, 'export');
+  /** File names carry the style when the game has several. */
+  const fileBase = (t: TypeAssets) => (multi && t.deck.style ? `${t.deck.id}-${t.deck.style}` : t.deck.id);
+  const head = gameHead({ id: gameId, name: view.game?.name ?? gameId, private: view.game?.private }, 'export', styleSwitcher(gameId, view, ctx));
   if (!types.length) {
     return h('main', { class: 'page' }, ...head, h('p', {}, 'Nie ma jeszcze kart do eksportu.'), skipped.length ? h('ul', { class: 'muted' }, ...skipped.map((s) => h('li', {}, s))) : null);
   }
@@ -84,9 +90,9 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
     for (const { t, c } of list) {
       progress.textContent = `Renderowanie PNG: ${done}/${list.length}…`;
       try {
-        const blob = await snap(t.deck.id, c.id);
+        const blob = await snap(t.deck.id, t.deck.style, c.id);
         const url = URL.createObjectURL(blob);
-        const name = `${t.deck.id}-${c.id}.png`;
+        const name = `${fileBase(t)}-${c.id}.png`;
         pngBox.append(
           h('figure', {}, h('a', { href: url, target: '_blank', rel: 'noopener', title: 'Otwórz PNG' }, h('img', { src: url, alt: `${t.name}: ${c.id}` })), h('figcaption', {}, `${c.id}${c.count !== 1 ? ` ×${c.count}` : ''} `, downloadLink(blob, name, 'Pobierz'))),
         );
@@ -115,7 +121,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
           canvas.height = sheet.rows * sheet.cardHeight;
           const g = canvas.getContext('2d')!;
           for (const [i, id] of sheet.cards.entries()) {
-            const bitmap = await createImageBitmap(await snap(t.deck.id, id));
+            const bitmap = await createImageBitmap(await snap(t.deck.id, t.deck.style, id));
             g.drawImage(bitmap, (i % sheet.columns) * sheet.cardWidth, Math.floor(i / sheet.columns) * sheet.cardHeight, sheet.cardWidth, sheet.cardHeight);
             bitmap.close();
           }
@@ -124,7 +130,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
           g.fillStyle = '#3a3f47';
           g.fillRect((last % sheet.columns) * sheet.cardWidth, Math.floor(last / sheet.columns) * sheet.cardHeight, sheet.cardWidth, sheet.cardHeight);
           const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('canvas.toBlob failed'))), 'image/png'));
-          const name = `${t.deck.id}-tts${sheets.length > 1 ? `-${n + 1}` : ''}.png`;
+          const name = `${fileBase(t)}-tts${sheets.length > 1 ? `-${n + 1}` : ''}.png`;
           ttsBox.append(
             h(
               'figure',
@@ -192,7 +198,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
     'main',
     { class: 'page export-page' },
     ...head,
-    h('p', { class: 'lead' }, 'Eksport działa bez publikowania, także dla prywatnej gry.'),
+    h('p', { class: 'lead' }, `Eksport w stylu „${style.label}”${multi ? ' (inny styl: przełącznik wyżej)' : ''}. Działa bez publikowania, także dla prywatnej gry.`),
     pickers,
     skipped.length ? h('p', { class: 'muted small' }, `Pominięte: ${skipped.join('; ')}.`) : null,
     progress,

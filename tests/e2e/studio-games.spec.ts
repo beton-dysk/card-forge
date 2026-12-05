@@ -221,7 +221,7 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
     id: 'kabel',
     name: 'Kabel',
     kind: 'cards',
-    design: 'bb-ramka',
+    designs: { podstawowy: 'bb-ramka' },
     fields: [
       { id: 'numer', label: 'Numer', kind: 'number', slot: 'title', required: true, grow: 'x', range: [1, 12] },
       { id: 'kolor', label: 'Kolor', kind: 'choice', variable: 'kolor', required: true },
@@ -361,6 +361,42 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   const widths = await page.locator('.png-grid img').evaluateAll((imgs) => imgs.map((i) => (i as HTMLImageElement).naturalWidth));
   expect(widths.every((w) => w >= 600)).toBe(true);
   await expect(page.locator('.png-grid a[download]').first()).toHaveAttribute('download', /^bomb-busters-.*\.png$/);
+
+  // Styles: „Nowy styl” copying the default style's looks; the gallery re-renders in it.
+  const switcher = page.locator('.style-switcher');
+  await expect(switcher.getByLabel('Styl gry')).toHaveValue('podstawowy');
+  await expect(switcher.getByRole('button', { name: 'Usuń styl' })).toBeDisabled();
+  await page.locator('nav.tabs').getByRole('link', { name: 'Galeria' }).click();
+  await switcher.getByRole('button', { name: 'Nowy styl' }).click();
+  const styleDialog = page.locator('dialog.style-dialog');
+  await styleDialog.getByLabel('Nazwa stylu').fill('Anime');
+  await styleDialog.getByRole('button', { name: 'Utwórz styl' }).click();
+  await expect(page.locator('.style-switcher').getByLabel('Styl gry')).toHaveValue('anime');
+  await expect(page.locator('.gallery-element[data-element="kabel"] .gallery-card')).toHaveCount(2);
+  expect(parse(readFileSync(join(WORKSPACE, 'decks/bomb-busters-kabel/deck.yaml'), 'utf8')).styles.anime).toEqual({ template: 'bomb-busters-kabel-anime', label: 'Anime' });
+  // Rename (the label; the id stays).
+  page.once('dialog', (d) => void d.accept('Anime 2'));
+  await page.locator('.style-switcher').getByRole('button', { name: 'Zmień nazwę' }).click();
+  await expect(page.locator('.style-switcher option[value="anime"]')).toHaveText('Anime 2');
+  // A style without looks: each element offers to pick a design or open the generator.
+  await page.locator('.style-switcher').getByRole('button', { name: 'Nowy styl' }).click();
+  await styleDialog.getByLabel('Nazwa stylu').fill('Pusty');
+  await styleDialog.getByLabel('Na start').selectOption('');
+  await styleDialog.getByRole('button', { name: 'Utwórz styl' }).click();
+  await expect(page.locator('.gallery-element .missing-style')).toHaveCount(2);
+  await expect(page.locator('.gallery-element[data-element="kabel"] .missing-style')).toContainText('Brak wyglądu w stylu „Pusty”');
+  await expect(page.locator('.gallery-element[data-element="kabel"] .missing-style').getByRole('link', { name: 'Generator wyglądu' })).toHaveAttribute(
+    'href',
+    '#/designs?generate=description&style=Pusty',
+  );
+  // Switching back re-renders the cards; deleting the empty style leaves the other two.
+  await page.locator('.style-switcher').getByLabel('Styl gry').selectOption('podstawowy');
+  await expect(page.locator('.gallery-element[data-element="kabel"] .gallery-card')).toHaveCount(2);
+  await page.locator('.style-switcher').getByLabel('Styl gry').selectOption('pusty');
+  page.once('dialog', (d) => void d.accept());
+  await page.locator('.style-switcher').getByRole('button', { name: 'Usuń styl' }).click();
+  await expect(page.locator('.style-switcher option')).toHaveText(['Podstawowy', 'Anime 2']);
+  await expect(page.locator('.style-switcher').getByLabel('Styl gry')).toHaveValue('podstawowy');
 
   expect(errors).toEqual([]);
 });

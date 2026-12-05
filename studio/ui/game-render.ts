@@ -6,8 +6,8 @@
 import { parse, stringify } from 'yaml';
 import { templateFields } from '../../src/fields.ts';
 import { Library, type LibraryFile } from '../../src/library.ts';
-import { loadDeck, loadTemplate, type LoadedDeck, type LoadedTemplate } from '../../src/loader.ts';
-import { typeAssetId, type CardData, type GameDef, type GameType } from '../../src/schema.ts';
+import { loadDeck, loadTemplate, withStyle, type LoadedDeck, type LoadedTemplate } from '../../src/loader.ts';
+import { typeAssetId, typeStyleAssetId, type CardData, type GameDef, type GameType } from '../../src/schema.ts';
 import type { CfCardElement } from '../../src/element.ts';
 import type { RenderMode } from '../../src/units.ts';
 import { compileType, GENERATED_MARK, type DesignLike } from '../server/game-compile.ts';
@@ -83,27 +83,35 @@ export async function compileInBrowser(
   return { template, warnings: compiled.warnings, dropped: compiled.dropped };
 }
 
-/** The derived template and deck of a saved type (null when it is not built yet / has no cards). */
-export async function loadTypeAssets(lib: StudioLibrary, gameId: string, typeId: string): Promise<{ template: LoadedTemplate | null; deck: LoadedDeck | null }> {
+/**
+ * The derived template of a saved type in a style and its deck in that style (art paths with
+ * `{style}` resolve to the style's art). Template null: no look built in the style yet; deck
+ * null: no cards yet. Without `style`, the deck's default style.
+ */
+export async function loadTypeAssets(lib: StudioLibrary, gameId: string, typeId: string, style?: string): Promise<{ template: LoadedTemplate | null; deck: LoadedDeck | null }> {
   const id = typeAssetId(gameId, typeId);
   let template: LoadedTemplate | null = null;
   let deck: LoadedDeck | null = null;
   try {
-    if (lib.library.has(`templates/${id}/template.yaml`)) template = await loadTemplate(lib.library, id);
-  } catch {
-    template = null;
-  }
-  try {
-    if (lib.library.has(`decks/${id}/deck.yaml`)) deck = await loadDeck(lib.library, id);
+    if (lib.library.has(`decks/${id}/deck.yaml`)) {
+      deck = await loadDeck(lib.library, id);
+      if (style !== undefined && deck.styles.some((s) => s.id === style)) deck = withStyle(lib.library, deck, style);
+    }
   } catch {
     deck = null;
+  }
+  const tid = style !== undefined ? typeStyleAssetId(gameId, typeId, style) : (deck?.template ?? null);
+  try {
+    if (tid && lib.library.has(`templates/${tid}/template.yaml`)) template = await loadTemplate(lib.library, tid);
+  } catch {
+    template = null;
   }
   return { template, deck };
 }
 
-/** The first card of a saved type, rendered (or a placeholder saying why there is none). */
-export async function typePreview(lib: StudioLibrary, gameId: string, typeId: string): Promise<HTMLElement> {
-  const { template, deck } = await loadTypeAssets(lib, gameId, typeId);
+/** The first card of a saved type in a style, rendered (or a placeholder saying why there is none). */
+export async function typePreview(lib: StudioLibrary, gameId: string, typeId: string, style?: string): Promise<HTMLElement> {
+  const { template, deck } = await loadTypeAssets(lib, gameId, typeId, style);
   if (!template) return cardPlaceholder('Brak wyglądu');
   if (!deck?.cards.length) return cardPlaceholder('Brak kart');
   return cardElement(template, deck.cards[0]!, 'trim', deck.resolveAsset);

@@ -5,7 +5,8 @@
  * Wygląd (`.../look`: steps 2, 4 and 5, plus links to the design generator).
  *
  * 1. pick the kind (karty, żetony, plansza, inne; display only) and name the element,
- * 2. pick a design (thumbnails of every design),
+ * 2. pick a design (thumbnails of every design) for the style shown (the style switcher; each
+ *    style of the game has its own design, the fields and their slots are shared),
  * 3. tap a slot on the design's debug preview to give it a field: label, kind, required or
  *    optional, whether the element grows with its text,
  * 4. give each colour zone of the design a fixed colour (the design's) or a game variable
@@ -17,7 +18,7 @@
  * Every card of a type has the same elements: an optional field only hides its element.
  */
 import { parse } from 'yaml';
-import { parseGame, typeAssetId, type GameDef, type GameType } from '../../src/schema.ts';
+import { parseGame, typeAssetId, typeStyleAssetId, type GameDef, type GameType } from '../../src/schema.ts';
 import type { CfCardElement } from '../../src/element.ts';
 import { checkTypeAgainstDesign, type DesignSlot } from '../server/game-compile.ts';
 import { api, ApiError, type DesignInfo, type GameView } from './api.ts';
@@ -34,7 +35,9 @@ import {
   labelFromName,
   newSlotField,
   normalizeField,
+  rawGame,
   retargetType,
+  setTypeDesign,
   setZoneColor,
   slotRect,
   valueColor,
@@ -45,6 +48,7 @@ import {
   type RawVariable,
 } from './game-model.ts';
 import { cardData, cardElement, cardPlaceholder, compileInBrowser, designCard, loadDesign, type Design } from './game-render.ts';
+import { missingDesign, shownStyle, styleSwitcher } from './game-style.ts';
 import { cardsHash } from './job-target.ts';
 import { loadStudioLibrary } from './library.ts';
 import { breadcrumbs, elementHead } from './nav.ts';
@@ -64,7 +68,7 @@ export async function typeWizardView(gameId: string, typeId: string | null, ctx:
   if (!view.game) {
     return h('main', { class: 'page' }, crumbs, h('h1', {}, 'Gra ma błędy'), h('p', {}, 'Popraw game.yaml (Ustawienia gry, Zaawansowane), potem wróć do kreatora.'), h('pre', { class: 'error' }, view.problems.join('\n')));
   }
-  const raw = (parse(view.text) ?? {}) as RawGame;
+  const raw = rawGame(parse(view.text));
   raw.types ??= [];
   const existing = typeId === null ? undefined : raw.types.find((t) => t.id === typeId);
   if (typeId !== null && !existing) return h('main', { class: 'page' }, crumbs, h('p', { class: 'error' }, `Gra nie ma elementu „${typeId}”.`));
@@ -85,7 +89,11 @@ function wizard(
 ): HTMLElement {
   const game = view.game as GameDef;
   const variables: Record<string, RawVariable> = (raw.variables ?? {}) as Record<string, RawVariable>;
-  const t: RawType = existing ? structuredClone(existing) : { id: '', name: '', kind: 'cards', fields: [], ...(preset && designs.some((d) => d.id === preset) ? { design: preset } : {}) };
+  /** The style whose design the wizard picks (the style switcher's). */
+  const style = shownStyle(gameId, game.styles);
+  const t: RawType = existing
+    ? structuredClone(existing)
+    : { id: '', name: '', kind: 'cards', fields: [], ...(preset && designs.some((d) => d.id === preset) ? { designs: { [style.id]: preset } } : {}) };
   const isNew = existing === null;
   const origIds = new Map<RawField, string>(t.fields.map((f) => [f, f.id]));
   /** Field ids the user typed (they no longer follow the label). */
@@ -104,7 +112,14 @@ function wizard(
     }
     return p;
   };
-  const info = () => designs.find((d) => d.id === t.design);
+  /** The design of the shown style. */
+  const designOf = () => t.designs?.[style.id];
+  /**
+   * The design whose slots the fields map to: the shown style's; on the tab Pola, when the
+   * shown style has none yet, the first style's that has one (slots are shared by every style).
+   */
+  const layoutDesign = () => designOf() ?? (part === 'fields' ? Object.keys(game.styles).map((s) => t.designs?.[s]).find((d) => d !== undefined) : undefined);
+  const info = () => designs.find((d) => d.id === layoutDesign());
   let selectedSlot: string | null = null;
   let sample: Record<string, unknown> = {};
 
@@ -209,7 +224,7 @@ function wizard(
       ...designs.map((d) => {
         const b = h('button', { type: 'button', class: 'design-pick', title: d.id });
         b.setAttribute('role', 'radio');
-        b.setAttribute('aria-checked', String(d.id === t.design));
+        b.setAttribute('aria-checked', String(d.id === designOf()));
         b.dataset.design = d.id;
         const holder = h('div', { class: 'thumb-card' }, cardPlaceholder('…'));
         b.append(holder, h('span', { class: 'design-name' }, d.name ?? d.id));
@@ -224,12 +239,15 @@ function wizard(
   };
 
   const pickDesign = async (id: string) => {
-    if (id === t.design) return;
+    if (id === designOf()) return;
     const d = designs.find((x) => x.id === id)!;
-    const lost = retargetType(t, d.slots, [...d.zones.map((z) => z.name), ...Object.keys(d.vars)]);
-    t.design = id;
+    // With designs in other styles the slots stay (those styles use them): the preview lists what the new design lacks.
+    const shared = Object.keys(t.designs ?? {}).some((s) => s !== style.id);
+    const lost = shared ? [] : retargetType(t, d.slots, [...d.zones.map((z) => z.name), ...Object.keys(d.vars)]);
+    setTypeDesign(t, style.id, id);
     selectedSlot = null;
     for (const b of designGrid.querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.design === id));
+    missingBox.replaceChildren();
     if (lost.length) ctx.status(`Nowy wygląd nie ma miejsc dla pól: ${lost.join(', ')}. Przypisz je ponownie albo usuń.`, 'info');
     await renderLayout();
   };
@@ -573,7 +591,7 @@ function wizard(
     if (!d) {
       layoutSection.replaceChildren(
         h('h2', {}, 'Pola w miejscach na karcie'),
-        h('p', { class: 'muted' }, 'Najpierw wybierz wygląd.', ...(existing ? [' ', h('a', { href: elementHash(gameId, existing.id, 'look') }, 'Wybierz wygląd')] : [])),
+        h('p', { class: 'muted' }, `Najpierw wybierz wygląd${Object.keys(game.styles).length > 1 ? ` (styl „${style.label}”)` : ''}.`, ...(existing ? [' ', h('a', { href: elementHash(gameId, existing.id, 'look') }, 'Wybierz wygląd')] : [])),
       );
       schedulePreview();
       return;
@@ -658,7 +676,11 @@ function wizard(
   void renderDesigns();
   void renderLayout();
 
-  const assetNote = existing ? h('p', { class: 'muted small' }, `Karty: decks/${typeAssetId(gameId, existing.id)}/deck.yaml · zbudowany szablon: templates/${typeAssetId(gameId, existing.id)}/`) : null;
+  const assetNote = existing
+    ? h('p', { class: 'muted small' }, `Karty (wspólne dla stylów): decks/${typeAssetId(gameId, existing.id)}/deck.yaml · zbudowany szablon stylu „${style.label}”: templates/${typeStyleAssetId(gameId, existing.id, style.id)}/`)
+    : null;
+  // On the tab Wygląd: the element has no design in the shown style yet (pick one below, or make one).
+  const missingBox = h('div', {}, existing && !designOf() ? missingDesign(gameId, existing.id, style, { pick: false }) : null);
   const nameRow = h('div', { class: 'row' }, h('label', {}, 'Nazwa elementu ', nameInput), h('label', {}, 'Id ', idInput));
   const kindRow = h('div', { class: 'field-row' }, h('span', { class: 'label' }, 'Rodzaj: '), kindGroup);
   // The design generator: the assistant on „Wygląd kart”, preset for a photo or a description.
@@ -688,7 +710,8 @@ function wizard(
   let steps: (HTMLElement | null)[];
   if (part === 'look') {
     steps = [
-      h('p', { class: 'lead' }, 'Wygląd elementu: ramka, miejsca na treść i strefy koloru. Po zmianie wyglądu pola zostają w miejscach o tych samych nazwach.'),
+      h('p', { class: 'lead' }, `Wygląd elementu w stylu „${style.label}”: ramka, miejsca na treść i strefy koloru. Po zmianie wyglądu pola zostają w miejscach o tych samych nazwach. Inny styl: przełącznik wyżej.`),
+      missingBox,
       h('section', { class: 'wizard-step' }, h('h2', {}, 'Wybór wyglądu'), generator, designGrid),
       h('section', { class: 'wizard-step' }, zonesBox),
       preview,
@@ -707,13 +730,14 @@ function wizard(
     steps = [
       h('p', { class: 'lead' }, `Gra ${game.name}. Element to np. karty jednego rodzaju, żetony albo plansza: każda jego karta ma te same pola w tych samych miejscach.`),
       h('section', { class: 'wizard-step' }, h('h2', {}, '1. Rodzaj i nazwa'), kindRow, nameRow),
-      h('section', { class: 'wizard-step' }, h('h2', {}, '2. Wygląd'), generator, designGrid),
+      h('section', { class: 'wizard-step' }, h('h2', {}, Object.keys(game.styles).length > 1 ? `2. Wygląd (styl „${style.label}”)` : '2. Wygląd'), generator, designGrid),
       layoutSection,
       preview,
       actions,
     ];
   }
-  const head = existing && part ? elementHead({ id: gameId, name: game.name }, { id: existing.id, name: existing.name, kind: existing.kind }, part) : [crumbs, h('h1', {}, 'Nowy element')];
+  const switcher = styleSwitcher(gameId, view, ctx);
+  const head = existing && part ? elementHead({ id: gameId, name: game.name }, { id: existing.id, name: existing.name, kind: existing.kind }, part, switcher) : [crumbs, h('div', { class: 'page-title' }, h('h1', {}, 'Nowy element'), switcher)];
   return h(
     'main',
     { class: `page wizard${part ? ` wizard-${part}` : ''}` },

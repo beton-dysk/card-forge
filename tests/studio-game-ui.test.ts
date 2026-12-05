@@ -1,6 +1,7 @@
 /**
- * Pure parts of the studio's game workspace UI (studio/ui/game-model.ts, job-target.ts,
- * routes.ts, deck-doc.ts moveCard, game-render.ts compileInBrowser). No DOM, no server.
+ * Pure parts of the studio's game workspace UI (studio/ui/game-model.ts with the game's
+ * styles, job-target.ts, routes.ts, deck-doc.ts moveCard, game-render.ts compileInBrowser).
+ * No DOM, no server.
  */
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
@@ -10,8 +11,10 @@ import { designSlots } from '../studio/server/game-compile.ts';
 import { cardIds, moveCard, parseDeck } from '../studio/ui/deck-doc.ts';
 import { elementHash, elementKindLabel, gameHash, newElementHash, parseHash, routeHash, type Route } from '../studio/ui/routes.ts';
 import {
+  addStyle,
   asciiId,
   defaultKind,
+  deleteStyle,
   ensureChoiceField,
   fieldIdFor,
   fieldsWithoutSlot,
@@ -20,11 +23,17 @@ import {
   newSlotField,
   normalizeField,
   parsePastedRows,
+  pickStyle,
+  rawGame,
+  renameStyle,
   retargetType,
+  setTypeDesign,
   setZoneColor,
   slotRect,
+  styleList,
   uniqueId,
   valuesFromList,
+  type RawGame,
   type RawType,
   type RawVariable,
 } from '../studio/ui/game-model.ts';
@@ -103,7 +112,7 @@ describe('game model', () => {
     const type: RawType = {
       id: 't',
       name: 'T',
-      design: 'a',
+      designs: { podstawowy: 'a' },
       fields: [
         { id: 'nazwa', label: 'Nazwa', kind: 'text', slot: 'title' },
         { id: 'efekt', label: 'Efekt', kind: 'richtext', slot: 'body' },
@@ -134,6 +143,70 @@ describe('game model', () => {
     expect(r.left).toBeCloseTo((3 / 69) * 100, 1);
     expect(r.width).toBeCloseTo((63 / 69) * 100, 1);
     expect(r.top).toBeCloseTo((3 / 94) * 100, 1);
+  });
+});
+
+describe('game styles', () => {
+  const game = (): RawGame =>
+    rawGame(
+      parse(`# gra
+name: Kebab Wars
+types:
+  - id: kebab
+    name: Kebab
+    design: ramka   # wygląd
+    fields: [{ id: nazwa, label: Nazwa, kind: text, slot: title }]
+  - id: zeton
+    name: Żeton
+    fields: [{ id: liczba, label: Liczba, kind: number }]
+`),
+    );
+
+  it('reads an old game.yaml in the current format: the default style has the design', () => {
+    const raw = game();
+    expect(Object.keys(raw)).toEqual(['name', 'styles', 'types']);
+    expect(styleList(raw)).toEqual([{ id: 'podstawowy', label: 'Podstawowy' }]);
+    expect(raw.types![0]).toEqual({ id: 'kebab', name: 'Kebab', designs: { podstawowy: 'ramka' }, fields: [{ id: 'nazwa', label: 'Nazwa', kind: 'text', slot: 'title' }] });
+    expect(Object.keys(raw.types![0]!)).toEqual(['id', 'name', 'designs', 'fields']);
+    expect(raw.types![1]!.designs).toBeUndefined();
+  });
+
+  it('adds a style, optionally starting from the designs of another', () => {
+    const raw = game();
+    expect(addStyle(raw, 'Anime', 'podstawowy')).toBe('anime');
+    expect(raw.styles).toEqual({ podstawowy: { label: 'Podstawowy' }, anime: { label: 'Anime' } });
+    expect(raw.types![0]!.designs).toEqual({ podstawowy: 'ramka', anime: 'ramka' });
+    expect(addStyle(raw, 'Anime')).toBe('anime-2');
+    expect(raw.types![0]!.designs).toEqual({ podstawowy: 'ramka', anime: 'ramka' });
+    expect(() => addStyle(raw, '  ')).toThrow(/nazwę stylu/);
+    // Its result is a valid game.
+    expect(parseGame(raw).ok).toBe(true);
+  });
+
+  it('renames a style (the id stays) and deletes one, never the last', () => {
+    const raw = game();
+    addStyle(raw, 'NeoTokyo', 'podstawowy');
+    renameStyle(raw, 'neotokyo', 'Neo Tokyo');
+    expect(styleList(raw)).toEqual([
+      { id: 'podstawowy', label: 'Podstawowy' },
+      { id: 'neotokyo', label: 'Neo Tokyo' },
+    ]);
+    deleteStyle(raw, 'podstawowy');
+    expect(styleList(raw)).toEqual([{ id: 'neotokyo', label: 'Neo Tokyo' }]);
+    expect(raw.types![0]!.designs).toEqual({ neotokyo: 'ramka' });
+    expect(() => deleteStyle(raw, 'neotokyo')).toThrow(/co najmniej jeden styl/);
+    expect(() => deleteStyle(raw, 'brak')).toThrow(/nie ma stylu/);
+  });
+
+  it('sets a type design per style and picks the remembered style while it exists', () => {
+    const type: RawType = { id: 't', name: 'T', fields: [] };
+    setTypeDesign(type, 'anime', 'a');
+    expect(type.designs).toEqual({ anime: 'a' });
+    setTypeDesign(type, 'anime', null);
+    expect(type.designs).toBeUndefined();
+    expect(pickStyle(['podstawowy', 'anime'], 'anime')).toBe('anime');
+    expect(pickStyle(['podstawowy', 'anime'], 'usuniety')).toBe('podstawowy');
+    expect(pickStyle(['podstawowy'], null)).toBe('podstawowy');
   });
 });
 
@@ -199,6 +272,8 @@ describe('studio routes', () => {
     expect(parseHash('#/?design=ramka')).toEqual({ route: { view: 'home', design: 'ramka' } });
     expect(parseHash('#/designs?generate=photo')).toEqual({ route: { view: 'designs', generate: 'photo' } });
     expect(parseHash('#/designs?generate=x')).toEqual({ route: { view: 'designs' } });
+    expect(parseHash('#/designs?generate=description&style=Neo%20Tokyo')).toEqual({ route: { view: 'designs', generate: 'description', style: 'Neo Tokyo' } });
+    expect(parseHash('#/designs?style=Anime')).toEqual({ route: { view: 'designs' } });
     expect(parseHash('#/game/bb')).toEqual({ route: { view: 'game', game: 'bb', tab: 'elements' } });
     expect(parseHash('#/game/bb/')).toEqual({ route: { view: 'game', game: 'bb', tab: 'elements' } });
     expect(parseHash('#/game/bb/gallery')).toEqual({ route: { view: 'game', game: 'bb', tab: 'gallery' } });
@@ -230,6 +305,7 @@ describe('studio routes', () => {
       { view: 'home', design: 'a b' },
       { view: 'designs' },
       { view: 'designs', generate: 'description' },
+      { view: 'designs', generate: 'description', style: 'Neo Tokyo' },
       { view: 'game', game: 'g', tab: 'elements' },
       { view: 'game', game: 'g', tab: 'gallery' },
       { view: 'new-element', game: 'g' },

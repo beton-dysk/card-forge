@@ -3,7 +3,8 @@
  *
  * - thumbnails of the cards (tap to select; add, duplicate, delete, move up/down),
  * - a form generated from the type's fields; every keystroke updates the live <cf-card>
- *   preview (a longer name widens its plate), and the card saves itself shortly after,
+ *   preview in the style shown (a longer name widens its plate), and the card saves itself
+ *   shortly after (card data is shared by every style),
  * - „Tabela”: rows = cards, columns = fields, inline editing, pasting many rows from a
  *   spreadsheet,
  * - the assistant panel works on this type's cards („dodaj 3 karty wyposażenia”).
@@ -11,7 +12,7 @@
  * Cards go through the games API (studio/server/games.ts), which checks values against the
  * type; reordering edits deck.yaml through the file API (comments survive).
  */
-import { typeAssetId, type GameDef, type GameType } from '../../src/schema.ts';
+import { typeAssetId, typeStyleAssetId, type GameDef, type GameType } from '../../src/schema.ts';
 import type { RenderMode } from '../../src/units.ts';
 import { checkTypeCard, sampleTypeCard } from '../server/game-compile.ts';
 import { api, ApiError, type CardsView, type CardView } from './api.ts';
@@ -21,6 +22,7 @@ import { cardIds, moveCard, parseDeck } from './deck-doc.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
 import { cardData, cardElement, cardPlaceholder, loadTypeAssets } from './game-render.ts';
 import { kindLabel, parsePastedRows } from './game-model.ts';
+import { missingDesign, shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
 import { breadcrumbs, elementHead } from './nav.ts';
 import { elementHash, gameHash } from './routes.ts';
@@ -46,25 +48,38 @@ export async function cardsView(gameId: string, typeId: string, ctx: ViewContext
   const type = game.types.find((t) => t.id === typeId);
   if (!type) return h('main', { class: 'page' }, crumbs(typeId), h('p', { class: 'error' }, `Gra nie ma elementu „${typeId}”.`));
   const status = gameView.types.find((t) => t.id === typeId);
-  if (!type.design || (status && status.problems.length && !lib.library.has(`templates/${typeAssetId(gameId, typeId)}/template.yaml`))) {
+  const hasLook = Object.keys(type.designs).length > 0;
+  const built = Object.keys(type.designs).some((s) => lib.library.has(`templates/${typeStyleAssetId(gameId, typeId, s)}/template.yaml`));
+  if (!hasLook || (status && status.problems.length && !built)) {
     return h(
       'main',
       { class: 'page' },
-      ...elementHead({ id: gameId, name: game.name }, type, 'data'),
+      ...elementHead({ id: gameId, name: game.name }, type, 'data', styleSwitcher(gameId, gameView, ctx)),
       h('p', {}, 'Ten element nie ma jeszcze gotowego wyglądu. Wybierz wygląd i przypisz pola do miejsc na karcie, potem dodawaj karty.'),
       status?.problems.length ? h('ul', { class: 'error' }, ...status.problems.map((p) => h('li', {}, p))) : null,
-      h('p', {}, h('a', { class: 'button primary', href: elementHash(gameId, typeId, type.design ? 'fields' : 'look') }, type.design ? 'Popraw pola' : 'Wybierz wygląd')),
+      h('p', {}, h('a', { class: 'button primary', href: elementHash(gameId, typeId, hasLook ? 'fields' : 'look') }, hasLook ? 'Popraw pola' : 'Wybierz wygląd')),
     );
   }
   const view = await api.cards(gameId, typeId);
-  return editor(gameId, game, type, view, lib, ctx);
+  return editor(gameId, game, type, view, lib, ctx, styleSwitcher(gameId, gameView, ctx));
 }
 
-async function editor(gameId: string, game: GameDef, type: GameType, initial: CardsView, lib: Awaited<ReturnType<typeof loadStudioLibrary>>, ctx: ViewContext): Promise<HTMLElement> {
+async function editor(
+  gameId: string,
+  game: GameDef,
+  type: GameType,
+  initial: CardsView,
+  lib: Awaited<ReturnType<typeof loadStudioLibrary>>,
+  ctx: ViewContext,
+  switcher: HTMLElement | null,
+): Promise<HTMLElement> {
   const assetId = typeAssetId(gameId, type.id);
   const deckDir = `decks/${assetId}`;
   const key = `${gameId}/${type.id}`;
-  let { template, deck } = await loadTypeAssets(lib, gameId, type.id);
+  // The preview shows the style picked in the switcher; the cards are the same in every style.
+  const style = shownStyle(gameId, game.styles);
+  const inStyle = type.designs[style.id] !== undefined;
+  let { template, deck } = await loadTypeAssets(lib, gameId, type.id, style.id);
   let cards: CardView[] = initial.cards;
   let choices = initial.choices;
   let index = Math.max(0, cards.findIndex((c) => c.id === selected.get(key)));
@@ -211,7 +226,7 @@ async function editor(gameId: string, game: GameDef, type: GameType, initial: Ca
       local = { ...(current()?.values ?? {}) };
       if (!hadDeck && cards.length) {
         // The first card created the deck: load it (art paths resolve against it).
-        ({ template, deck } = await loadTypeAssets(await loadStudioLibrary(), gameId, type.id));
+        ({ template, deck } = await loadTypeAssets(await loadStudioLibrary(), gameId, type.id, style.id));
       }
       if (message) ctx.status(message, 'ok');
       renderAll();
@@ -401,7 +416,7 @@ async function editor(gameId: string, game: GameDef, type: GameType, initial: Ca
       if (view) {
         const hadDeck = deck !== null;
         apply(view);
-        if (!hadDeck) ({ template, deck } = await loadTypeAssets(await loadStudioLibrary(), gameId, type.id));
+        if (!hadDeck) ({ template, deck } = await loadTypeAssets(await loadStudioLibrary(), gameId, type.id, style.id));
         renderAll();
       }
       if (!problems.length) paste.value = '';
@@ -470,7 +485,7 @@ async function editor(gameId: string, game: GameDef, type: GameType, initial: Ca
     renderForm();
     main.replaceChildren(
       h('section', { class: 'form-pane' }, formBox, h('p', {}, saveState)),
-      h('section', { class: 'preview-pane' }, h('div', { class: 'controls' }, modeToggle), h('div', { class: 'preview' }, preview ?? cardPlaceholder('Brak wyglądu')), report),
+      h('section', { class: 'preview-pane' }, h('div', { class: 'controls' }, modeToggle), h('div', { class: 'preview' }, preview ?? (inStyle ? cardPlaceholder('Brak wyglądu') : missingDesign(gameId, type.id, style))), report),
     );
     showPreview();
   };
@@ -479,7 +494,7 @@ async function editor(gameId: string, game: GameDef, type: GameType, initial: Ca
   local = { ...(current()?.values ?? {}) };
   renderAll();
 
-  const [crumbNav, title, tabNav] = elementHead({ id: gameId, name: game.name }, type, 'data');
+  const [crumbNav, title, tabNav] = elementHead({ id: gameId, name: game.name }, type, 'data', switcher);
   return h(
     'main',
     { class: 'page cards-page' },
@@ -502,7 +517,7 @@ async function editor(gameId: string, game: GameDef, type: GameType, initial: Ca
         game: gameId,
         type: type.id,
         deck: assetId,
-        template: assetId,
+        template: initial.templates[style.id] ?? initial.template,
         card: current()?.id,
         currentCard: () => current()?.id,
         refresh: ctx.rerender,

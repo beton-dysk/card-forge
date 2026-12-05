@@ -1,12 +1,13 @@
 /**
  * Pure helpers of the game workspace UI (no DOM, unit-tested in tests/studio-game-ui.test.ts):
- * the raw game.yaml object the views edit, field kinds and their Polish labels, slot geometry
- * of the type wizard's clickable preview, and pasting rows from a spreadsheet.
+ * the raw game.yaml object the views edit, its styles, field kinds and their Polish labels,
+ * slot geometry of the type wizard's clickable preview, and pasting rows from a spreadsheet.
  *
- * The views edit the game as written (`parse(game.yaml)`), not the validated GameDef, so a
- * save does not write every default (`required: false`, `colorBy: {}`) back into the file.
+ * The views edit the game as written (`parse(game.yaml)`, brought to the current format by
+ * `rawGame`), not the validated GameDef, so a save does not write every default
+ * (`required: false`, `colorBy: {}`) back into the file.
  */
-import type { GameFieldKind } from '../../src/schema.ts';
+import { DEFAULT_STYLE, migrateGameRaw, type GameFieldKind } from '../../src/schema.ts';
 import type { DesignSlot } from '../server/game-compile.ts';
 
 /** A value of a game variable as written: a colour shorthand or an object. */
@@ -37,16 +38,23 @@ export interface RawType {
   /** Element kind: cards (default), tokens, board, other. */
   kind?: string;
   description?: string;
-  design?: string;
+  /** Style -> design (template id). */
+  designs?: Record<string, string>;
   fields: RawField[];
   colorBy?: Record<string, string>;
   back?: string;
+}
+
+export interface RawStyle {
+  label?: string;
 }
 
 export interface RawGame {
   name: string;
   description?: string;
   private?: boolean;
+  /** Looks of the whole game; the first is the default. */
+  styles?: Record<string, RawStyle>;
   variables?: Record<string, RawVariable>;
   types?: RawType[];
   [key: string]: unknown;
@@ -190,7 +198,77 @@ export function retargetType(type: RawType, slots: readonly Pick<DesignSlot, 'sl
 
 /** Fields that would block saving with a design: a non-choice field must have a slot. */
 export function fieldsWithoutSlot(type: RawType): RawField[] {
-  return type.design === undefined ? [] : type.fields.filter((f) => f.slot === undefined && f.kind !== 'choice');
+  return !Object.keys(type.designs ?? {}).length ? [] : type.fields.filter((f) => f.slot === undefined && f.kind !== 'choice');
+}
+
+/* ------------------------------------------------------------------ styles */
+
+/** game.yaml as written (`parse(text)`) in the current format: styles, `designs` per type. */
+export function rawGame(parsed: unknown): RawGame {
+  return (migrateGameRaw(parsed ?? {}).raw ?? {}) as RawGame;
+}
+
+/** The game's styles in order (the first is the default), with their labels. */
+export function styleList(raw: Pick<RawGame, 'styles'>): { id: string; label: string }[] {
+  const styles = raw.styles && Object.keys(raw.styles).length ? raw.styles : { [DEFAULT_STYLE.id]: { label: DEFAULT_STYLE.label } };
+  return Object.entries(styles).map(([id, s]) => ({ id, label: s?.label?.trim() ? s.label : id }));
+}
+
+/** The style to show: the remembered one while the game still has it, else the default. */
+export function pickStyle(styles: readonly string[], remembered: string | null | undefined): string {
+  return remembered && styles.includes(remembered) ? remembered : (styles[0] ?? DEFAULT_STYLE.id);
+}
+
+/**
+ * Adds a style named `label` (its id follows the label and never changes: it names the derived
+ * templates and `{style}` art folders). `copyFrom`: the designs of that style become the new
+ * style's starting point. Returns the new id.
+ */
+export function addStyle(raw: RawGame, label: string, copyFrom?: string | null): string {
+  const name = label.trim();
+  if (!name) throw new Error('Podaj nazwę stylu.');
+  const styles = Object.fromEntries(styleList(raw).map((s) => [s.id, { ...(raw.styles?.[s.id] ?? {}), label: s.label }]));
+  const id = uniqueId(asciiId(name, 'styl', 30), Object.keys(styles));
+  styles[id] = { label: name };
+  raw.styles = styles;
+  if (copyFrom) {
+    for (const t of raw.types ?? []) {
+      const design = t.designs?.[copyFrom];
+      if (design !== undefined) t.designs = { ...(t.designs ?? {}), [id]: design };
+    }
+  }
+  return id;
+}
+
+/** Renames a style (its label; the id stays). */
+export function renameStyle(raw: RawGame, id: string, label: string): void {
+  const name = label.trim();
+  if (!name) throw new Error('Podaj nazwę stylu.');
+  if (!raw.styles?.[id]) throw new Error(`Gra nie ma stylu „${id}”.`);
+  raw.styles[id] = { ...raw.styles[id], label: name };
+}
+
+/** Deletes a style and the elements' designs in it; the last style cannot be deleted. */
+export function deleteStyle(raw: RawGame, id: string): void {
+  const styles = styleList(raw);
+  if (!styles.some((s) => s.id === id)) throw new Error(`Gra nie ma stylu „${id}”.`);
+  if (styles.length <= 1) throw new Error('Gra musi mieć co najmniej jeden styl; tego nie można usunąć.');
+  raw.styles = Object.fromEntries(styles.filter((s) => s.id !== id).map((s) => [s.id, { ...(raw.styles?.[s.id] ?? {}), label: s.label }]));
+  for (const t of raw.types ?? []) {
+    if (!t.designs || !Object.hasOwn(t.designs, id)) continue;
+    const { [id]: _gone, ...rest } = t.designs;
+    if (Object.keys(rest).length) t.designs = rest;
+    else delete t.designs;
+  }
+}
+
+/** Sets (or, with null, removes) the design of a type in a style. */
+export function setTypeDesign(type: RawType, style: string, design: string | null): void {
+  const designs = { ...(type.designs ?? {}) };
+  if (design === null) delete designs[style];
+  else designs[style] = design;
+  if (Object.keys(designs).length) type.designs = designs;
+  else delete type.designs;
 }
 
 /** Starting colours for values named after a colour („Żółty” -> #e6b800); grey otherwise. */

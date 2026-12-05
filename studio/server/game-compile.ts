@@ -6,15 +6,15 @@
  *   (layers that show a card field) and its colour zones and vars;
  * - checkTypeAgainstDesign: a type's fields map to existing slots of the right kind, its
  *   colorBy names a zone or var of the design;
- * - compileType: the derived template `templates/<game>-<type>/template.yaml`, the design's
- *   layers with the field names rebound to the type's fields;
+ * - compileType: the derived template `templates/<game>-<type>-<style>/template.yaml` of one
+ *   style, the style's design layers with the field names rebound to the type's fields;
  * - checkTypeCard: a card's values against the type's fields (Polish messages).
  *
  * Assets of the design are referenced, not copied: image sources, zone masks, local fonts and
  * the reference picture become `/templates/<design>/...` (library-root paths), so new artwork in
  * the design shows on every card at once. Only the design's own icons are copied into
- * `templates/<game>-<type>/icons/`, because the engine loads template icons from the template's
- * directory.
+ * `templates/<game>-<type>-<style>/icons/`, because the engine loads template icons from the
+ * template's directory.
  */
 import type { LoadedTemplate } from '../../src/loader.ts';
 import {
@@ -30,7 +30,7 @@ import {
 } from '../../src/schema.ts';
 
 /** Bumped when compiled output changes, so every derived template is rebuilt once. */
-export const COMPILER_VERSION = 1;
+export const COMPILER_VERSION = 2;
 
 /** First line of every derived template; marks it as generated (never offered as a design). */
 export const GENERATED_MARK = '# card-forge: generated card type';
@@ -223,7 +223,7 @@ export interface CompiledType {
  * The derived template of a card type. The caller checks the type first
  * (checkTypeAgainstDesign); a slot that does not exist is ignored here.
  */
-export function compileType(gameId: string, game: GameDef, type: GameType, design: DesignLike): CompiledType {
+export function compileType(gameId: string, game: GameDef, type: GameType, design: DesignLike, style?: { id: string; label: string }): CompiledType {
   const loaded = design.loaded;
   const raw = structuredClone(design.raw);
   const rawLayers = (Array.isArray(raw.layers) ? raw.layers : []) as RawLayer[];
@@ -436,8 +436,8 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
   }
 
   const template: Record<string, unknown> = {
-    name: `${game.name}: ${type.name}`,
-    description: `Typ karty „${type.name}” gry „${game.name}” (games/${gameId}/game.yaml) na wyglądzie „${design.id}”.`,
+    name: `${game.name}: ${type.name}${style ? ` (${style.label})` : ''}`,
+    description: `Typ karty „${type.name}” gry „${game.name}” (games/${gameId}/game.yaml)${style ? ` w stylu „${style.label}”` : ''} na wyglądzie „${design.id}”.`,
   };
   for (const key of ['size', 'bleed', 'safe', 'radius', 'fonts', 'styles']) if (raw[key] !== undefined) template[key] = raw[key];
   if (Object.keys(vars).length) template.vars = vars;

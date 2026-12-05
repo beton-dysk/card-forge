@@ -4,7 +4,7 @@
  * | Hash | View |
  * |---|---|
  * | `#/` (`?design=<id>`: „Użyj w grze” of a new design) | home: Gry, Wygląd kart, Zaawansowane |
- * | `#/designs` (`?generate=photo\|description`) | Wygląd kart (designs); `generate` opens the design generator |
+ * | `#/designs` (`?generate=photo\|description`, `&style=<label>`) | Wygląd kart (designs); `generate` opens the design generator (`style`: its name goes into the prompt) |
  * | `#/game/<g>` | game: its elements |
  * | `#/game/<g>/gallery` | game: every card of every element |
  * | `#/game/<g>/export` | game: PNG, TTS, PDF |
@@ -28,7 +28,7 @@ export type Generate = 'photo' | 'description';
 
 export type Route =
   | { view: 'home'; design?: string }
-  | { view: 'designs'; generate?: Generate }
+  | { view: 'designs'; generate?: Generate; style?: string }
   | { view: 'game'; game: string; tab: GameTab }
   | { view: 'new-element'; game: string; design?: string }
   | { view: 'element'; game: string; element: string; tab: ElementTab }
@@ -68,7 +68,8 @@ export function parseHash(hash: string): { route: Route; redirect?: string } {
     }
     if (head === 'designs') {
       const generate = params.get('generate');
-      return { view: 'designs', ...(generate === 'photo' || generate === 'description' ? { generate } : {}) };
+      const style = params.get('style')?.trim();
+      return { view: 'designs', ...(generate === 'photo' || generate === 'description' ? { generate } : {}), ...(generate && style ? { style } : {}) };
     }
     if (head === 'decks') return { view: 'decks' };
     if (head === 'deck' && a) return { view: 'deck', deck: a };
@@ -86,7 +87,7 @@ export function routeHash(route: Route): string {
     case 'home':
       return route.design ? `#/?design=${enc(route.design)}` : '#/';
     case 'designs':
-      return route.generate ? `#/designs?generate=${route.generate}` : '#/designs';
+      return route.generate ? `#/designs?generate=${route.generate}${route.style ? `&style=${enc(route.style)}` : ''}` : '#/designs';
     case 'game':
       return gameHash(route.game, route.tab);
     case 'new-element':

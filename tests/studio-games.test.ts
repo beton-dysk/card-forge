@@ -1,8 +1,9 @@
 /**
  * Games and card types (studio/server/games.ts, game-compile.ts, games-api.ts, stage
  * game-setup): the game.yaml schema, compiling a type into a derived template the engine
- * loads, cards per type, field rename migration, API guards, publishing and the game-setup
- * intent on the fake provider. No network, no cost.
+ * loads (one per style), game styles and the migration of old game.yaml files, cards per
+ * type, field rename migration, API guards, publishing and the game-setup intent on the fake
+ * provider. No network, no cost.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,7 +14,7 @@ import { createStudioApp } from '../studio/server/app.ts';
 import { signSession } from '../studio/server/auth.ts';
 import { loadConfig, type StudioConfig } from '../studio/server/config.ts';
 import { checkTypeCard, compileType, designSlots, GENERATED_MARK } from '../studio/server/game-compile.ts';
-import { fieldChanges, Games, gameYaml, migrateDeck } from '../studio/server/games.ts';
+import { derivedOf, fieldChanges, Games, gameYaml, migrateDeck } from '../studio/server/games.ts';
 import type { JobInfo, Plan } from '../studio/server/pipeline/assistant.ts';
 import { pipelinePlugin } from '../studio/server/pipeline/plugin.ts';
 import { fakeRoute, parseRouterAnswer } from '../studio/server/pipeline/router.ts';
@@ -21,8 +22,9 @@ import { fakeGameSetup } from '../studio/server/pipeline/stages/game-setup.ts';
 import { studioLibrary } from '../studio/server/publish.ts';
 import { Workspace } from '../studio/server/workspace.ts';
 import { parseDeck } from '../studio/ui/deck-doc.ts';
-import { loadDeckWithTemplate, loadTemplate } from '../src/loader.ts';
-import { parseGame, type GameDef } from '../src/schema.ts';
+import { addStyle, deleteStyle, rawGame, renameStyle } from '../studio/ui/game-model.ts';
+import { loadDeck, loadDeckWithTemplate, loadTemplate } from '../src/loader.ts';
+import { migrateGameRaw, parseGame, type GameDef } from '../src/schema.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -49,6 +51,9 @@ reference: { src: reference.svg, opacity: 0.5 }
 `;
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#999"/></svg>';
+
+/** The same slots in another look (a second style). */
+const ANIME = DESIGN.replace('name: Test design', 'name: Anime design').replace('vars: { paper: "#efe9dd" }', 'vars: { paper: "#ffe0f0" }');
 
 const GAME = {
   name: 'Bomb Busters',
@@ -160,6 +165,42 @@ describe('game.yaml schema', () => {
   });
 });
 
+describe('game styles in game.yaml', () => {
+  it('parses styles; the old `design` belongs to the default style', () => {
+    const game = (parseGame(GAME) as { game: GameDef }).game;
+    expect(game.styles).toEqual({ podstawowy: { label: 'Podstawowy' } });
+    expect(game.types[0]!.designs).toEqual({ podstawowy: 'bb' });
+    expect('design' in game.types[0]!).toBe(false);
+    const { design: _d, ...kabel } = GAME.types[0]!;
+    const styled = parseGame({ ...GAME, styles: { klasyczny: {}, anime: { label: 'Anime' } }, types: [{ ...kabel, designs: { anime: 'bb' } }] });
+    expect(styled.ok && styled.game.styles).toEqual({ klasyczny: { label: 'klasyczny' }, anime: { label: 'Anime' } });
+    // An old `design` next to `styles` belongs to the first style.
+    const both = parseGame({ ...GAME, styles: { klasyczny: {}, anime: {} }, types: [{ ...GAME.types[0], designs: { anime: 'bb2' } }] });
+    expect(both.ok && both.game.types[0]!.designs).toEqual({ klasyczny: 'bb', anime: 'bb2' });
+  });
+
+  it('reports style problems in Polish', () => {
+    const problems = (raw: unknown) => {
+      const r = parseGame(raw);
+      return r.ok ? [] : r.problems;
+    };
+    const { design: _d, ...kabel } = GAME.types[0]!;
+    expect(problems({ ...GAME, types: [{ ...kabel, designs: { inny: 'bb' } }] })).toEqual(['types.0.designs.inny: gra nie ma stylu „inny” (style: podstawowy)']);
+    expect(problems({ ...GAME, styles: {} }).join()).toMatch(/co najmniej jednego stylu/);
+    expect(problems({ ...GAME, styles: { Zly: {} } }).join()).toMatch(/^styles.Zly: /);
+    // A type with a design in any style needs a slot for every field that is not a colour choice.
+    expect(problems({ name: 'X', types: [{ id: 'a', name: 'A', designs: { podstawowy: 'bb' }, fields: [{ id: 't', label: 'T', kind: 'text' }] }] }).join()).toMatch(/nie ma miejsca na karcie/);
+  });
+
+  it('migrateGameRaw writes the old format in the new one, keys in place', () => {
+    const { raw, changed } = migrateGameRaw({ name: 'X', private: true, variables: {}, types: [{ id: 'a', name: 'A', design: 'bb', fields: [] }, { id: 'b', name: 'B', fields: [] }] });
+    expect(changed).toBe(true);
+    expect(raw).toEqual({ name: 'X', private: true, styles: { podstawowy: { label: 'Podstawowy' } }, variables: {}, types: [{ id: 'a', name: 'A', designs: { podstawowy: 'bb' }, fields: [] }, { id: 'b', name: 'B', fields: [] }] });
+    expect(Object.keys(raw as object)).toEqual(['name', 'private', 'styles', 'variables', 'types']);
+    expect(migrateGameRaw(raw).changed).toBe(false);
+  });
+});
+
 /* ------------------------------------------------------------------ compile */
 
 describe('compiling a card type', () => {
@@ -177,7 +218,8 @@ describe('compiling a card type', () => {
       ['wyposazenie', true, 1],
     ]);
 
-    const text = yamlOf('templates/bomb-busters-kabel/template.yaml');
+    // GAME is in the old format (`design` per type): it compiles into the default style.
+    const text = yamlOf('templates/bomb-busters-kabel-podstawowy/template.yaml');
     expect(text.startsWith(GENERATED_MARK)).toBe(true);
     expect(text).toMatch(/Nie edytuj tego pliku/);
     const kabel = parse(text) as Record<string, any>;
@@ -192,11 +234,11 @@ describe('compiling a card type', () => {
     // The plate behind the number grows with it; the slots Kabel has no field for are left out, with the cost plate.
     expect(byId.plate.follow).toEqual({ layer: 'title', edges: ['left', 'right'] });
     expect(Object.keys(byId)).toEqual(['frame', 'plate', 'title']);
-    expect(result.view.types[0]!.dropped).toEqual(['value', 'rules', 'cost-bg', 'cost']);
+    expect(result.view.types[0]!.styles[0]!.dropped).toEqual(['value', 'rules', 'cost-bg', 'cost']);
     // Icons are copied (the engine loads template icons from the template's directory).
-    expect(existsSync(join(ws.root, 'templates/bomb-busters-kabel/icons/gear.svg'))).toBe(true);
+    expect(existsSync(join(ws.root, 'templates/bomb-busters-kabel-podstawowy/icons/gear.svg'))).toBe(true);
 
-    const wyp = parse(yamlOf('templates/bomb-busters-wyposazenie/template.yaml')) as Record<string, any>;
+    const wyp = parse(yamlOf('templates/bomb-busters-wyposazenie-podstawowy/template.yaml')) as Record<string, any>;
     const wl = Object.fromEntries((wyp.layers as Record<string, any>[]).map((l) => [l.id, l]));
     expect(wl.rules).toMatchObject({ field: 'efekt', when: 'efekt', grow: { axis: 'y' } });
     expect(wl.value).toMatchObject({ field: 'numer' });
@@ -205,11 +247,17 @@ describe('compiling a card type', () => {
     // The engine loads both, and the sample decks validate.
     const l = await lib();
     for (const id of ['bomb-busters-kabel', 'bomb-busters-wyposazenie']) {
-      const t = await loadTemplate(l, id);
+      const t = await loadTemplate(l, `${id}-podstawowy`);
       expect(t.layers.length).toBeGreaterThan(0);
       await expect(loadDeckWithTemplate(l, id)).resolves.toBeTruthy();
     }
-    expect(parse(yamlOf('decks/bomb-busters-kabel/deck.yaml'))).toMatchObject({ template: 'bomb-busters-kabel', cards: [{ id: 'kabel-1', numer: 1, kolor: 'niebieski' }] });
+    const deck = parse(yamlOf('decks/bomb-busters-kabel/deck.yaml'));
+    expect(deck).toMatchObject({
+      styles: { podstawowy: { template: 'bomb-busters-kabel-podstawowy', label: 'Podstawowy' } },
+      defaultStyle: 'podstawowy',
+      cards: [{ id: 'kabel-1', numer: 1, kolor: 'niebieski' }],
+    });
+    expect(deck.template).toBeUndefined();
   });
 
   it('rejects types that do not fit the design, with Polish messages', async () => {
@@ -231,11 +279,11 @@ describe('compiling a card type', () => {
   it('rebuilds a derived template when its design changes', async () => {
     const g = games();
     await g.create({ id: 'bomb-busters', game: GAME });
-    const before = yamlOf('templates/bomb-busters-kabel/template.yaml');
+    const before = yamlOf('templates/bomb-busters-kabel-podstawowy/template.yaml');
     writeFileSync(join(ws.root, 'templates/bb/template.yaml'), DESIGN.replace('size: 10, color: "#ffffff"', 'size: 11, color: "#ffffff"'));
     const view = await g.get('bomb-busters');
     expect(view.types[0]!.compiled).toBe(true);
-    const after = yamlOf('templates/bomb-busters-kabel/template.yaml');
+    const after = yamlOf('templates/bomb-busters-kabel-podstawowy/template.yaml');
     expect(after).not.toBe(before);
     expect(after).toMatch(/size: 11/);
     // Rebuilds are not undo steps.
@@ -250,6 +298,147 @@ describe('compiling a card type', () => {
     const out = compileType('g', game, game.types[1]!, { id: 'bb', raw, loaded: design });
     expect(out.dropped).toEqual(['cost-bg', 'cost']);
     expect(raw).toEqual(parse(DESIGN));
+  });
+});
+
+/* ------------------------------------------------------------------ styles */
+
+/** GAME with two styles: Kabel has a look in both, Wyposażenie only in the default one. */
+function styledGame(): Record<string, any> {
+  const g = structuredClone(GAME) as Record<string, any>;
+  g.private = false;
+  g.styles = { podstawowy: { label: 'Podstawowy' }, anime: { label: 'Anime' } };
+  delete g.types[0].design;
+  g.types[0].designs = { podstawowy: 'bb', anime: 'bb-anime' };
+  delete g.types[1].design;
+  g.types[1].designs = { podstawowy: 'bb' };
+  return g;
+}
+
+describe('game styles', () => {
+  beforeEach(() => writeDesign('bb-anime', ANIME));
+
+  it('compiles one derived template per type and style; the deck names them in its styles block', async () => {
+    const result = await games().create({ id: 'gra', game: styledGame() });
+    expect(result.view.problems).toEqual([]);
+    const [kabel, wyp] = result.view.types;
+    expect(kabel!.styles.map((s) => [s.style, s.label, s.design, s.template, s.compiled])).toEqual([
+      ['podstawowy', 'Podstawowy', 'bb', 'gra-kabel-podstawowy', true],
+      ['anime', 'Anime', 'bb-anime', 'gra-kabel-anime', true],
+    ]);
+    expect(wyp!.styles.map((s) => [s.style, s.design, s.compiled])).toEqual([
+      ['podstawowy', 'bb', true],
+      ['anime', null, false],
+    ]);
+    // A missing look in one style is not a problem: the element simply has no look there yet.
+    expect([kabel!.compiled, wyp!.compiled, wyp!.problems]).toEqual([true, true, []]);
+    expect(existsSync(join(ws.root, 'templates/gra-wyposazenie-anime/template.yaml'))).toBe(false);
+
+    const anime = yamlOf('templates/gra-kabel-anime/template.yaml');
+    expect(derivedOf(anime)).toEqual({ game: 'gra', type: 'kabel', style: 'anime' });
+    const def = parse(anime) as Record<string, any>;
+    expect(def.name).toBe('Bomb Busters: Kabel (Anime)');
+    expect(def.vars.paper).toBe('#ffe0f0');
+    expect(def.layers[0].src).toBe('/templates/bb-anime/frame.svg');
+    expect(parse(yamlOf('templates/gra-kabel-podstawowy/template.yaml')).vars.paper).toBe('#efe9dd');
+
+    expect(parse(yamlOf('decks/gra-kabel/deck.yaml'))).toMatchObject({
+      styles: { podstawowy: { template: 'gra-kabel-podstawowy', label: 'Podstawowy' }, anime: { template: 'gra-kabel-anime', label: 'Anime' } },
+      defaultStyle: 'podstawowy',
+    });
+    expect(Object.keys(parse(yamlOf('decks/gra-wyposazenie/deck.yaml')).styles)).toEqual(['podstawowy']);
+    // The engine validates every style; each style opens with its own template.
+    const l = await lib();
+    await expect(loadDeckWithTemplate(l, 'gra-kabel')).resolves.toBeTruthy();
+    expect((await loadDeck(l, 'gra-kabel', { style: 'anime' })).template).toBe('gra-kabel-anime');
+
+    // The card view and export links name every style.
+    const cards = await games().cards('gra', 'kabel');
+    expect(cards.templates).toEqual({ podstawowy: 'gra-kabel-podstawowy', anime: 'gra-kabel-anime' });
+    expect(cards.deckProblems).toEqual([]);
+    expect((await games().exportLinks('gra', 'kabel')).styles).toEqual([
+      { id: 'podstawowy', label: 'Podstawowy', template: 'gra-kabel-podstawowy' },
+      { id: 'anime', label: 'Anime', template: 'gra-kabel-anime' },
+    ]);
+  });
+
+  it('a design change in one style rebuilds only that style', async () => {
+    const g = games();
+    await g.create({ id: 'gra', game: styledGame() });
+    const basic = yamlOf('templates/gra-kabel-podstawowy/template.yaml');
+    writeFileSync(join(ws.root, 'templates/bb-anime/template.yaml'), ANIME.replace('size: 10, color: "#ffffff"', 'size: 12, color: "#ffffff"'));
+    await g.refreshAfter('templates/bb-anime/template.yaml');
+    expect(yamlOf('templates/gra-kabel-anime/template.yaml')).toMatch(/size: 12/);
+    expect(yamlOf('templates/gra-kabel-podstawowy/template.yaml')).toBe(basic);
+  });
+
+  it('new, renamed and deleted styles follow in templates and decks', async () => {
+    const g = games();
+    await g.create({ id: 'gra', game: GAME });
+    const save = async (change: (raw: ReturnType<typeof rawGame>) => void) => {
+      const raw = rawGame(parse(yamlOf('games/gra/game.yaml')));
+      change(raw);
+      return g.update('gra', { game: raw });
+    };
+    // A new style starting from the designs of the default one.
+    await save((raw) => void addStyle(raw, 'Anime', 'podstawowy'));
+    expect(existsSync(join(ws.root, 'templates/gra-kabel-anime/template.yaml'))).toBe(true);
+    expect(parse(yamlOf('decks/gra-kabel/deck.yaml')).styles.anime).toEqual({ template: 'gra-kabel-anime', label: 'Anime' });
+    // Its own design for one element.
+    await save((raw) => void (raw.types![0]!.designs!.anime = 'bb-anime'));
+    expect(yamlOf('templates/gra-kabel-anime/template.yaml')).toMatch(/\/templates\/bb-anime\/frame\.svg/);
+
+    // A rename changes the label (the id stays: it names the templates and {style} folders).
+    await save((raw) => renameStyle(raw, 'anime', 'Anime 2'));
+    expect(parse(yamlOf('decks/gra-kabel/deck.yaml')).styles.anime.label).toBe('Anime 2');
+    expect(parse(yamlOf('templates/gra-kabel-anime/template.yaml')).name).toBe('Bomb Busters: Kabel (Anime 2)');
+
+    // Deleting the default style: its templates go, the other style becomes the default.
+    const result = await save((raw) => deleteStyle(raw, 'podstawowy'));
+    expect(result.view.types.map((t) => t.styles.map((s) => s.style))).toEqual([['anime'], ['anime']]);
+    expect(existsSync(join(ws.root, 'templates/gra-kabel-podstawowy/template.yaml'))).toBe(false);
+    expect(existsSync(join(ws.root, 'templates/gra-wyposazenie-podstawowy/template.yaml'))).toBe(false);
+    const deck = parse(yamlOf('decks/gra-kabel/deck.yaml'));
+    expect([Object.keys(deck.styles), deck.defaultStyle]).toEqual([['anime'], 'anime']);
+    // The cards stay (shared by every style).
+    expect(deck.cards).toEqual([{ id: 'kabel-1', numer: 1, kolor: 'niebieski' }]);
+    const text = yamlOf('games/gra/game.yaml');
+    expect(text).toMatch(/^styles:\n {2}anime:\n {4}label: Anime 2$/m);
+    expect(text).not.toMatch(/^\s+design:/m);
+  });
+
+  it('an old game.yaml loads, compiles into the default style and is migrated on save', async () => {
+    const old = { ...GAME, types: [GAME.types[1]] };
+    mkdirSync(join(ws.root, 'games/stara'), { recursive: true });
+    writeFileSync(join(ws.root, 'games/stara/game.yaml'), `# Stara gra\n${stringify(old)}`.replace('name: Bomb Busters', 'name: Bomb Busters # tytuł'));
+    // What the studio wrote before styles: one derived template, a deck that names it.
+    mkdirSync(join(ws.root, 'templates/stara-wyposazenie'), { recursive: true });
+    writeFileSync(
+      join(ws.root, 'templates/stara-wyposazenie/template.yaml'),
+      `${GENERATED_MARK}\n# Zbudowany z games/stara/game.yaml (typ „wyposazenie”) i wyglądu templates/bb/.\n# source: x\nlayers: []\n`,
+    );
+    mkdirSync(join(ws.root, 'decks/stara-wyposazenie'), { recursive: true });
+    writeFileSync(join(ws.root, 'decks/stara-wyposazenie/deck.yaml'), 'name: Stara\ntemplate: stara-wyposazenie\nlang: pl\ncards:\n  # moja karta\n  - id: noz\n    nazwa: Nóż\n    numer: 2\n');
+
+    const g = games();
+    const view = await g.get('stara');
+    expect(view.problems).toEqual([]);
+    expect(view.types[0]).toMatchObject({ designs: { podstawowy: 'bb' }, compiled: true });
+    expect(existsSync(join(ws.root, 'templates/stara-wyposazenie/template.yaml'))).toBe(false);
+    expect(existsSync(join(ws.root, 'templates/stara-wyposazenie-podstawowy/template.yaml'))).toBe(true);
+    expect(yamlOf('decks/stara-wyposazenie/deck.yaml')).toBe(
+      'name: Stara\nstyles:\n  podstawowy:\n    template: stara-wyposazenie-podstawowy\n    label: Podstawowy\ndefaultStyle: podstawowy\nlang: pl\ncards:\n  # moja karta\n  - id: noz\n    nazwa: Nóż\n    numer: 2\n',
+    );
+    await expect(loadDeckWithTemplate(await lib(), 'stara-wyposazenie')).resolves.toBeTruthy();
+    // Reading does not rewrite game.yaml; saving does, keeping its comments.
+    expect(yamlOf('games/stara/game.yaml')).toMatch(/^ {4}design: bb$/m);
+    await g.update('stara', { text: yamlOf('games/stara/game.yaml') });
+    const text = yamlOf('games/stara/game.yaml');
+    expect(text).toContain('# Stara gra');
+    expect(text).toContain('name: Bomb Busters # tytuł');
+    expect(text).toMatch(/^styles:\n {2}podstawowy:\n {4}label: Podstawowy\nvariables:/m);
+    expect(text).toMatch(/^ {4}name: Wyposażenie\n {4}designs:\n {6}podstawowy: bb\n {4}fields:/m);
+    expect(text).not.toMatch(/^\s+design:/m);
   });
 });
 
@@ -386,7 +575,7 @@ describe('games API', () => {
     expect(((await res.json()) as { renamed: unknown }).renamed).toEqual({ wyposazenie: { efekt: 'opis', nazwa: 'tytul' } });
     const deck = parse(yamlOf('decks/bomb-busters-wyposazenie/deck.yaml')) as { cards: Record<string, unknown>[] };
     expect(deck.cards[1]).toEqual({ id: 'nozyce', tytul: 'Nożyce', numer: 3, opis: 'Przetnij kabel.' });
-    expect(parse(yamlOf('templates/bomb-busters-wyposazenie/template.yaml')).layers.find((l: { id: string }) => l.id === 'rules').field).toBe('opis');
+    expect(parse(yamlOf('templates/bomb-busters-wyposazenie-podstawowy/template.yaml')).layers.find((l: { id: string }) => l.id === 'rules').field).toBe('opis');
 
     // Removing a field with values is refused until confirmed; then the values are kept in _removed.yaml.
     const removed = structuredClone(renamed);
@@ -416,15 +605,16 @@ describe('games API', () => {
     const del = await send('DELETE', '/studio/api/games/bomb-busters');
     expect(del.status).toBe(200);
     expect(existsSync(join(ws.root, 'games/bomb-busters/game.yaml'))).toBe(false);
-    expect(existsSync(join(ws.root, 'templates/bomb-busters-kabel/template.yaml'))).toBe(false);
+    expect(existsSync(join(ws.root, 'templates/bomb-busters-kabel-podstawowy/template.yaml'))).toBe(false);
     expect(existsSync(join(ws.root, 'decks/bomb-busters-kabel/deck.yaml'))).toBe(false);
     // Undo brings the game back; its templates are rebuilt.
     for (let i = 0; i < 3; i++) expect((await send('POST', '/studio/api/undo')).status).toBe(200);
     expect(existsSync(join(ws.root, 'games/bomb-busters/game.yaml'))).toBe(true);
-    expect(existsSync(join(ws.root, 'templates/bomb-busters-kabel/template.yaml'))).toBe(true);
+    expect(existsSync(join(ws.root, 'templates/bomb-busters-kabel-podstawowy/template.yaml'))).toBe(true);
   });
 
-  it('publishes a game with its decks and designs; refuses a private game', async () => {
+  it('publishes a game with its decks and designs, in every style; refuses a private game', async () => {
+    writeDesign('bb-anime', ANIME);
     await send('POST', '/studio/api/games', { id: 'bomb-busters', game: GAME });
     const refused = await send('POST', '/studio/api/games/bomb-busters/publish');
     expect(refused.status).toBe(409);
@@ -436,11 +626,20 @@ describe('games API', () => {
     expect(res.status).toBe(200);
     const out = (await res.json()) as { decks: string[]; templates: string[]; files: string[] };
     expect(out.decks).toEqual(['wlasna-kabel', 'wlasna-wyposazenie']);
-    expect(out.templates).toEqual(['bb', 'wlasna-kabel', 'wlasna-wyposazenie']);
+    expect(out.templates).toEqual(['bb', 'wlasna-kabel-podstawowy', 'wlasna-wyposazenie-podstawowy']);
     expect(out.files).toContain('games/wlasna/game.yaml');
     expect(out.files).toContain('templates/bb/frame.svg');
     expect(out.files.some((f) => /reference/.test(f))).toBe(false);
     expect(readFileSync(join(dir, 'published/templates/bb/template.yaml'), 'utf8')).not.toMatch(/^reference:/m);
+
+    // Every style is published: both looks, each style's derived template, a deck with the styles block.
+    await send('POST', '/studio/api/games', { id: 'style', game: { ...styledGame(), name: 'Gra w stylach' } });
+    const styled = (await (await send('POST', '/studio/api/games/style/publish')).json()) as { decks: string[]; templates: string[] };
+    expect(styled.templates).toEqual(['bb', 'bb-anime', 'style-kabel-anime', 'style-kabel-podstawowy', 'style-wyposazenie-podstawowy']);
+    expect(parse(readFileSync(join(dir, 'published/decks/style-kabel/deck.yaml'), 'utf8')).styles).toEqual({
+      podstawowy: { template: 'style-kabel-podstawowy', label: 'Podstawowy' },
+      anime: { template: 'style-kabel-anime', label: 'Anime' },
+    });
 
     // A traced design stays private.
     writeFileSync(join(ws.root, 'templates/bb/template.yaml'), DESIGN.replace('src: frame.svg', 'src: reference.svg'));
@@ -510,8 +709,8 @@ describe('assistant in games (fake provider)', () => {
     expect(job.status).toBe('done');
     expect(job.result!.files[0]).toMatchObject({ path: 'decks/bomb-busters-wyposazenie/deck.yaml', action: 'create' });
     expect((await post(`/studio/api/assistant/jobs/${job.id}/accept`)).status).toBe(200);
-    const deck = parse(yamlOf('decks/bomb-busters-wyposazenie/deck.yaml')) as { template: string; cards: Record<string, unknown>[] };
-    expect(deck.template).toBe('bomb-busters-wyposazenie');
+    const deck = parse(yamlOf('decks/bomb-busters-wyposazenie/deck.yaml')) as { styles: Record<string, { template: string }>; cards: Record<string, unknown>[] };
+    expect(deck.styles).toEqual({ podstawowy: { template: 'bomb-busters-wyposazenie-podstawowy', label: 'Podstawowy' } });
     expect(deck.cards).toHaveLength(2);
     expect(deck.cards[0]).toMatchObject({ nazwa: 'Nazwa 1', numer: 1 });
     await expect(loadDeckWithTemplate(await lib(), 'bomb-busters-wyposazenie')).resolves.toBeTruthy();

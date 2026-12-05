@@ -13,8 +13,9 @@ import { api, ApiError, type GameView } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { presetAssistant } from './assistant-panel.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
-import { asciiId, uniqueId, valueColor, valueLabel, valuesFromList, type RawGame, type RawValue, type RawVariable } from './game-model.ts';
+import { asciiId, rawGame, uniqueId, valueColor, valueLabel, valuesFromList, type RawGame, type RawValue, type RawVariable } from './game-model.ts';
 import { cardPlaceholder, typePreview } from './game-render.ts';
+import { missingDesign, shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
 import { gameHead } from './nav.ts';
 import { elementHash, elementKindLabel, newElementHash } from './routes.ts';
@@ -39,7 +40,7 @@ export type GameViewTab = 'elements' | 'settings';
 
 export async function gameView(gameId: string, ctx: ViewContext, tab: GameViewTab = 'elements'): Promise<HTMLElement> {
   const [view, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
-  const raw = (parse(view.text) ?? {}) as RawGame;
+  const raw = view.game ? rawGame(parse(view.text)) : ((parse(view.text) ?? {}) as RawGame);
   if (!view.game) {
     return h(
       'main',
@@ -209,10 +210,13 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
 
   /* ------------------------------------------------------------ elements */
 
+  const style = shownStyle(gameId, game.styles);
   const typeList = h('ul', { class: 'type-list' });
   for (const status of view.types) {
-    const holder = h('div', { class: 'thumb-card' }, cardPlaceholder('…'));
-    void typePreview(lib, gameId, status.id).then((el) => holder.replaceChildren(el));
+    const design = status.designs[style.id] ?? null;
+    const hasLook = Object.keys(status.designs).length > 0;
+    const holder = h('div', { class: 'thumb-card' }, design ? cardPlaceholder('…') : missingDesign(gameId, status.id, style));
+    if (design) void typePreview(lib, gameId, status.id, style.id).then((el) => holder.replaceChildren(el));
     const remove = button('Usuń element', async () => {
       if (dirty()) return ctx.status('Najpierw zapisz zmiany gry.', 'error');
       if (!confirm(`Usunąć element „${status.name}”? Jego karty zostają w decks/${status.deck}/ (Zaawansowane → Talie).`)) return;
@@ -228,20 +232,20 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
     const li = h(
       'li',
       { class: 'type-card' },
-      h('a', { href: elementHash(gameId, status.id, status.design ? 'data' : 'look'), class: 'type-thumb' }, holder),
+      design ? h('a', { href: elementHash(gameId, status.id, 'data'), class: 'type-thumb' }, holder) : h('div', { class: 'type-thumb' }, holder),
       h(
         'div',
         { class: 'type-info' },
         h('strong', { class: 'type-name' }, status.name, h('span', { class: 'badge kind' }, elementKindLabel(status.kind))),
-        h('span', { class: 'muted small' }, `${cardsLabel(status.cards)} · ${status.design ? `wygląd ${status.design}` : 'bez wyglądu'}`),
+        h('span', { class: 'muted small' }, `${cardsLabel(status.cards)} · ${design ? `wygląd ${design}` : hasLook ? `bez wyglądu w stylu „${style.label}”` : 'bez wyglądu'}`),
         status.problems.length ? h('ul', { class: 'error small' }, ...status.problems.map((p) => h('li', {}, p))) : null,
         status.warnings.length ? h('ul', { class: 'warn small' }, ...status.warnings.map((p) => h('li', {}, p))) : null,
         h(
           'div',
           { class: 'row' },
-          status.design ? h('a', { class: 'button primary', href: elementHash(gameId, status.id) }, 'Dane') : null,
-          status.design ? h('a', { class: 'button', href: elementHash(gameId, status.id, 'fields') }, 'Pola') : null,
-          h('a', { class: 'button', href: elementHash(gameId, status.id, 'look') }, status.design ? 'Wygląd' : 'Wybierz wygląd'),
+          hasLook ? h('a', { class: 'button primary', href: elementHash(gameId, status.id) }, 'Dane') : null,
+          hasLook ? h('a', { class: 'button', href: elementHash(gameId, status.id, 'fields') }, 'Pola') : null,
+          h('a', { class: 'button', href: elementHash(gameId, status.id, 'look') }, design ? 'Wygląd' : 'Wybierz wygląd'),
           remove,
         ),
       ),
@@ -258,7 +262,7 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
       ctx.status(`Gra „${game.name}” jest prywatna (cudza gra), więc nie jest publikowana. Eksport PNG/TTS/PDF działa bez publikowania.`, 'error');
       return;
     }
-    if (!confirm(`Opublikować grę „${game.name}”? Karty wszystkich elementów będą publiczne (dla innych aplikacji, np. boardgame-studio).`)) return;
+    if (!confirm(`Opublikować grę „${game.name}”? Karty wszystkich elementów, we wszystkich stylach, będą publiczne (dla innych aplikacji, np. boardgame-studio).`)) return;
     try {
       const r = await api.publishGame(gameId);
       ctx.status(`Opublikowano: ${r.decks.join(', ')} (${r.files.length} plików). Widoczne w opublikowanej bibliotece w ciągu 30 s.`, 'ok');
@@ -280,7 +284,7 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
 
   const totalCards = view.types.reduce((n, t) => n + t.cards, 0);
   touched();
-  const head = gameHead({ id: gameId, name: game.name, private: game.private }, tab);
+  const head = gameHead({ id: gameId, name: game.name, private: game.private }, tab, styleSwitcher(gameId, view, ctx));
   const content =
     tab === 'settings'
       ? [

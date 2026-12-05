@@ -9,6 +9,7 @@ import { assistantPanel } from './assistant.ts';
 import { presetAssistant } from './assistant-panel.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
 import { cardPlaceholder, designCard, loadDesign, typePreview } from './game-render.ts';
+import { currentStyle } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
 import { gameHash, newElementHash, type Generate } from './routes.ts';
 import type { ViewContext } from './view.ts';
@@ -17,6 +18,9 @@ const enc = encodeURIComponent;
 
 export const PHOTO_PROMPT = 'Zrób szablon (wygląd karty) ze zdjęcia karty w załączniku. Rozmiar karty: 63x88 mm.';
 export const DESCRIPTION_PROMPT = 'Zaprojektuj ramkę karty: ';
+
+/** The design generator's prompt for a description; with a game style, its name is in it. */
+export const descriptionPrompt = (style?: string): string => (style ? `Zaprojektuj ramkę karty w stylu „${style}”: ` : DESCRIPTION_PROMPT);
 
 type Lib = Awaited<ReturnType<typeof loadStudioLibrary>>;
 
@@ -87,11 +91,15 @@ export async function homeView(ctx: ViewContext, design?: string): Promise<HTMLE
   );
 }
 
-/** „Wygląd kart” alone (`#/designs`); `generate` opens the design generator (the assistant, preset). */
-export async function designsView(ctx: ViewContext, generate?: Generate): Promise<HTMLElement> {
+/**
+ * „Wygląd kart” alone (`#/designs`); `generate` opens the design generator (the assistant,
+ * preset), `style` (a game style's name) goes into its prompt.
+ */
+export async function designsView(ctx: ViewContext, generate?: Generate, style?: string): Promise<HTMLElement> {
   const [designs, lib] = await Promise.all([api.designs().catch((): DesignInfo[] => []), loadStudioLibrary()]);
   // After the view is on the page: the assistant panel must exist to take the request.
-  if (generate) setTimeout(() => (generate === 'photo' ? presetAssistant(PHOTO_PROMPT, { attach: true }) : presetAssistant(DESCRIPTION_PROMPT)), 0);
+  const photo = style ? `${PHOTO_PROMPT} Styl: „${style}”.` : PHOTO_PROMPT;
+  if (generate) setTimeout(() => (generate === 'photo' ? presetAssistant(photo, { attach: true }) : presetAssistant(descriptionPrompt(style))), 0);
   return h('main', { class: 'page with-assistant home' }, h('div', {}, designsSection(designs, lib, 'h1')), assistantPanel({ view: 'home', refresh: ctx.rerender }));
 }
 
@@ -130,8 +138,11 @@ function designsSection(designs: DesignInfo[], lib: Lib, heading: 'h1' | 'h2'): 
 function gameCard(g: GameSummary, lib: Lib): HTMLElement {
   const cards = g.types.reduce((n, t) => n + t.cards, 0);
   const holder = h('div', { class: 'thumb-card' }, cardPlaceholder(g.types.length ? '…' : 'Brak elementów'));
-  const first = g.types.find((t) => t.cards > 0 && t.design) ?? g.types.find((t) => t.design);
-  if (first) void typePreview(lib, g.id, first.id).then((el) => holder.replaceChildren(el));
+  // The preview card in the game's shown style (else the first style the element has a look in).
+  const style = currentStyle(g.id, g.styles);
+  const hasLook = (t: GameSummary['types'][number]) => Object.keys(t.designs).length > 0;
+  const first = g.types.find((t) => t.cards > 0 && t.designs[style]) ?? g.types.find((t) => t.cards > 0 && hasLook(t)) ?? g.types.find(hasLook);
+  if (first) void typePreview(lib, g.id, first.id, first.designs[style] ? style : Object.keys(g.styles).find((s) => first.designs[s])).then((el) => holder.replaceChildren(el));
   const li = h(
     'li',
     {},
