@@ -266,7 +266,7 @@ describe('a design with zones', () => {
     // The roles are the slots a type maps its fields to; the zone is what colorBy names.
     expect(designSlots(t).map((s) => s.slot)).toEqual(['title', 'cost', 'art', 'body']);
     expect(designZones(t).map((z) => z.name)).toEqual(['accent']);
-    expect(checkTypeAgainstDesign(type, design)).toEqual([]);
+    expect(checkTypeAgainstDesign(type, design, type.bindings.podstawowy!)).toEqual([]);
     const compiled = compileType('bomb-busters', parsed.game, type, design);
     expect(compiled.template.varsBy).toEqual({ kolor: { niebieski: { accent: '#1e5bb8' }, zolty: { accent: '#e6b800' }, czerwony: { accent: '#c62828' } } });
   });

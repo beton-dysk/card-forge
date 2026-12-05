@@ -10,6 +10,7 @@
 import {
   BASE_SET,
   DEFAULT_STYLE,
+  designRef,
   DRAFT_SET,
   EFFECT_PARAM_KINDS,
   expansionSet,
@@ -17,6 +18,7 @@ import {
   setExpansion,
   VARIABLE_FIELD_KINDS,
   VARIABLE_PARAM_KINDS,
+  writeDesignRef,
   type EffectParamKind,
   type GameFieldKind,
   type GameSet,
@@ -53,12 +55,15 @@ export interface RawType {
   /** The element's set: base (default, not written), expansion:<id> or draft. */
   set?: string;
   description?: string;
-  /** Style -> design (template id). */
-  designs?: Record<string, string>;
+  /** Style -> design: a template id, or {design, bind} with the slot bindings of that style. */
+  designs?: Record<string, RawDesignRef>;
   fields: RawField[];
   colorBy?: Record<string, string>;
   back?: string;
 }
+
+/** A design entry as written: a template id, or the template id with its slot bindings. */
+export type RawDesignRef = string | { design: string; bind?: Record<string, unknown> };
 
 export interface RawStyle {
   label?: string;
@@ -233,9 +238,51 @@ export function retargetType(type: RawType, slots: readonly Pick<DesignSlot, 'sl
   return lost;
 }
 
-/** Fields that would block saving with a design: a non-choice field must have a slot. */
+/** Fields the shown style does not show (no slot): they stay data of the cards. Colour choices are not listed. */
 export function fieldsWithoutSlot(type: RawType): RawField[] {
   return !Object.keys(type.designs ?? {}).length ? [] : type.fields.filter((f) => f.slot === undefined && f.kind !== 'choice');
+}
+
+/** The template id of a design entry (undefined: none). */
+export const designIdOf = (ref: unknown): string | undefined => designRef(ref).design;
+
+/**
+ * The wizard edits the bindings of one style as `slot` on the fields (the field a slot shows):
+ * this sets them from the style's simple bindings (`slot: field`); other bindings (one count,
+ * part of an amounts field, a field shown twice) stay in `bind` untouched.
+ */
+export function slotsFromBindings(type: RawType, style: string): void {
+  for (const f of type.fields) delete f.slot;
+  const bind = designRef(type.designs?.[style]).bind ?? {};
+  for (const [slot, b] of Object.entries(bind)) {
+    if (typeof b !== 'string') continue;
+    const f = type.fields.find((x) => x.id === b);
+    if (f && f.slot === undefined) f.slot = slot;
+  }
+}
+
+/**
+ * Writes the fields' `slot` into the bindings of `style` (the inverse of slotsFromBindings):
+ * slots the fields claim, plus the style's other bindings that still name a field and whose
+ * slot no field took. `keepSlots`: the fields keep `slot` (else it is removed).
+ */
+export function bindingsFromSlots(type: RawType, style: string, keepSlots = false): void {
+  const ref = designRef(type.designs?.[style]);
+  if (ref.design !== undefined) {
+    const claimed = new Map(type.fields.filter((f) => f.slot !== undefined).map((f) => [f.slot!, f.id]));
+    const bind: Record<string, unknown> = {};
+    for (const [slot, b] of Object.entries(ref.bind ?? {})) {
+      if (claimed.has(slot)) continue;
+      const fieldId = typeof b === 'string' ? b.split('.')[0] : b && typeof b === 'object' ? (b as { field?: unknown }).field : undefined;
+      const f = type.fields.find((x) => x.id === fieldId);
+      // A simple binding of a field without a slot now: the field was moved or freed in the wizard.
+      if (!f || (typeof b === 'string' && !b.includes('.') && f.slot === undefined)) continue;
+      bind[slot] = b;
+    }
+    for (const [slot, id] of claimed) bind[slot] = id;
+    type.designs = { ...(type.designs ?? {}), [style]: writeDesignRef(ref.design, bind) };
+  }
+  if (!keepSlots) for (const f of type.fields) delete f.slot;
 }
 
 /* ------------------------------------------------------------------ styles */
@@ -303,7 +350,8 @@ export function deleteStyle(raw: RawGame, id: string): void {
 export function setTypeDesign(type: RawType, style: string, design: string | null): void {
   const designs = { ...(type.designs ?? {}) };
   if (design === null) delete designs[style];
-  else designs[style] = design;
+  // A new design starts without bindings (the wizard binds its slots, the server proposes the rest).
+  else if (designIdOf(designs[style]) !== design) designs[style] = design;
   if (Object.keys(designs).length) type.designs = designs;
   else delete type.designs;
 }

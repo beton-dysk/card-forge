@@ -17,6 +17,7 @@
  * | DELETE /games/:game/types/:type/cards/:card | deletes a card |
  * | POST   /games/:game/types/:type/cards/:card/duplicate | copies a card |
  * | GET    /games/:game/types/:type/export | where to see and export the type's cards |
+ * | POST   /games/:game/types/:type/preview | {style?, bind?, values?} -> the type compiled in memory (nothing written): template, flattened card, bindings with boxes |
  * | GET    /games/:game/bundle?sets=base,expansion:x | the game bundle (`card-forge-game/1`; no `sets`: every set) |
  * | GET    /games/:game/schema?sets=… | the JSON Schema (draft 2020-12) of the game's bundle |
  * | POST   /games/import | {bundle, apply?, id?} -> checks a bundle and returns what it changes; `apply: true` writes it (one „Cofnij” undoes it) |
@@ -107,6 +108,11 @@ export function gameRoutes(api: Hono, games: Games): void {
   api.get('/games/:game/schema', async (c) => {
     const game = c.req.param('game');
     return file(c, await games.schema(game, c.req.query('sets')), `${game}.schema.json`);
+  });
+
+  api.post('/games/:game/types/:type/preview', cardBody, async (c) => {
+    const b = await body(c);
+    return json(c, await games.preview(c.req.param('game'), c.req.param('type'), { style: b.style, bind: b.bind, values: b.values }));
   });
 
   api.get('/games/:game/types/:type/export', async (c) => json(c, await games.exportLinks(c.req.param('game'), c.req.param('type'))));

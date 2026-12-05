@@ -16,7 +16,9 @@
 import { z } from 'zod';
 import {
   BASE_SET,
+  bindingField,
   cardSet,
+  designRef,
   DRAFT_SET,
   expansionSet,
   GameIdSchema,
@@ -24,6 +26,7 @@ import {
   GROWABLE_KINDS,
   isGameSet,
   migrateGameRaw,
+  parseBinding,
   parseGame,
   type GameDef,
   type GameEffectParam,
@@ -550,6 +553,30 @@ function fieldRaw(incoming: Record<string, unknown>, previous: Record<string, un
   return out;
 }
 
+/** A raw type without the bindings (`designs.<style>.bind`) of fields it does not have; the same object when none. */
+function withoutStaleBindings(t: Record<string, unknown>): Record<string, unknown> {
+  if (!isPlain(t.designs)) return t;
+  const ids = new Set((Array.isArray(t.fields) ? t.fields : []).map((f) => (isPlain(f) ? f.id : undefined)));
+  let changed = false;
+  const designs: Record<string, unknown> = {};
+  for (const [style, value] of Object.entries(t.designs)) {
+    const ref = designRef(value);
+    if (!isPlain(value) || !ref.bind) {
+      designs[style] = value;
+      continue;
+    }
+    const bind = Object.fromEntries(
+      Object.entries(ref.bind).filter(([, b]) => {
+        const r = parseBinding(b);
+        return 'problem' in r || ids.has(bindingField(r.binding).field);
+      }),
+    );
+    if (Object.keys(bind).length !== Object.keys(ref.bind).length) changed = true;
+    designs[style] = { ...value, bind };
+  }
+  return changed ? { ...t, designs } : t;
+}
+
 /** The data part of a game.yaml type, to compare with a bundle element. */
 const elementData = (t: GameType) => ({ name: t.name, kind: t.kind, set: t.set, description: t.description, fields: t.fields.map(bundleField) });
 
@@ -652,6 +679,8 @@ export function planImport(id: string, bundle: IncomingBundle, target: ImportTar
       return { ...t, designs: Object.fromEntries(Object.entries(t.designs).filter(([s]) => styleIds.includes(s))) };
     });
   }
+  // Bindings of fields the bundle removed go with them (the slot is left out until rebound).
+  raw.types = (raw.types as Record<string, unknown>[]).map(withoutStaleBindings);
 
   const parsed = parseGame(raw);
   if (!parsed.ok) throw new BundleError('Gra z pakietu ma błędy.', parsed.problems.map((p) => p.replace(/^types\.(\d+)/, (m, i: string) => `${m} (${String((raw.types as Record<string, unknown>[])[Number(i)]?.id ?? '?')})`)));

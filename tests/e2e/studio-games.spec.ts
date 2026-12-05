@@ -226,9 +226,10 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
     id: 'kabel',
     name: 'Kabel',
     kind: 'cards',
-    designs: { podstawowy: 'bb-ramka' },
+    // The slots are bindings of the style (docs/studio.md, „Wiązania miejsc”).
+    designs: { podstawowy: { design: 'bb-ramka', bind: { title: 'numer' } } },
     fields: [
-      { id: 'numer', label: 'Numer', kind: 'number', slot: 'title', required: true, grow: 'x', range: [1, 12] },
+      { id: 'numer', label: 'Numer', kind: 'number', required: true, grow: 'x', range: [1, 12] },
       { id: 'kolor', label: 'Kolor', kind: 'choice', variable: 'kolor', required: true },
     ],
     colorBy: { band: 'kolor' },
@@ -269,10 +270,11 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/wyposazenie$/);
   expect((gameFile().types as { kind: string }[])[1]!.kind).toBe('tokens');
   expect((gameFile().types as { fields: unknown[] }[])[1]!.fields).toEqual([
-    { id: 'nazwa', label: 'Nazwa', kind: 'text', slot: 'title', required: true, grow: 'x' },
-    { id: 'numer', label: 'Numer', kind: 'number', slot: 'value', required: true },
-    { id: 'efekt', label: 'Efekt', kind: 'richtext', slot: 'rules' },
+    { id: 'nazwa', label: 'Nazwa', kind: 'text', required: true, grow: 'x' },
+    { id: 'numer', label: 'Numer', kind: 'number', required: true },
+    { id: 'efekt', label: 'Efekt', kind: 'richtext' },
   ]);
+  expect((gameFile().types as { designs: unknown }[])[1]!.designs).toEqual({ podstawowy: { design: 'bb-ramka', bind: { title: 'nazwa', value: 'numer', rules: 'efekt' } } });
 
   // A Wyposażenie card with a long name: the plate behind the name widens with it.
   await page.getByRole('button', { name: 'Nowa karta' }).click();

@@ -174,7 +174,8 @@ types:
     const raw = game();
     expect(Object.keys(raw)).toEqual(['name', 'styles', 'types']);
     expect(styleList(raw)).toEqual([{ id: 'podstawowy', label: 'Podstawowy' }]);
-    expect(raw.types![0]).toEqual({ id: 'kebab', name: 'Kebab', designs: { podstawowy: 'ramka' }, fields: [{ id: 'nazwa', label: 'Nazwa', kind: 'text', slot: 'title' }] });
+    // The legacy slot of a field is a binding of the style now.
+    expect(raw.types![0]).toEqual({ id: 'kebab', name: 'Kebab', designs: { podstawowy: { design: 'ramka', bind: { title: 'nazwa' } } }, fields: [{ id: 'nazwa', label: 'Nazwa', kind: 'text' }] });
     expect(Object.keys(raw.types![0]!)).toEqual(['id', 'name', 'designs', 'fields']);
     expect(raw.types![1]!.designs).toBeUndefined();
   });
@@ -183,9 +184,10 @@ types:
     const raw = game();
     expect(addStyle(raw, 'Anime', 'podstawowy')).toBe('anime');
     expect(raw.styles).toEqual({ podstawowy: { label: 'Podstawowy' }, anime: { label: 'Anime' } });
-    expect(raw.types![0]!.designs).toEqual({ podstawowy: 'ramka', anime: 'ramka' });
+    const ramka = { design: 'ramka', bind: { title: 'nazwa' } };
+    expect(raw.types![0]!.designs).toEqual({ podstawowy: ramka, anime: ramka });
     expect(addStyle(raw, 'Anime')).toBe('anime-2');
-    expect(raw.types![0]!.designs).toEqual({ podstawowy: 'ramka', anime: 'ramka' });
+    expect(raw.types![0]!.designs).toEqual({ podstawowy: ramka, anime: ramka });
     expect(() => addStyle(raw, '  ')).toThrow(/nazwę stylu/);
     // Its result is a valid game.
     expect(parseGame(raw).ok).toBe(true);
@@ -201,7 +203,7 @@ types:
     ]);
     deleteStyle(raw, 'podstawowy');
     expect(styleList(raw)).toEqual([{ id: 'neotokyo', label: 'Neo Tokyo' }]);
-    expect(raw.types![0]!.designs).toEqual({ neotokyo: 'ramka' });
+    expect(raw.types![0]!.designs).toEqual({ neotokyo: { design: 'ramka', bind: { title: 'nazwa' } } });
     expect(() => deleteStyle(raw, 'neotokyo')).toThrow(/co najmniej jeden styl/);
     expect(() => deleteStyle(raw, 'brak')).toThrow(/nie ma stylu/);
   });

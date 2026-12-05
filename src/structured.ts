@@ -11,6 +11,10 @@
  *
  * A count of 1 is the bare icon. An amount map without a `structured` entry still renders,
  * every key being its own icon name.
+ *
+ * Views (keys that are not card fields): `amounts` with `from` shows part of another field's
+ * amounts (`only` / `without` keys), `count` one count of it as a number (absent when 0).
+ * `data` fields are left as they are (no layer shows them).
  */
 import type { CardData, Layer, StructuredEffect, StructuredField, StructuredParam } from './schema.ts';
 import { EFFECT_PLACEHOLDER_RE, RESERVED_CARD_KEYS } from './schema.ts';
@@ -114,6 +118,7 @@ export function flattenCard(
   for (const [key, value] of Object.entries(card)) {
     if ((RESERVED_CARD_KEYS as readonly string[]).includes(key)) continue;
     const spec = structured[key];
+    if (spec?.kind === 'data' || spec?.kind === 'count' || (spec?.kind === 'amounts' && spec.from !== undefined)) continue;
     if (spec?.kind === 'effects' && Array.isArray(value)) {
       const r = effectsMarkup(spec, value);
       for (const t of r.unknown) warnings.push(`field ${key}: unknown effect type "${t}" (types: ${Object.keys(spec.types).join(', ') || 'none'})`);
@@ -124,5 +129,31 @@ export function flattenCard(
       set(key, inRow ? amountItems(value, icons) : amountMarkup(value, icons));
     }
   }
+  // Views of another field: part of its amounts, or one count (absent when 0).
+  for (const [key, spec] of Object.entries(structured)) {
+    if (spec.kind === 'count') {
+      const source = card[spec.from];
+      const n = isPlain(source) ? source[spec.key] : undefined;
+      set(key, typeof n === 'number' && n > 0 ? n : undefined);
+    } else if (spec.kind === 'amounts' && spec.from !== undefined) {
+      const part = pickAmounts(card[spec.from], spec.only, spec.without);
+      const inRow = layers.some((l) => l.type === 'row' && l.field === key);
+      set(key, part === undefined ? undefined : inRow ? amountItems(part, spec.icons) : amountMarkup(part, spec.icons));
+    }
+  }
   return { card: out ?? card, warnings };
+}
+
+/** Part of an amount map: `only` these keys, or every key `without` these; undefined when nothing is left. */
+export function pickAmounts(value: unknown, only?: readonly string[], without?: readonly string[]): Record<string, number> | undefined {
+  if (!isAmounts(value)) return undefined;
+  const out = Object.fromEntries(Object.entries(value).filter(([k, n]) => n > 0 && (only ? only.includes(k) : !(without ?? []).includes(k))));
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Card fields a `structured` block knows besides its own keys: the sources of its views. */
+export function structuredSources(structured: Readonly<Record<string, StructuredField>>): string[] {
+  const out = new Set<string>();
+  for (const spec of Object.values(structured)) if ((spec.kind === 'count' || spec.kind === 'amounts') && spec.from !== undefined) out.add(spec.from);
+  return [...out];
 }

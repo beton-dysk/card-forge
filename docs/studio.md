@@ -1068,10 +1068,12 @@ The studio separates the look of a card from the game it belongs to:
   types.
 - **Styl** (style): a look of the whole game (e.g. „Podstawowy”, „Anime”). The data (fields,
   cards) is shared; each type has one design per style. See [Style gry](#style-gry).
-- **Typ karty** (card type; **element** in the UI): one design per style plus a fixed set of fields,
-  each mapped to a slot of the design. Every card of a type has the same elements in the
-  same places; a field may be empty on a card (its element hides), but the layout never
-  changes otherwise. `kind` (`cards` by default, `tokens`, `board`, `other`; „Karty”,
+- **Typ karty** (card type; **element** in the UI): a fixed set of fields (the data columns
+  of its cards) plus one design per style. The design of each style **binds** its slots to
+  any subset of the fields ([Wiązania miejsc](#wiązania-miejsc)); a field no slot shows is
+  plain card data, a slot no field fills is left out. Every card of a type has the same
+  elements in the same places in one style; a field may be empty on a card (its element
+  hides), but the layout never changes otherwise. `kind` (`cards` by default, `tokens`, `board`, `other`; „Karty”,
   „Żetony”, „Plansza”, „Inne”) only changes how the studio lists the element; it does not
   change the compiled template.
 - **Karty**: edited per type (form, live preview, duplicate, table, assistant), stored in
@@ -1101,21 +1103,26 @@ types:
   - id: kabel
     name: Kabel
     kind: cards                # element kind: cards (default), tokens, board, other; display only
-    designs:                   # style -> template id (the design in that style)
-      podstawowy: bb-frame
-      anime: bb-anime
+    designs:                   # style -> the design in that style and its slot bindings
+      podstawowy:
+        design: bb-frame       # template id
+        bind: { title: numer } # slot -> field
+      anime:
+        design: bb-anime
+        bind: { header: numer }
     fields:
-      - { id: numer, label: Numer, kind: number, slot: title, required: true, range: [1, 12], grow: x }
+      - { id: numer, label: Numer, kind: number, required: true, range: [1, 12], grow: x }
       - { id: kolor, label: Kolor, kind: choice, variable: kolor, required: true }
     colorBy: { band: kolor }   # zone (mask file name) or var of the design -> variable
   - id: wyposazenie
     name: Wyposażenie
     set: expansion:zima        # base (default, not written), expansion:<id> or draft (the workshop)
-    designs: { podstawowy: bb-frame }   # no look in „Anime” yet
+    designs:                   # no look in „Anime” yet
+      podstawowy: { design: bb-frame, bind: { title: nazwa, value: numer, body: efekt } }
     fields:
-      - { id: nazwa, label: Nazwa, kind: text, slot: title, required: true, grow: x }
-      - { id: numer, label: Numer, kind: number, slot: value, required: true }
-      - { id: efekt, label: Efekt, kind: richtext, slot: body, grow: y }
+      - { id: nazwa, label: Nazwa, kind: text, required: true, grow: x }
+      - { id: numer, label: Numer, kind: number, required: true }
+      - { id: efekt, label: Efekt, kind: richtext, grow: y }
 ```
 
 | Key | Meaning |
@@ -1128,9 +1135,9 @@ types:
 | `expansions.<id>.label` | the game's expansions; ids are lowercase ASCII, the label is shown as „Dodatek: <label>” (default: the id). Omitted: no expansions |
 | `types[].set` | the type's set: `base` (default; the studio does not write it), `expansion:<id>` (an id of `expansions`) or `draft` (the workshop). Its cards follow it unless they have their own `set` |
 | `types[].id`, `name` | lowercase ASCII id (the deck is `<game>-<type>`, its templates `<game>-<type>-<style>`); a type id is permanent, its name can change |
-| `types[].designs` | `{<style>: <template id>}`: the type's design in each style; a style may be missing (the element has no look there yet); a type without any design is a draft (fields only) |
+| `types[].designs` | `{<style>: <template id> \| {design, bind}}`: the type's design in each style and its slot bindings (`bind: {<slot>: <binding>}`, see [Wiązania miejsc](#wiązania-miejsc)); a bare template id is a design without bindings yet (the studio proposes them on save); a style may be missing (the element has no look there yet); a type without any design is a draft (fields only) |
 | `types[].design` | old format: one design. Still read, as the design of the first style; saving writes it as `designs` (and adds `styles` when missing), keeping comments |
-| `types[].fields[]` | `id` (the card key), `label`, `kind`, `variable` (choice, amounts), `slot`, `required`, `grow`, `max`, `plate`, `range` (number), `help` (a hint in the form) |
+| `types[].fields[]` | `id` (the card key), `label`, `kind`, `variable` (choice, amounts), `required`, `grow`, `max`, `plate`, `range` (number), `help` (a hint in the form); `slot` is the old format: still read, and on save it moves into the `bind` of every style with a design (a type without a design keeps it until it gets one) |
 | `types[].colorBy` | `{<zone or var of the design>: <variable>}`: the zone takes the colour of the card's value |
 | `types[].back` | a template id or an image in the type's deck directory |
 
@@ -1149,10 +1156,57 @@ Field kinds and the slots (layer types) they fit:
 | `effects` | „lista efektów”: a list of the game's effects, `[{type: produce, options: […]}]` | richtext (one paragraph per effect) |
 
 A slot is a layer id of the design (`GET /studio/api/designs` lists them with what they
-accept); `<layer>:icon` is the icon of a badge whose icon comes from a field. One field per
-slot. `grow: x|y|both` makes a text element grow with its content up to `max` mm (default:
-up to the safe area), `none` keeps it fixed, omitted keeps the design's behaviour. Messages of
-the schema are Polish (the studio shows them).
+accept); `<layer>:icon` is the icon of a badge whose icon comes from a field. `grow: x|y|both`
+makes a text element grow with its content up to `max` mm (default: up to the safe area),
+`none` keeps it fixed, omitted keeps the design's behaviour. Messages of the schema are Polish
+(the studio shows them).
+
+### Wiązania miejsc
+
+The fields of a type are its data; the slots belong to a design. The two meet in the
+bindings of each (type, style) pair, `designs.<style>.bind`, so three designs with different
+slot names (`title`, `header`, `nazwa`) show the same cards in three styles:
+
+```yaml
+designs:
+  klasyczny: { design: osada-a, bind: { title: name, cost: cost, rules: effects } }
+  komiks:    { design: osada-b, bind: { header: name, price: cost, body: effects } }
+  plakat:
+    design: osada-c
+    bind:
+      nazwa: name
+      koszt-zloto: cost.coin                          # one count of an amounts field
+      koszt-reszta: { field: cost, without: [coin] }  # the rest of it
+      opis: effects
+```
+
+| Binding | Shows |
+|---|---|
+| `<field>` | the field as it is (any kind the slot accepts) |
+| `<amounts field>.<key>` | the count of one dictionary value, a number; a count of 0 hides the slot |
+| `{field, only: [...]}` / `{field, without: [...]}` | part of an amounts field: only those keys, or all but those (not both) |
+
+- **An unbound field is not an error**: it stays card data (`key`, `chain_to`), the cards
+  keep it and the bundle exports it; the compiled template marks it `{kind: data}`.
+- **An unbound slot is not an error**: it is left out with its plate and followers, with a
+  warning, and listed per style as `dropped`.
+- **Errors** (Polish, with the style): a binding to a field the type does not have, to a slot
+  the design does not have (the design's slots are listed), a part of a field that is not
+  amounts or keys its dictionary does not have, a kind the slot does not take (the kinds it
+  takes are listed), a design that does not exist, or a design id that is not a template id
+  (the message shows the value given and says a directory name in `templates/` is expected).
+  A colour zone or var of `colorBy` the design does not have, a badge icon left unbound and
+  `grow` on a slot that cannot grow are warnings.
+- **Auto-bind**: a design attached without `bind` (a bare template id, or a style copied from
+  another one) gets bindings proposed by slot role and field kind when the game is saved:
+  a slot named like a field first, then the title takes the first required text, the cost an
+  amounts field, the body the effects or rich text, a value a number, art the art field,
+  icons the icons; each field once. They are written to game.yaml and the save answers
+  `autoBound: [{type, style, design, bind, unboundSlots, unboundFields}]`. When a game is
+  only read, the proposal is used in memory (the style's status says `autoBound`, with a
+  warning) until the next save.
+- The type wizard edits the bindings of the style shown (or the first style with a design)
+  as slot → field; picking a design in another style keeps the bindings of the first.
 
 ### Słowniki, koszty i efekty
 
@@ -1220,11 +1274,14 @@ effects:
 types:
   - id: budynek
     name: Budynek
-    designs: { podstawowy: osada-frame }
+    designs:
+      podstawowy:
+        design: osada-frame
+        bind: { title: nazwa, cost: cost, rules: effects }   # cost: a row layer; rules: a richtext layer
     fields:
-      - { id: nazwa, label: Nazwa, kind: text, slot: title, required: true }
-      - { id: cost, label: Koszt, kind: amounts, variable: zasob, slot: cost }      # a row layer
-      - { id: effects, label: Efekty, kind: effects, slot: rules, grow: y }          # a richtext layer
+      - { id: nazwa, label: Nazwa, kind: text, required: true }
+      - { id: cost, label: Koszt, kind: amounts, variable: zasob }
+      - { id: effects, label: Efekty, kind: effects, grow: y }
 ```
 
 A card of `budynek` in `decks/osada-budynek/deck.yaml`:
@@ -1291,8 +1348,8 @@ element and every card is in one set:
 
 A game has one or more styles (`styles` in game.yaml). Fields, variables and cards belong to
 the game and are the same in every style; only the look changes. Each type has one design
-per style (`designs`), and the slots and colour targets of its fields must exist in every
-design it uses (otherwise the save is refused, naming the style).
+per style (`designs`) with its own slot bindings; a binding to a slot the design does not
+have, or of a kind the slot does not take, refuses the save, naming the style.
 
 - **Switcher** (game and element pages): picks the style shown; it is remembered per game.
 - **„Nowy styl”**: a name (the id follows it: „Neo Tokyo” → `neo-tokyo`) and what to start
@@ -1329,11 +1386,13 @@ starts with `# card-forge: generated card type`, names its source
 (`# derived: <game>/<type>/<style>`) and says it must not be edited: edit the design or the
 type and it is rebuilt. What the compiler does:
 
-1. **Fields**: each slot layer is bound to its type field (`field`, a badge's `iconField`, an
-   image `{placeholder}`); `when` and other layers that use the same design field follow.
-2. **Missing elements**: a design layer whose field the type does not have is left out,
-   together with its plate and the layers that follow it (`GET /studio/api/games/<game>`
-   lists them per type and style as `styles[].dropped`).
+1. **Fields**: each slot layer gets the field its style binds to it (`field`, a badge's
+   `iconField`, an image `{placeholder}`); `when` and other layers that use the same design
+   field follow. A count or part binding gets a derived field (`cost__coin`,
+   `cost__<slot>`) that the engine computes from the card's field.
+2. **Unbound slots**: a design layer with no binding is left out, together with its plate
+   and the layers that follow it (`GET /studio/api/games/<game>` lists them per type and
+   style as `styles[].dropped`, with a warning). Fields no slot shows are `unbound`.
 3. **Optional fields**: an optional field's layer gets `when: <field>`, so an empty value hides
    it; its plate and the decoration that follows it hide with it. A required field's layer
    loses `when` and `optional`.
@@ -1353,6 +1412,9 @@ type and it is rebuilt. What the compiler does:
    value-key icons and the effect types with their text and parameters). The engine
    (`src/structured.ts`, `flattenCard`) turns the card's map or list into row items or
    markup before it checks and renders the card, so `deck.yaml` keeps the data shape.
+   Bindings add views: `{kind: count, from, key}` (one count, a number, absent at 0) and
+   `{kind: amounts, from, only | without}` (part of an amounts field); a field no slot shows
+   is `{kind: data}`, a known card key that no layer reads.
 
 The header also carries `# source: <sha256>` of the design files, the type, the style and
 the variables and the structured block (dictionary icons, effect types), so a change of one style's design rebuilds only that style. A template is
@@ -1374,8 +1436,8 @@ field the first effect type), so it has a preview at once.
 `PUT /studio/api/games/<game>` migrates the cards of each type:
 
 - **Rename**: `renames: {<type>: {<old field>: <new field>}}`. A field that was removed while a
-  new field took its slot counts as renamed too. The key changes in every card and in the
-  deck's `defaults`; comments stay.
+  new field took its slot (in the bindings of a style) counts as renamed too. The key changes
+  in every card, in the deck's `defaults` and in the bindings of every style; comments stay.
 - **Removal**: a removed field that has values on cards is refused (409) with a Polish list of
   the cards. With `confirmRemove: true` the values move to
   `decks/<game>-<type>/_removed.yaml` (`removed: [{at, fields: {<field>: {<card>: value}}}]`),
@@ -1388,9 +1450,10 @@ field the first effect type), so it has a preview at once.
 | Route | What it does |
 |---|---|
 | `GET /studio/api/games` | games with their types and card counts |
-| `POST /studio/api/games` | `{id?, game \| text}`: creates the game (validated: schema, designs exist, slots exist and fit, variables exist), compiles its types |
-| `GET /studio/api/games/<game>` | `{game, text, problems, types: [{id, name, kind, set, designs, deck, cards, counts, compiled, problems, warnings, styles: [{style, label, design, template, compiled, problems, warnings, dropped}]}]}`; `compiled` is true when every style with a design is built; `counts` is cards per set (`{base: 3, draft: 1}`) |
-| `PUT /studio/api/games/<game>` | `{game \| text, renames?, confirmRemove?}`: validates, migrates cards, saves (comments of unchanged parts kept), compiles |
+| `POST /studio/api/games` | `{id?, game \| text}`: creates the game (validated: schema, designs exist, bound slots exist and fit, variables exist), auto-binds designs without bindings, compiles its types; the answer has `autoBound` |
+| `GET /studio/api/games/<game>` | `{game, text, problems, types: [{id, name, kind, set, designs, deck, cards, counts, compiled, problems, warnings, styles: [{style, label, design, template, compiled, problems, warnings, dropped, bind, autoBound, unbound}]}]}`; `compiled` is true when every style with a design is built; `counts` is cards per set (`{base: 3, draft: 1}`); `bind` is the style's bindings, `unbound` the fields no slot shows |
+| `PUT /studio/api/games/<game>` | `{game \| text, renames?, confirmRemove?}`: validates, migrates cards, auto-binds, saves (comments of unchanged parts kept), compiles; the answer has `autoBound` |
+| `POST /studio/api/games/<game>/types/<type>/preview` | `{style?, bind?, values?}`: compiles the type in that style (default: the first) **in memory**, with `bind` or the saved bindings, and answers `{style, design, template, card, bindings: [{slot, layer, box (mm), kind, binding, field, name, value}], dropped, unbound, warnings, problems, missing}`; `card` is the flattened card of `values` (default: a sample card). Writes no files; 400 for an unknown style or a wrong `bind`, 409 without a design in the style, 422 when the bindings do not fit |
 | `DELETE /studio/api/games/<game>` | deletes `game.yaml`, the type decks (snapshotted: „Cofnij” brings them back) and the derived templates |
 | `POST /studio/api/games/<game>/compile` | `{types?}`: rebuilds, creates missing decks |
 | `POST /studio/api/games/<game>/publish` | publishes the game without the workshop (see „Publish flow”); the answer has `drafts: {types, cards}` left out |
@@ -1488,8 +1551,7 @@ nginx serves them like the other published files: `Access-Control-Allow-Origin: 
 **Import.** „Importuj grę” on the Gry page, or `POST /studio/api/games/import {bundle}`:
 
 1. The bundle is checked: its structure, then the game it gives (the game.yaml schema, the
-   designs of the elements that have one, a new field of an element with a look needs a
-   slot), then every card against its element (values, sets). Problems are Polish, with the
+   designs of the elements that have one; a field needs no slot), then every card against its element (values, sets). Problems are Polish, with the
    path (`elements.0.cards.3.id: …`, `Budynek (budynek), karta „tartak”: Koszt (cost): …`),
    and nothing is written. Missing required values are warnings only.
 2. The summary: a new game, or for an existing id what changes in the game (`nazwa`, `opis`,
@@ -1498,9 +1560,10 @@ nginx serves them like the other published files: `Access-Control-Allow-Origin: 
 3. On confirmation (`apply: true`) the import is written:
    - `game.yaml`: the bundle's name, description, dictionaries, effect types, styles and
      expansions; entries that did not change keep their text (comments, shorthands). Each
-     element keeps its look: `designs` (of the styles the game still has), `colorBy`,
-     `back`, and the `slot`, `grow`, `max` and `plate` of its fields. A new element has no
-     design: „Wygląd” of the element picks one.
+     element keeps its look: `designs` with their bindings (of the styles the game still
+     has; a binding of a field the bundle no longer has is dropped), `colorBy`, `back`, and
+     the `grow`, `max` and `plate` of its fields. A new element has no design: „Wygląd” of
+     the element picks one, and the studio proposes its bindings.
    - Each deck: the bundle's cards in its order, a card's `vars` and `back` kept. The deck
      of a new element without a look has no `styles` yet (its cards wait there; the engine
      cannot load it until the element gets a design, then the studio adds the styles).

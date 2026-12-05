@@ -17,7 +17,7 @@ import { z } from 'zod';
 import type { Library } from '../../../../src/library.ts';
 import { loadTemplate } from '../../../../src/loader.ts';
 import { GAME_FIELD_KINDS, migrateGameRaw, parseGame, type GameDef } from '../../../../src/schema.ts';
-import { checkTypeAgainstDesign, designSlots, designZones, GENERATED_MARK, slug } from '../../game-compile.ts';
+import { checkTypeAgainstDesign, designSlots, designZones, GENERATED_MARK, slug, styleBindings } from '../../game-compile.ts';
 import { gameFile, gameYaml } from '../../games.ts';
 import { jsonBlocks, registerFakeAnswer } from '../providers/fake.ts';
 import { StageError, type JsonSchema, type RoutedRequest, type Stage, type StageContext, type StageEstimate, type StageOutput, type TextCall } from '../types.ts';
@@ -344,7 +344,8 @@ export async function draftGame(data: unknown, lib: Library, opts: { existingId?
     if (!r.ok) continue; // reported below for the whole game
     try {
       const design = await loadTemplate(lib, t.design);
-      const problems = checkTypeAgainstDesign(r.game.types[0]!, { id: design.id, raw: parse(await lib.text(file)) as Record<string, unknown>, loaded: design });
+      const type = r.game.types[0]!;
+      const problems = checkTypeAgainstDesign(type, { id: design.id, raw: parse(await lib.text(file)) as Record<string, unknown>, loaded: design }, styleBindings(type));
       if (problems.length) drop(`wygląd „${t.design}” nie pasuje (${problems.join('; ')})`);
     } catch {
       drop(`wygląd „${t.design}” ma błędy`);

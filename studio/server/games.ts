@@ -33,13 +33,18 @@ import type { Library } from '../../src/library.ts';
 import { loadDeck, loadStyleTemplates, loadTemplate, validateDeck, withStyle, type LoadedTemplate } from '../../src/loader.ts';
 import {
   cardSet,
+  designRef,
   DRAFT_SET,
   GameIdSchema,
   migrateGameRaw,
+  bindingField,
+  parseBinding,
   parseGame,
   TemplateSchema,
   typeAssetId,
   typeStyleAssetId,
+  type Binding,
+  type CardData,
   type GameDef,
   type GameSet,
   type GameType,
@@ -56,7 +61,10 @@ import {
   uniqueCardId,
   type DeckDocument,
 } from '../ui/deck-doc.ts';
+import { flattenCard } from '../../src/structured.ts';
 import {
+  autoBind,
+  bindingLabel,
   cardIdBase,
   checkTypeAgainstDesign,
   checkTypeCard,
@@ -68,6 +76,8 @@ import {
   sampleTypeCard,
   slug,
   structuredSpec,
+  type AutoBinding,
+  type CompiledBinding,
   type DesignLike,
   type DesignSlot,
   type DesignZone,
@@ -118,8 +128,14 @@ export interface StyleStatus {
   /** Why the type cannot be compiled in this style (Polish). */
   problems: string[];
   warnings: string[];
-  /** Design layers the type leaves out (no field for them). */
+  /** Design layers the type leaves out (no field bound to them). */
   dropped: string[];
+  /** The bindings the style uses: slot -> binding (proposed ones when the style has none yet). */
+  bind: Record<string, Binding>;
+  /** The bindings were proposed (the style has none saved yet; saving the game keeps them). */
+  autoBound: boolean;
+  /** Fields this style does not show (data only). */
+  unbound: string[];
 }
 
 export interface TypeStatus {
@@ -192,6 +208,33 @@ export interface SaveInput {
   confirmRemove?: boolean;
 }
 
+/** Bindings the studio proposed for a design attached without any (saved with the game). */
+export interface AutoBound extends AutoBinding {
+  type: string;
+  style: string;
+  design: string;
+}
+
+/** A type compiled in memory for the preview (nothing is written). */
+export interface TypePreview {
+  style: string;
+  design: string;
+  /** The derived template as it would be written. */
+  template: Record<string, unknown>;
+  /** The card as its layers see it (amounts and effects as markup, views of fields filled in). */
+  card: Record<string, unknown>;
+  /** Each bound slot: its box in mm, what it shows, the field and the value on this card. */
+  bindings: (Omit<CompiledBinding, 'binding'> & { binding: Binding; value: unknown })[];
+  /** Layers left out (no field bound to them). */
+  dropped: string[];
+  /** Fields the style does not show. */
+  unbound: string[];
+  warnings: string[];
+  /** Wrong card values (Polish); the preview still renders. */
+  problems: string[];
+  missing: string[];
+}
+
 export interface SaveResult {
   id: string;
   view: GameView;
@@ -199,6 +242,8 @@ export interface SaveResult {
   renamed: Record<string, Record<string, string>>;
   /** Values moved to _removed.yaml: type -> field -> card ids. */
   removed: Record<string, Record<string, string[]>>;
+  /** Bindings proposed for designs attached without any, and saved; with what stayed unbound. */
+  autoBound: AutoBound[];
   /** Decks of types removed from the game: they stay in decks/ (nothing is deleted). */
   orphanDecks: string[];
 }
@@ -521,7 +566,10 @@ export class Games {
     return out;
   }
 
-  /** Problems of a game against the library: designs exist, slots fit, backs exist (Polish). */
+  /**
+   * Problems of a game against the library (Polish): designs exist, bindings name slots of
+   * the design and fit their kind, backs exist. Unbound fields and slots are not problems.
+   */
   private async checkDesigns(lib: Library, game: GameDef): Promise<string[]> {
     const problems: string[] = [];
     const multi = Object.keys(game.styles).length > 1;
@@ -530,7 +578,7 @@ export class Games {
         const where = `types[${i}] (${type.id})${multi ? ` [${game.styles[style]?.label ?? style}]` : ''}`;
         try {
           const design = await this.design(lib, designId);
-          for (const p of checkTypeAgainstDesign(type, design)) problems.push(`${where}: ${p}`);
+          for (const p of checkTypeAgainstDesign(type, design, type.bindings[style] ?? {})) problems.push(`${where}.designs.${style}: ${p}`);
         } catch (err) {
           problems.push(`${where}.designs.${style}: ${problemsOf(err).join('; ')}`);
         }
@@ -546,15 +594,15 @@ export class Games {
   /* ---------------------------------------------------------------- compile */
 
   /** Hash of everything a derived template is built from. */
-  private async sourceHash(lib: Library, game: GameDef, type: GameType, style: { id: string; label: string }, design: { id: string; text: string }): Promise<string> {
+  private async sourceHash(lib: Library, game: GameDef, type: GameType, style: { id: string; label: string }, design: { id: string; text: string }, bind: Record<string, Binding>): Promise<string> {
     const icons: string[] = [];
     for (const path of lib.paths(`templates/${design.id}/icons/`)) icons.push(`${path}:${sha256(await this.fileBytes(lib, path))}`);
     const variables = Object.fromEntries(type.fields.filter((f) => f.variable).map((f) => [f.variable, game.variables[f.variable!]]));
     // Amounts and effects fields render with the game's dictionaries and effect types.
     const structured = structuredSpec(game, type);
-    // `kind` and `set` are display only, and the designs of other styles do not change this one.
-    const { kind: _kind, set: _set, designs: _designs, ...built } = type;
-    return sha256(JSON.stringify({ v: COMPILER_VERSION, name: game.name, style, type: built, variables, structured, design: { id: design.id, text: design.text }, icons }));
+    // `kind` and `set` are display only, and the designs and bindings of other styles do not change this one.
+    const { kind: _kind, set: _set, designs: _designs, bindings: _bindings, ...built } = type;
+    return sha256(JSON.stringify({ v: COMPILER_VERSION, name: game.name, style, type: built, bind, variables, structured, design: { id: design.id, text: design.text }, icons }));
   }
 
   private async fileBytes(lib: Library, path: string): Promise<Buffer> {
@@ -616,7 +664,7 @@ export class Games {
   private async compileStyle(lib: Library, gameId: string, game: GameDef, type: GameType, style: { id: string; label: string }, opts: { write: boolean }): Promise<StyleStatus> {
     const template = typeStyleAssetId(gameId, type.id, style.id);
     const designId = type.designs[style.id] ?? null;
-    const status: StyleStatus = { style: style.id, label: style.label, design: designId, template, compiled: false, problems: [], warnings: [], dropped: [] };
+    const status: StyleStatus = { style: style.id, label: style.label, design: designId, template, compiled: false, problems: [], warnings: [], dropped: [], bind: {}, autoBound: false, unbound: [] };
     if (designId === null) return status;
     let design;
     try {
@@ -625,7 +673,10 @@ export class Games {
       status.problems.push(...problemsOf(err));
       return status;
     }
-    const problems = checkTypeAgainstDesign(type, design);
+    const { bind, auto } = bindingsOf(type, style.id, design);
+    status.bind = bind;
+    status.autoBound = auto !== null;
+    const problems = checkTypeAgainstDesign(type, design, bind);
     if (problems.length) {
       status.problems.push(...problems);
       return status;
@@ -645,16 +696,21 @@ export class Games {
       status.problems.push(`szablon „${template}” jest w repozytorium; zmień identyfikator typu, stylu albo gry`);
       return status;
     }
-    const compiled = compileType(gameId, game, type, design, style);
-    status.warnings = compiled.warnings;
+    const compiled = compileType(gameId, game, type, design, style, bind);
     status.dropped = compiled.dropped;
+    status.unbound = unboundFields(type, compiled.bindings);
+    status.warnings = [
+      ...(auto ? [`wygląd „${design.id}” nie ma jeszcze wiązań; studio przypisało miejsca samo (${Object.entries(bind).map(([s, b]) => `${s} ← ${bindingLabel(b)}`).join(', ') || 'żadnego'}); zapisz element, aby je zachować`] : []),
+      ...compiled.warnings,
+      ...droppedSlots(design, compiled).map((s) => `miejsce „${s}” nie ma pola: znika z kart w tym stylu`),
+    ];
     const valid = TemplateSchema.safeParse(compiled.template);
     if (!valid.success) {
       status.problems.push(...valid.error.issues.map((i) => `szablon: ${i.path.join('.')}: ${i.message}`));
       return status;
     }
     // The whole text is compared (not only the hash), so a hand edit of the derived template is undone too.
-    const hash = await this.sourceHash(lib, game, type, style, design);
+    const hash = await this.sourceHash(lib, game, type, style, design, bind);
     const next = generatedHeader(gameId, type, style.id, design.id, hash) + new Document(compiled.template).toString({ lineWidth: 0 });
     if (existing === next) status.compiled = true;
     else if (opts.write) {
@@ -758,36 +814,73 @@ export class Games {
    * Validates a game input: the schema, then the designs. Returns the game and the YAML to
    * write; a game in the old format (`design` per type, no `styles`) is written in the new one.
    */
-  private async prepare(input: SaveInput, previousText?: string): Promise<{ game: GameDef; text: string }> {
+  private async prepare(input: SaveInput, previousText?: string): Promise<{ game: GameDef; text: string; autoBound: AutoBound[] }> {
     let raw: unknown;
     let text: string;
+    let base: string | undefined;
     if (typeof input.text === 'string') {
       const doc = parseDocument(input.text, { uniqueKeys: true });
       if (doc.errors.length) throw new StudioError(422, 'game.yaml nie jest poprawnym YAML-em.', doc.errors.map((e) => e.message));
       const migrated = migrateGameRaw(doc.toJS());
       raw = migrated.raw;
+      base = input.text;
       text = migrated.changed ? gameYaml(raw, input.text) : input.text;
     } else if (isPlain(input.game)) {
       raw = clean(migrateGameRaw(input.game).raw);
+      base = previousText;
       text = gameYaml(raw, previousText);
     } else throw new StudioError(400, 'Podaj grę (game) albo tekst game.yaml (text).');
-    const r = parseGame(raw);
+    let r = parseGame(raw);
     if (!r.ok) throw new StudioError(422, 'Gra ma błędy.', r.problems);
     const { lib } = await this.library();
+    // A design attached without bindings gets proposed ones, saved with the game.
+    const autoBound = await this.autoBindRaw(lib, raw as Record<string, unknown>, r.game);
+    if (autoBound.some((a) => Object.keys(a.bind).length)) {
+      r = parseGame(raw);
+      if (!r.ok) throw new StudioError(422, 'Gra ma błędy.', r.problems);
+      text = gameYaml(raw, base);
+    }
     const problems = await this.checkDesigns(lib, r.game);
     if (problems.length) throw new StudioError(422, 'Typy kart nie pasują do wyglądów.', problems);
-    return { game: r.game, text };
+    return { game: r.game, text, autoBound };
+  }
+
+  /** Writes proposed bindings into `raw` for every design that has none (see autoBind); returns what it proposed. */
+  private async autoBindRaw(lib: Library, raw: Record<string, unknown>, game: GameDef): Promise<AutoBound[]> {
+    const out: AutoBound[] = [];
+    const rawTypes = Array.isArray(raw.types) ? raw.types : [];
+    for (const [i, type] of game.types.entries()) {
+      const rawType = rawTypes[i];
+      if (!isPlain(rawType) || !isPlain(rawType.designs)) continue;
+      for (const [style, designId] of Object.entries(type.designs)) {
+        if (Object.keys(type.bindings[style] ?? {}).length) continue;
+        let design;
+        try {
+          design = await this.design(lib, designId);
+        } catch {
+          continue; // checkDesigns reports it
+        }
+        const { auto } = bindingsOf(type, style, design);
+        if (!auto) continue;
+        out.push({ type: type.id, style, design: designId, ...auto });
+        if (!Object.keys(auto.bind).length) continue;
+        const designs = isPlain(rawType.designs) ? rawType.designs : {};
+        const prev = designs[style];
+        rawType.designs = { ...designs, [style]: { ...(isPlain(prev) ? prev : {}), design: designId, bind: auto.bind } };
+      }
+    }
+    return out;
   }
 
   create(input: SaveInput & { id?: string }): Promise<SaveResult> {
     return this.lock(async () => {
-      const { game, text } = await this.prepare(input);
+      const { game, text, autoBound } = await this.prepare(input);
       const id = input.id !== undefined ? checkId(input.id, 'gry') : slug(game.name, 40).replace(/^[^a-z]+/, '') || 'gra';
       checkId(id, 'gry');
       if (await this.workspace.has(gameFile(id))) throw new StudioError(409, `Gra „${id}” już istnieje.`);
       await this.workspace.write(gameFile(id), text);
       await this.compileAll(id, game, { createDecks: true, write: true });
-      return { id, view: await this.view(id, false), renamed: {}, removed: {}, orphanDecks: [] };
+      return { id, view: await this.view(id, false), renamed: {}, removed: {}, orphanDecks: [], autoBound };
     });
   }
 
@@ -795,7 +888,13 @@ export class Games {
     return this.lock(async () => {
       checkId(id, 'gry');
       const before = await this.read(id);
-      const { game, text } = await this.prepare(input, before.text);
+      // A field renamed explicitly keeps its slots: the bindings follow the new id.
+      if (input.renames && isPlain(input.game) && Array.isArray(input.game.types)) {
+        const types = input.game.types.map((t) => (isPlain(t) ? { ...t } : t));
+        for (const t of types) if (isPlain(t) && typeof t.id === 'string' && input.renames[t.id]) renameBindingsRaw(t, input.renames[t.id]!);
+        input = { ...input, game: { ...input.game, types } };
+      }
+      const { game, text, autoBound } = await this.prepare(input, before.text);
       const old = before.game;
       const renamed: SaveResult['renamed'] = {};
       const removed: SaveResult['removed'] = {};
@@ -852,7 +951,7 @@ export class Games {
       for (const w of deckWrites) await this.workspace.write(w.path, w.text);
       if (text !== before.text) await this.workspace.write(gameFile(id), text);
       await this.compileAll(id, game, { createDecks: true, write: true });
-      return { id, view: await this.view(id, false), renamed, removed, orphanDecks };
+      return { id, view: await this.view(id, false), renamed, removed, orphanDecks, autoBound };
     });
   }
 
@@ -1082,6 +1181,59 @@ export class Games {
     };
   }
 
+  /**
+   * A type compiled in memory in one style (nothing is written): `bind` instead of the style's
+   * bindings (default: the saved ones, else proposed ones), `values` a card to fill it with.
+   * Returns the template, the card as the layers see it and each bound slot with its box, so
+   * the studio can draw the connections. Wrong bindings are refused (422, Polish).
+   */
+  async preview(gameId: string, typeId: string, input: { style?: unknown; bind?: unknown; values?: unknown }): Promise<TypePreview> {
+    const { game } = await this.readValid(gameId);
+    const type = this.typeOf(game, gameId, typeId);
+    const style = input.style === undefined || input.style === null || input.style === '' ? Object.keys(game.styles)[0]! : input.style;
+    if (typeof style !== 'string' || !Object.hasOwn(game.styles, style)) {
+      throw new StudioError(400, `Gra nie ma stylu „${String(style)}” (style: ${Object.keys(game.styles).join(', ')}).`);
+    }
+    const designId = type.designs[style];
+    if (designId === undefined) throw new StudioError(409, `Typ „${type.name}” nie ma wyglądu w stylu „${game.styles[style]!.label}”.`);
+    const { lib } = await this.library();
+    const design = await this.design(lib, designId);
+    let bind: Record<string, Binding>;
+    if (input.bind === undefined || input.bind === null) bind = bindingsOf(type, style, design).bind;
+    else {
+      if (!isPlain(input.bind)) throw new StudioError(400, 'bind: podaj {miejsce: wiązanie}.');
+      bind = {};
+      const bad: string[] = [];
+      for (const [slot, value] of Object.entries(input.bind)) {
+        const r = parseBinding(value);
+        if ('problem' in r) bad.push(`bind.${slot}: ${r.problem}`);
+        else bind[slot] = r.binding;
+      }
+      if (bad.length) throw new StudioError(422, 'Wiązania mają błędy.', bad);
+    }
+    const problems = checkTypeAgainstDesign(type, design, bind);
+    if (problems.length) throw new StudioError(422, 'Wiązania nie pasują do wyglądu.', problems);
+    const compiled = compileType(gameId, game, type, design, { id: style, label: game.styles[style]!.label }, bind);
+    const valid = TemplateSchema.safeParse(compiled.template);
+    if (!valid.success) throw new StudioError(422, 'Zbudowany szablon ma błędy.', valid.error.issues.map((i) => `szablon: ${i.path.join('.')}: ${i.message}`));
+    const values = input.values === undefined || input.values === null ? sampleTypeCard(game, type, 'podglad') : Games.values(input.values);
+    const check = checkTypeCard(game, type, Object.fromEntries(Object.entries(values).filter(([k]) => k !== 'id')));
+    const given = { ...check.card, id: 'podglad', count: 1, vars: {} } as CardData;
+    const card = flattenCard(valid.data.layers, valid.data.structured, given).card as Record<string, unknown>;
+    return {
+      style,
+      design: designId,
+      template: compiled.template,
+      card,
+      bindings: compiled.bindings.map((b) => ({ ...b, value: card[b.name] })),
+      dropped: compiled.dropped,
+      unbound: unboundFields(type, compiled.bindings),
+      warnings: compiled.warnings,
+      problems: check.problems,
+      missing: check.missing,
+    };
+  }
+
   /* ---------------------------------------------------------------- bundle */
 
   /** The cards of every type's deck as written, by type id (none: no deck yet). */
@@ -1253,6 +1405,61 @@ export class Games {
   }
 }
 
+/* ------------------------------------------------------------------ bindings */
+
+/**
+ * The bindings a type uses in a style: its own, else (none saved yet) the ones autoBind
+ * proposes for the design (`auto`: that proposal, with what stays unbound).
+ */
+export function bindingsOf(type: GameType, style: string, design: DesignLike): { bind: Record<string, Binding>; auto: AutoBinding | null } {
+  const own = type.bindings[style] ?? {};
+  if (Object.keys(own).length) return { bind: own, auto: null };
+  const auto = autoBind(type, designSlots(design.loaded));
+  return { bind: auto.bind, auto };
+}
+
+/** Fields of the type no kept binding reads (data only in this style). */
+function unboundFields(type: GameType, bindings: readonly CompiledBinding[]): string[] {
+  return type.fields.filter((f) => !bindings.some((b) => b.field === f.id)).map((f) => f.id);
+}
+
+/** Slots of the design without a binding in the compiled template (they are left out). */
+function droppedSlots(design: DesignLike, compiled: { bindings: readonly CompiledBinding[] }): string[] {
+  return designSlots(design.loaded)
+    .filter((s) => !compiled.bindings.some((b) => b.slot === s.slot))
+    .map((s) => s.slot);
+}
+
+/**
+ * Explicit field renames applied to the bindings of a raw type (game.yaml as written), so a
+ * renamed field keeps its slots in every style. Only renames of fields the type no longer has.
+ */
+export function renameBindingsRaw(type: Record<string, unknown>, renames: Record<string, string>): void {
+  const ids = new Set((Array.isArray(type.fields) ? type.fields : []).map((f) => (isPlain(f) ? f.id : undefined)));
+  const map = Object.fromEntries(Object.entries(renames).filter(([from]) => !ids.has(from)));
+  if (!Object.keys(map).length || !isPlain(type.designs)) return;
+  const designs: Record<string, unknown> = {};
+  for (const [style, value] of Object.entries(type.designs)) {
+    const ref = designRef(value);
+    if (!isPlain(value) || !ref.bind) {
+      designs[style] = value;
+      continue;
+    }
+    const bind = Object.fromEntries(
+      Object.entries(ref.bind).map(([slot, b]) => {
+        if (typeof b === 'string') {
+          const [field, ...key] = b.split('.');
+          return [slot, Object.hasOwn(map, field!) ? [map[field!], ...key].join('.') : b];
+        }
+        if (isPlain(b) && typeof b.field === 'string' && Object.hasOwn(map, b.field)) return [slot, { ...b, field: map[b.field] }];
+        return [slot, b];
+      }),
+    );
+    designs[style] = { ...value, bind };
+  }
+  type.designs = designs;
+}
+
 /* ------------------------------------------------------------------ sets */
 
 /**
@@ -1302,9 +1509,13 @@ export function fieldChanges(
   }
   const gone = before.fields.filter((f) => !newIds.has(f.id) && !Object.hasOwn(renames, f.id));
   const added = after.fields.filter((f) => !oldIds.has(f.id) && !Object.values(renames).includes(f.id));
+  /** The new field took the old one's slot in some style. */
+  const sameSlot = (from: string, to: string) =>
+    Object.entries(before.bindings).some(([style, bind]) => Object.entries(bind).some(([slot, b]) => b === from && after.bindings[style]?.[slot] === to));
+  const bound = (t: GameType, id: string) => Object.values(t.bindings).some((bind) => Object.values(bind).some((b) => bindingField(b).field === id));
   for (const f of gone) {
-    // Same slot (or the only choice of the same variable): the field was renamed.
-    const match = added.filter((a) => (f.slot !== undefined && a.slot === f.slot) || (f.slot === undefined && a.slot === undefined && a.kind === 'choice' && a.variable === f.variable && f.kind === 'choice'));
+    // Same slot (or the only unbound choice of the same variable): the field was renamed.
+    const match = added.filter((a) => sameSlot(f.id, a.id) || (f.slot !== undefined && a.slot === f.slot) || (!bound(before, f.id) && !bound(after, a.id) && a.kind === 'choice' && a.variable === f.variable && f.kind === 'choice'));
     if (match.length === 1 && !Object.values(renames).includes(match[0]!.id)) renames[f.id] = match[0]!.id;
   }
   const removed = before.fields.filter((f) => !newIds.has(f.id) && !Object.hasOwn(renames, f.id)).map((f) => f.id);
