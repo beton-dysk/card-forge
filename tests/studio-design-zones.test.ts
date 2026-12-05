@@ -156,9 +156,11 @@ describe('card-read roles and zones', () => {
   it('gives a second slot of a role a numbered name and `other` its own name', () => {
     const a = fakeCardRead({}) as { slots: Record<string, unknown>[] };
     const box = { x: 0.1, y: 0.9, w: 0.2, h: 0.05 };
+    // A second value elsewhere (one in the same place would be a duplicate and dropped).
+    const box2 = { x: 0.7, y: 0.9, w: 0.2, h: 0.05 };
     a.slots.push(
       { id: 'v', role: 'value', kind: 'value', field: '', box, align: 'center', valign: 'middle', fontRole: 'number', color: '#000', sampleText: '4' },
-      { id: 'v2', role: 'value', kind: 'value', field: '', box, align: 'center', valign: 'middle', fontRole: 'number', color: '#000', sampleText: '5' },
+      { id: 'v2', role: 'value', kind: 'value', field: '', box: box2, align: 'center', valign: 'middle', fontRole: 'number', color: '#000', sampleText: '5' },
       { id: 'set', role: 'other', kind: 'text', field: 'Set name', box, align: 'left', valign: 'middle', fontRole: 'body', color: '#000', sampleText: 'Podstawka' },
     );
     expect(parseCardRead(a).slots.slice(4).map((s) => s.field)).toEqual(['value', 'value_2', 'set_name']);

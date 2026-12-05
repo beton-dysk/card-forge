@@ -16,14 +16,23 @@
  *   stage), for `vectorize`. Defaults: 1024x1024, quality low, background transparent; step
  *   param concurrency (default 2) calls at a time.
  *
- * image-edit (template-from-reference, mode rebuild): the frame redraw. The upload (cropped to
- *   the card by card-read, scaled to fit 1024x1536) is the input picture, card-read's
- *   frameEditPrompt the instruction (plus: paint the accent zones card-read reported neutral
- *   light grey, so the zones stage can make them recolourable); the result is
- *   templates/<id>/frame.png. Defaults: size
- *   from the card's orientation (1024x1536 or 1536x1024), quality medium. Step param
- *   vectorizeFrame (default false) also traces it in colour into frame.svg, which the template
- *   then uses; a painted frame traced by vtracer loses detail, and the PNG is ~300 DPI anyway.
+ * image-edit (template-from-reference, mode rebuild): the frame. card-read decided where it
+ *   comes from (ctx.state.frameSource, layout.ts frameSourceOf):
+ *   - `edit` (one card cropped to its edges, same look): the redraw. The upload (cropped to the
+ *     card by card-read, scaled to fit 1024x1536) is the input picture, card-read's
+ *     frameEditPrompt the instruction (plus: paint the accent zones neutral light grey, so the
+ *     zones stage can make them recolourable).
+ *   - `generate` (a new style, a photo with a background or in perspective, many cards, a
+ *     sketch): a FRESH frame, generated with no input picture (the photo is never its base) by
+ *     the step param generateModel (gpt-image-2.5-flare in the default config; else the step's
+ *     model), from layout.ts freshFramePrompt: card-read's framePrompt, the style, every region
+ *     with its place, the card-type colour regions neutral light grey, the art area a plain
+ *     placeholder. The Image API takes no reference picture for generation, so the photo is not
+ *     sent at all.
+ *   The result is templates/<id>/frame.png. Defaults: size from the card's orientation
+ *   (1024x1536 or 1536x1024), quality medium. Step param vectorizeFrame (default false, edit
+ *   path) also traces it in colour into frame.svg, which the template then uses; a painted
+ *   frame traced by vtracer loses detail, and the PNG is ~300 DPI anyway.
  *
  * image-edit (art)
  * - The deck's style reference, scaled to 512x768 (sharp), is the input picture; the result
@@ -40,7 +49,8 @@ import { Document } from 'yaml';
 import { cardIds, mergedCard, parseDeck, setCardValue } from '../../../ui/deck-doc.ts';
 import { requestMode } from '../config.ts';
 import { imageOutputTokens } from '../runtime.ts';
-import { StageError, type ImageOutcome, type RoutedRequest, type Stage, type StageContext, type StageEstimate, type StageOutput } from '../types.ts';
+import { StageError, type ImageOutcome, type RoutedRequest, type Stage, type StageContext, type StageEstimate, type StageOutput, type StepConfig } from '../types.ts';
+import { freshFramePrompt } from './layout.ts';
 import { DEFAULT_MAX_ICONS, neutralZonesRule } from './card-read.ts';
 import { deckPath } from './deck-edit.ts';
 import {
@@ -167,8 +177,9 @@ export const imageGenStage: Stage = {
     const subject = genSubject(ctx.request, ctx.step.params);
     const params = imageParams(ctx.step, genDefaults(subject));
     const icons = subject === 'template-icons';
-    // Template icons: as many as card-read may list (its maxIcons), counted at plan time.
-    const count = icons ? (imageState(ctx).plannedIcons ?? DEFAULT_MAX_ICONS) : expectedImages(ctx.request);
+    // Template icons: as many as card-read may list (its maxIcons) at plan time; after the read (the confirmation step) as many as it listed.
+    const read = imageState(ctx).cardRead;
+    const count = icons ? (read ? read.components.length : (imageState(ctx).plannedIcons ?? DEFAULT_MAX_ICONS)) : expectedImages(ctx.request);
     if (count <= 0) return { usd: 0, planUsd: 0, cached: false, calls: [] };
     const est = ctx.runtime.estimateImages(ctx.step, { count, promptChars: icons ? ICON_PROMPT_CHARS : PROMPT_CHARS, refs: 0, outputImageTokens: estimateTokens(params, params.size) });
     const label = subject === 'frame' ? 'ramka' : subject === 'style' ? 'grafika stylu' : 'ikona';
@@ -373,18 +384,69 @@ const FRAME_EDIT_DEFAULTS: ImageParams = { quality: 'medium' };
 export const FRAME_EDIT_RULE =
   'Keep the frame design exactly, but leave no text, letters, numbers, symbols, icons, logos or illustration anywhere: every panel and the art window stay empty. Fill the whole picture with the card, edge to edge, flat and straight.';
 
+/** Rough length of a fresh frame prompt (card-read's framePrompt, the style, the regions). */
+const FRESH_PROMPT_CHARS = 1800;
+
+/**
+ * The model that draws a fresh frame: step param generateModel (default: the step's model).
+ * The step's provider runs it; its price comes from the price list like any model's.
+ */
+export function freshFrameStep(step: StepConfig): StepConfig {
+  const model = typeof step.params.generateModel === 'string' && step.params.generateModel.trim() ? step.params.generateModel.trim() : step.model;
+  return { ...step, model, fallback: undefined };
+}
+
+/**
+ * The frame's estimate. Before card-read (plan time) it is not known whether the photo is
+ * redrawn or a fresh frame is drawn: the dearer of the two counts. After it (the confirmation
+ * step) the read decided: exactly that call.
+ */
 async function frameEstimate(ctx: StageContext): Promise<StageEstimate> {
   if (!ctx.images.length) throw new StageError('Załącz zdjęcie albo skan karty (przycięte do krawędzi), z którego mam zrobić szablon.');
   const params = imageParams(ctx.step, FRAME_EDIT_DEFAULTS);
-  const size = params.size && params.size !== 'match-art' ? params.size : frameSize(ctx.request);
+  const s = imageState(ctx).templateSize;
+  const size = params.size && params.size !== 'match-art' ? params.size : frameSize(ctx.request, s ? s.width > s.height : undefined);
   // The upload goes in at up to 1024x1536: about two 512x768 reference pictures.
-  const est = ctx.runtime.estimateImages(ctx.step, { count: 1, promptChars: PROMPT_CHARS, refs: 2, outputImageTokens: estimateTokens(params, size) });
-  return { ...est, calls: [{ label: 'ramka (przerysowanie)', model: ctx.step.model, count: 1, usd: est.usd }] };
+  const edit = ctx.runtime.estimateImages(ctx.step, { count: 1, promptChars: PROMPT_CHARS, refs: 2, outputImageTokens: estimateTokens(params, size) });
+  const fresh = freshFrameStep(ctx.step);
+  const generate = ctx.runtime.estimateImages(fresh, { count: 1, promptChars: FRESH_PROMPT_CHARS, refs: 0, outputImageTokens: estimateTokens(params, size) });
+  const source = imageState(ctx).frameSource;
+  if (source === 'edit') return { ...edit, calls: [{ label: 'ramka (przerysowanie zdjęcia)', model: ctx.step.model, count: 1, usd: edit.usd }] };
+  if (source === 'generate') return { ...generate, calls: [{ label: 'ramka (nowa, z układu)', model: fresh.model, count: 1, usd: generate.usd }] };
+  const max = edit.usd >= generate.usd ? { est: edit, model: ctx.step.model } : { est: generate, model: fresh.model };
+  return { ...max.est, calls: [{ label: 'ramka (przerysowanie albo nowa)', model: max.model, count: 1, usd: max.est.usd }] };
+}
+
+/** A fresh frame drawn from the read layout and style (no input picture): the photo is never its base. */
+async function freshFrame(ctx: StageContext): Promise<StageOutput> {
+  const state = imageState(ctx);
+  const read = state.cardRead!;
+  const s = state.templateSize!;
+  const params = imageParams(ctx.step, FRAME_EDIT_DEFAULTS);
+  const size = params.size && params.size !== 'match-art' ? params.size : frameSize(ctx.request, s.width > s.height);
+  const step = freshFrameStep(ctx.step);
+  ctx.progress(`Rysuję nową ramkę według układu${read.intent.style ? ` (${read.intent.style})` : ''}…`);
+  const out = await ctx.runtime.image(
+    step,
+    { op: 'generate', prompt: `${freshFramePrompt(read, s)}\n\n${FRAME_RULE}`, size, quality: params.quality, background: params.background, outputFormat: params.outputFormat, extra: params.extra },
+    { outputImageTokens: estimateTokens(params, size), signal: ctx.signal },
+  );
+  const tdir = `templates/${state.templateIds!.template}`;
+  await put(ctx, `${tdir}/frame.png`, await asPng(out.images[0]!.data, out.images[0]!.mediaType));
+  state.frame = { file: join(ctx.filesDir, tdir, 'frame.png'), costUsd: out.costUsd };
+  return {
+    summary: 'Nowa ramka narysowana według odczytanego układu (bez tekstów i symboli; zdjęcie nie było podstawą).',
+    details: [`${tdir}/frame.png (${step.model}, ${out.cached ? 'z cache' : cost(out.costUsd)})`],
+    fileCosts: { [`${tdir}/frame.png`]: out.costUsd },
+  };
 }
 
 async function frameRedraw(ctx: StageContext): Promise<StageOutput> {
   const state = imageState(ctx);
-  if (!state.cardRead || !state.reference || !state.templateIds || !state.templateSize) throw new StageError('Etap image-edit (ramka) potrzebuje odczytu karty: dodaj przed nim etap card-read.');
+  if (!state.cardRead || !state.templateIds || !state.templateSize) throw new StageError('Etap image-edit (ramka) potrzebuje odczytu karty: dodaj przed nim etap card-read.');
+  // Only a single card cropped to its edges, wanted in the same look, is redrawn from the photo.
+  if (state.frameSource === 'generate') return freshFrame(ctx);
+  if (!state.reference) throw new StageError('Etap image-edit (ramka) potrzebuje odczytu karty: dodaj przed nim etap card-read.');
   const params = imageParams(ctx.step, FRAME_EDIT_DEFAULTS);
   const s = state.templateSize;
   const size = params.size && params.size !== 'match-art' ? params.size : frameSize(ctx.request, s.width > s.height);

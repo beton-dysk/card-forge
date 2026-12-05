@@ -88,7 +88,8 @@ describe('card-read answer', () => {
     const r = parseCardRead(answer, { maxIcons: 0 });
     expect(r.components).toEqual([]);
     expect(r.slots[3]!.sampleText).toBe('Zapłać coin i unknown oraz 12:30:00.');
-    expect(() => parseCardRead({ ...answer, slots: [] })).toThrow(StageError);
+    // No slots and no art region (an art region alone would give an art slot).
+    expect(() => parseCardRead({ ...answer, slots: [], regions: [] })).toThrow(StageError);
     expect(() => parseCardRead({ slots: 'x' })).toThrow(StageError);
   });
 
@@ -236,12 +237,35 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     return (await res.json()) as Plan;
   }
 
-  async function run(p: Plan): Promise<JobInfo> {
+  const getJob = async (id: string) => (await (await http(`/studio/api/assistant/jobs/${id}`)).json()) as JobInfo;
+
+  /** Polls the job until it is no longer running (done, failed, or waiting for confirmation). */
+  async function settle(id: string): Promise<JobInfo> {
+    for (let i = 0; i < 3000; i++) {
+      const job = await getJob(id);
+      if (job.status !== 'running') return job;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error(`job ${id} did not settle`);
+  }
+
+  async function start(p: Plan): Promise<string> {
     const started = await post('/studio/api/assistant/run', { plan: p.id });
     expect(started.status).toBe(200);
-    const { id } = (await started.json()) as JobInfo;
+    return ((await started.json()) as JobInfo).id;
+  }
+
+  /** Runs a plan to the end, confirming („Dalej”) every pause; the SSE stream ends with the job. */
+  async function run(p: Plan): Promise<JobInfo> {
+    const id = await start(p);
+    let job = await settle(id);
+    while (job.status === 'waiting') {
+      expect(job.confirm?.understanding).toBeTruthy();
+      expect((await post(`/studio/api/assistant/jobs/${id}/continue`)).status).toBe(200);
+      job = await settle(id);
+    }
     expect(await (await http(`/studio/api/assistant/jobs/${id}/events`)).text()).toContain('event: end');
-    return (await (await http(`/studio/api/assistant/jobs/${id}`)).json()) as JobInfo;
+    return getJob(id);
   }
 
   const fake = (name: string) => runtime.registry.image(name, runtime.config.get().providers[name]!) as unknown as FakeProvider;
@@ -255,8 +279,8 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     // The default config with the icon cap at 9.
     const file = join(dir, 'pipeline.default.yaml');
     const text = readFileSync(DEFAULT_CONFIG_FILE, 'utf8');
-    expect(text).toContain('params: { maxIcons: 10 }');
-    writeFileSync(file, text.replace('params: { maxIcons: 10 }', 'params: { maxIcons: 9 }'));
+    expect(text).toContain('params: { maxIcons: 10, confirm: true }');
+    writeFileSync(file, text.replace('params: { maxIcons: 10, confirm: true }', 'params: { maxIcons: 9, confirm: true }'));
     await setup(FAKE_PROVIDERS(), file);
 
     const p = await plan('zrób szablon z tej karty 63x88', ['uploads/karta.png']);
@@ -268,21 +292,31 @@ describe('template pipeline (fake providers, fake snapper)', () => {
       'vectorize/vtracer',
       'zones/sharp',
       'template-build/code',
+      'quality-gate/gpt-6-luna',
     ]);
     expect(p.stages[0]).toMatchObject({ effort: 'high', fallback: { provider: 'openai-text', model: 'gpt-6-luna' } });
     const calls = p.stages.flatMap((s) => s.calls ?? []);
-    expect(calls.map((c) => `${c.count} × ${c.label} (${c.model})`)).toEqual(['1 × odczyt karty (gpt-6.1-terra)', '1 × ramka (przerysowanie) (gpt-image-2.5-sunburst)', '9 × ikona (gpt-image-2.5-flare)']);
+    // Before the read it is not known whether the photo is redrawn or a fresh frame drawn: the dearer one counts.
+    expect(calls.map((c) => `${c.count} × ${c.label} (${c.model})`)).toEqual([
+      '1 × odczyt karty (gpt-6.1-terra)',
+      '1 × ramka (przerysowanie albo nowa) (gpt-image-2.5-sunburst)',
+      '9 × ikona (gpt-image-2.5-flare)',
+      '1 × kontrola jakości (gpt-6-luna)',
+    ]);
     for (const c of calls) expect(c.usd).toBeGreaterThan(0);
-    // The read on terra with high effort (reasoning counted as output): ~0.025 $.
+    // The read on terra with high effort (reasoning counted as output): ~0.03 $.
     expect(calls[0]!.usd).toBeGreaterThan(0.01);
-    expect(calls[0]!.usd).toBeLessThan(0.03);
+    expect(calls[0]!.usd).toBeLessThan(0.035);
+    expect(calls[1]!.usd).toBeLessThan(0.04);
     expect(calls[2]!.usd / 9).toBeLessThan(0.008);
+    // The quality gate on luna: about a tenth of a cent.
+    expect(calls[3]!.usd).toBeLessThan(0.002);
     expect(p.estimate.usd).toBeCloseTo(calls.reduce((n, c) => n + c.usd, 0), 6);
     expect(p.estimate.usd).toBeGreaterThan(0.05);
-    expect(p.estimate.usd).toBeLessThanOrEqual(0.12);
+    expect(p.estimate.usd).toBeLessThanOrEqual(0.13);
     expect(p.blocked).toBeUndefined();
-    // Free stages: no calls listed.
-    expect(p.stages.slice(3).every((s) => s.estimateUsd === 0 && !s.calls)).toBe(true);
+    // Local stages: free, no calls listed.
+    expect(p.stages.filter((s) => s.provider === 'local').every((s) => s.estimateUsd === 0 && !s.calls)).toBe(true);
   });
 
   it('rebuild: reads once, redraws the frame, draws and vectorises the icons, cuts the zones, builds the design; ledger records cached input', async () => {
@@ -291,10 +325,25 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     await ws.write('uploads/karta.png', await bandCard());
     const p = await plan('zrób szablon z tej karty 63x88', ['uploads/karta.png']);
     // Default cap 10 icons (the most it can cost), still under the job's cap.
-    expect(p.estimate.usd).toBeLessThanOrEqual(0.13);
+    expect(p.estimate.usd).toBeLessThanOrEqual(0.135);
     expect(p.maxUsd).toBe(0.15);
     const job = await run(p);
     expect(job.status, JSON.stringify(job.error)).toBe('done');
+
+    // One cropped card in the same look: the job paused once, then redrew the photo.
+    const confirms = job.events.filter((e) => e.type === 'confirm');
+    expect(confirms).toHaveLength(1);
+    const confirm = (confirms[0] as Extract<JobInfo['events'][number], { type: 'confirm' }>).confirm;
+    expect(confirm.facts.join('\n')).toMatch(/jedna karta przycięta do krawędzi/);
+    expect(confirm.facts.join('\n')).toMatch(/przerysowana ze zdjęcia/);
+    expect(confirm.remaining.calls.map((c) => `${c.count} × ${c.label} (${c.model})`)).toEqual([
+      '1 × ramka (przerysowanie zdjęcia) (gpt-image-2.5-sunburst)',
+      '2 × ikona (gpt-image-2.5-flare)',
+      '1 × kontrola jakości (gpt-6-luna)',
+    ]);
+    expect(confirm.spentUsd).toBeGreaterThan(0);
+    expect(confirm.spentUsd + confirm.remaining.usd).toBeLessThan(0.15);
+    expect(job.result!.quality).toEqual({ ok: true, problems: [] });
 
     const id = 'karta-testowa';
     const paths = job.result!.files.map((f) => f.path).sort();
@@ -310,9 +359,12 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     ]);
     expect(job.result!.files.find((f) => f.path.endsWith('frame.png'))?.costUsd).toBeGreaterThan(0);
 
-    // Calls: exactly one text call (the read), one edit (the frame), one generation per icon.
+    // Calls: the read and the quality gate (text), one edit (the frame), one generation per icon.
     const text = runtime.registry.text('openai-text', runtime.config.get().providers['openai-text']!) as unknown as FakeProvider;
-    expect(text.calls.map((c) => c.schema?.name)).toEqual(['card-read']);
+    expect(text.calls.map((c) => c.schema?.name)).toEqual(['card-read', 'quality-gate']);
+    // The gate looked at the trim preview.
+    expect(text.calls[1]!.images?.[0]?.name).toBe('trim.png');
+    expect(text.calls[1]!.model).toBe('gpt-6-luna');
     expect(text.calls[0]!.images).toHaveLength(1);
     expect(text.calls[0]!.model).toBe('gpt-6.1-terra');
     expect(text.calls[0]!.effort).toBe('high');
@@ -384,7 +436,7 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     expect(p.mode).toBe('trace');
     expect(p.stages.map((s) => s.stage)).toEqual(['card-read', 'template-build']);
     expect(p.estimate.usd).toBeGreaterThan(0);
-    expect(p.estimate.usd).toBeLessThan(0.03);
+    expect(p.estimate.usd).toBeLessThan(0.035);
     const job = await run(p);
     expect(job.status, JSON.stringify(job.error)).toBe('done');
     expect(fake('openai-image').imageCalls).toHaveLength(0);
@@ -430,28 +482,156 @@ describe('template pipeline (fake providers, fake snapper)', () => {
     expect((await post('/studio/api/assistant/run', { plan: p.id })).status).toBe(409);
   });
 
-  it('style and layout wishes reach the card read; the answered card size (65x100) becomes the template size', async () => {
+  /** The live failure of 2026-12-04: a photo of many 7 Wonders cards, „same variables, layout closer to it, anime style”, 65x100. */
+  const WONDERS = 'Gra to 7 cudow swiata. Te same zmienne beda, ale chce design blizszy temu pod wzgledem ukladu karty. Szata graficzna moze byc w stylu anime. 65x100';
+  const textFake = () => runtime.registry.text('openai-text', runtime.config.get().providers['openai-text']!) as unknown as FakeProvider;
+
+  it('many cards + a new style: pauses with the understanding and a wireframe before any image, then draws a FRESH frame (flare), never edits the photo', async () => {
     await setup(FAKE_PROVIDERS());
-    const prompt = 'zrób szablon z tej karty w stylu anime, układ bliższy 7 Cudom Świata\n\nPytanie asystenta: Jaki jest rozmiar karty w mm? Domyślnie 63×88.\nOdpowiedź: 65x100';
-    const p = await plan(prompt, ['uploads/karta.png']);
-    expect(p.intent).toBe('template-from-reference');
-    const job = await run(p);
-    expect(job.status, JSON.stringify(job.error)).toBe('done');
-
-    const text = runtime.registry.text('openai-text', runtime.config.get().providers['openai-text']!) as unknown as FakeProvider;
-    const read = text.calls.find((c) => c.schema?.name === 'card-read')!;
-    const input = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(read.messages.at(-1)!.content)![1]!) as { request: string; cardSizeMm: unknown };
+    const p = await plan(WONDERS, ['uploads/karta.png']);
+    expect(p).toMatchObject({ intent: 'template-from-reference', mode: 'rebuild' });
+    const id = await start(p);
+    const waiting = await settle(id);
+    expect(waiting.status).toBe('waiting');
+    // Nothing paid for pictures yet: only the read.
+    expect(fake('openai-image').imageCalls).toHaveLength(0);
+    expect(textFake().calls.map((c) => c.schema?.name)).toEqual(['card-read']);
+    const read = textFake().calls[0]!;
+    const input = JSON.parse(/```json\n([\s\S]*?)\n```/.exec(read.messages[0]!.content)![1]!) as { request: string; cardSizeMm: unknown };
     expect(input.request).toContain('w stylu anime');
-    expect(input.request).toContain('układ bliższy 7 Cudom Świata');
     expect(input.cardSizeMm).toEqual({ width: 65, height: 100 });
-    // The rules tell the model to apply the wishes to the frame redraw, every icon prompt and the slots.
-    expect(read.system).toMatch(/frameEditPrompt and into EVERY component imagePrompt/);
-    expect(read.system).toMatch(/give the slots the boxes of that NEW layout/);
+    // The read is asked to classify the picture and describe one flat card, never the photo.
+    expect(read.system).toMatch(/Classify the picture/);
+    expect(read.system).toMatch(/FLAT and straight/);
 
-    expect((await post(`/studio/api/assistant/jobs/${job.id}/accept`)).status).toBe(200);
-    const yaml = parse(readFileSync(join(ws.root, 'templates/karta-testowa/template.yaml'), 'utf8')) as { size: unknown };
+    const c = waiting.confirm!;
+    expect(c.understanding).toMatch(/^Rozumiem to tak:.*7 Cudów.*anime/);
+    expect(c.facts.join('\n')).toMatch(/zdjęcie wielu kart/);
+    expect(c.facts.join('\n')).toMatch(/nowy styl \(anime/);
+    expect(c.facts.join('\n')).toMatch(/narysowana od nowa .*zdjęcie nie jest jej podstawą/);
+    expect(c.facts.join('\n')).toMatch(/65×100 mm/);
+    // The wireframe at the target size, the type-colour band tinted, the slots labelled.
+    expect(c.wireframe).toContain('viewBox="0 0 65 100"');
+    expect(c.wireframe).toMatch(/data-zone="kolor"><rect [^>]*fill="#b03a2e" fill-opacity="0.35"/);
+    expect(c.wireframe).toContain('>tytuł<');
+    // Normalisation: the duplicated title dropped, the icons moved into the icon area, an art slot added.
+    expect(c.warnings.join('\n')).toMatch(/Pominięto powtórzone pola: tytuł/);
+    expect(c.warnings.join('\n')).toMatch(/Przeniesiono do pola ikon: icons/);
+    expect(c.warnings.join('\n')).toMatch(/Dodano pole ilustracji/);
+    // The rest of the job, exactly: a fresh frame on flare, the icons, the gate.
+    expect(c.remaining.calls.map((x) => `${x.count} × ${x.label} (${x.model})`)).toEqual([
+      '1 × ramka (nowa, z układu) (gpt-image-2.5-flare)',
+      '2 × ikona (gpt-image-2.5-flare)',
+      '1 × kontrola jakości (gpt-6-luna)',
+    ]);
+    expect(c.spentUsd + c.remaining.usd).toBeLessThanOrEqual(0.15);
+    expect(c.blocked).toBeUndefined();
+
+    expect((await post(`/studio/api/assistant/jobs/${id}/continue`)).status).toBe(200);
+    const job = await settle(id);
+    expect(job.status, JSON.stringify(job.error)).toBe('done');
+    expect(await (await http(`/studio/api/assistant/jobs/${id}/events`)).text()).toContain('event: confirm');
+
+    // The frame was generated by flare from the layout, with no input picture; nothing was edited.
+    const images = fake('openai-image');
+    expect(images.edits).toHaveLength(0);
+    const frame = images.imageCalls.find((x) => x.size === '1024x1536')!;
+    expect(frame).toMatchObject({ model: 'gpt-image-2.5-flare', quality: 'medium' });
+    expect(frame.refs ?? []).toHaveLength(0);
+    expect(frame.prompt).toMatch(/Art style: anime/);
+    expect(frame.prompt).toMatch(/a band at x 0%–100%, y 0%–20%: .*neutral light grey/);
+    expect(frame.prompt).toMatch(/illustration area .*no illustration/);
+    expect(frame.prompt).toMatch(/No text/);
+
+    // A design at 65x100 without the photo: no reference picture, the zone cut from the band's geometry.
+    const files = job.result!.files.map((f) => f.path);
+    expect(files).toContain('templates/karta-cudu/frame.png');
+    expect(files).toContain('templates/karta-cudu/zones/kolor.png');
+    expect(files).not.toContain('templates/karta-cudu/reference.png');
+    expect(job.result!.design!.zones.map((z) => z.name)).toEqual(['kolor']);
+    expect(job.result!.design!.zones[0]!.coverage).toBeCloseTo(0.2, 1);
+    expect(job.result!.design!.understanding).toMatch(/^Rozumiem to tak/);
+    // One title, an art slot, the icons in the icon area.
+    expect(job.result!.design!.slots.map((s) => s.role).sort()).toEqual(['art', 'cost', 'icons', 'title', 'value']);
+    expect(job.result!.quality).toEqual({ ok: true, problems: [] });
+    expect(job.result!.costUsd).toBeLessThanOrEqual(0.15);
+
+    expect((await post(`/studio/api/assistant/jobs/${id}/accept`)).status).toBe(200);
+    const yaml = parse(readFileSync(join(ws.root, 'templates/karta-cudu/template.yaml'), 'utf8')) as {
+      size: unknown;
+      reference?: unknown;
+      layers: { id: string; box: number[]; zones?: unknown[] }[];
+    };
     expect(yaml.size).toEqual({ width: 65, height: 100 });
+    expect(yaml.reference).toBeUndefined();
+    expect(yaml.layers[0]!.zones).toEqual([{ mask: 'zones/kolor.png', color: 'var(--kolor)', blend: 'multiply' }]);
+    expect(yaml.layers.filter((l) => l.id.startsWith('title'))).toHaveLength(1);
+    // The icons slot sits in the icon area (0.25, 0.11, 0.5, 0.08 of 65x100).
+    expect(yaml.layers.find((l) => l.id === 'icons')!.box).toEqual([16.25, 11, 32.5, 8]);
     expect(job.result!.warnings.join('\n')).not.toMatch(/Przyjęto rozmiar karty/);
+  });
+
+  it('„Popraw” sends the correction back into the read as an extra message and asks again; „Anuluj” stops before any image', async () => {
+    await setup(FAKE_PROVIDERS());
+    const id = await start(await plan(WONDERS, ['uploads/karta.png']));
+    const first = await settle(id);
+    expect(first.status).toBe('waiting');
+    expect(first.confirm).toMatchObject({ corrections: 0, correctionsLeft: 3 });
+    expect((await post(`/studio/api/assistant/jobs/${id}/correct`, { text: '  ' })).status).toBe(400);
+    expect((await post(`/studio/api/assistant/jobs/${id}/correct`, { text: 'Kolumna kosztu ma być po prawej stronie.' })).status).toBe(200);
+    const second = await settle(id);
+    expect(second.status).toBe('waiting');
+    expect(second.confirm).toMatchObject({ corrections: 1, correctionsLeft: 2 });
+    // The second read: the request, the first answer, the correction (the picture goes with it).
+    const reads = textFake().calls.filter((c) => c.schema?.name === 'card-read');
+    expect(reads).toHaveLength(2);
+    expect(reads[1]!.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect(JSON.parse(reads[1]!.messages[1]!.content)).toMatchObject({ input: { kind: 'many-cards' } });
+    expect(reads[1]!.messages[2]!.content).toContain('Kolumna kosztu ma być po prawej stronie.');
+    expect(reads[1]!.images).toHaveLength(1);
+    // Still no picture paid for; the cost so far is two reads.
+    expect(fake('openai-image').imageCalls).toHaveLength(0);
+    expect(ledger().filter((e) => e.stage === 'card-read')).toHaveLength(2);
+    expect(second.confirm!.spentUsd).toBeGreaterThan(first.confirm!.spentUsd);
+
+    // „Anuluj”: the job ends, nothing more is called or written.
+    expect((await post(`/studio/api/assistant/jobs/${id}/reject`)).status).toBe(200);
+    expect((await getJob(id)).status).toBe('rejected');
+    expect((await post(`/studio/api/assistant/jobs/${id}/continue`)).status).toBe(409);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fake('openai-image').imageCalls).toHaveLength(0);
+    expect(await ws.has('templates/karta-cudu/template.yaml')).toBe(false);
+    // The next request may start.
+    expect((await post('/studio/api/assistant/run', { plan: (await plan(WONDERS, ['uploads/karta.png'])).id })).status).toBe(200);
+  });
+
+  it('a paused job blocks another run; continue is refused when not waiting', async () => {
+    await setup(FAKE_PROVIDERS());
+    const id = await start(await plan(WONDERS, ['uploads/karta.png']));
+    expect((await settle(id)).status).toBe('waiting');
+    const other = await plan('zrób szablon z tej karty 63x88', ['uploads/karta.png']);
+    expect((await post('/studio/api/assistant/run', { plan: other.id })).status).toBe(409);
+    expect((await post(`/studio/api/assistant/jobs/${id}/continue`)).status).toBe(200);
+    expect((await settle(id)).status).toBe('done');
+    expect((await post(`/studio/api/assistant/jobs/${id}/continue`)).status).toBe(409);
+  });
+
+  it('the quality gate puts a clear warning on a bad result instead of presenting it as a success', async () => {
+    const verdict = { singleCard: false, clean: false, layoutMatches: true, problems: ['Na karcie widać fragment innej karty i plamy koloru.'] };
+    await setup(FAKE_PROVIDERS().replace('options: { cachedInputTokens: 0 }', `options: { cachedInputTokens: 0, responses: { quality-gate: ${JSON.stringify(verdict)} } }`));
+    const job = await run(await plan(WONDERS, ['uploads/karta.png']));
+    expect(job.status, JSON.stringify(job.error)).toBe('done');
+    expect(job.result!.quality).toEqual({ ok: false, problems: ['Na karcie widać fragment innej karty i plamy koloru.'] });
+    expect(job.result!.warnings.join('\n')).toMatch(/Kontrola jakości: wynik nie wygląda na pojedynczą, czystą kartę .*fragment innej karty/);
+  });
+
+  it('confirm: false runs straight through (no pause)', async () => {
+    await setup(`${FAKE_PROVIDERS()}intents:\n  template-from-reference:\n    maxUsd: 0.15\n    stages:\n      - { stage: card-read, provider: openai-text, model: gpt-6.1-terra, params: { maxIcons: 2, confirm: false } }\n      - { stage: image-edit, provider: openai-image, model: gpt-image-2.5-sunburst, modes: [rebuild], params: { generateModel: gpt-image-2.5-flare } }\n      - { stage: template-build, provider: local, model: code }\n`);
+    const id = await start(await plan(WONDERS, ['uploads/karta.png']));
+    const job = await settle(id);
+    expect(job.status, JSON.stringify(job.error)).toBe('done');
+    expect(job.events.some((e) => e.type === 'confirm')).toBe(false);
+    expect(fake('openai-image').imageCalls.map((c) => c.model)).toEqual(['gpt-image-2.5-flare']);
   });
 
   it('frame from a description: draws the frame, reads it, draws its symbols, builds the template', async () => {

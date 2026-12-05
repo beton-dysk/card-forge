@@ -6,8 +6,12 @@
  *   assistant panel: question -> plan (intent, stages, estimate) -> run (SSE progress)
  *   -> diff + preview -> „Zachowaj” -> deck.yaml on disk -> „Cofnij”
  *
- *   a design from a photo: big preview, slots by role, colour zones -> „Zachowaj i otwórz
- *   wygląd” -> the template view -> „Użyj w grze” -> the studio home with the design chosen
+ *   a design from a photo: the pause after the read („Rozumiem to tak”, wireframe) -> „Dalej”
+ *   -> big preview, slots by role, colour zones -> „Zachowaj i otwórz wygląd” -> the template
+ *   view -> „Użyj w grze” -> the studio home with the design chosen
+ *
+ *   a photo of many cards in a new style (the 7 Wonders case): the pause says so, „Popraw”
+ *   asks again, „Dalej” draws a fresh frame; the saved design has no photo reference
  *
  * Run with `scripts/export-docker.sh test:e2e tests/e2e/studio-assistant.spec.ts`.
  */
@@ -53,6 +57,7 @@ intents:
       - { stage: vectorize, provider: local, model: vtracer, modes: [rebuild] }
       - { stage: zones, provider: local, model: sharp, modes: [rebuild] }
       - { stage: template-build, provider: local, model: code }
+      - { stage: quality-gate, provider: fake, model: fake-model, modes: [rebuild] }
 `;
 
 let server: ChildProcess | undefined;
@@ -209,7 +214,15 @@ test('assistant: a design from a photo shows its preview, slots and zones, and o
   const plan = panel.locator('.plan-card');
   await expect(plan.getByRole('heading')).toContainText('Wygląd karty ze zdjęcia');
   await expect(plan.locator('.stages')).toContainText('Strefy koloru — local / sharp · bez kosztów');
+  await expect(plan.locator('.stages')).toContainText('Kontrola jakości — fake / fake-model');
   await plan.getByRole('button', { name: 'Wykonaj' }).click();
+
+  // The job pauses after the read: what was understood, the wireframe, then „Dalej”.
+  const confirm = panel.locator('.confirm-card');
+  await expect(confirm.getByRole('heading', { name: 'Sprawdź, zanim narysuję' })).toBeVisible({ timeout: 120_000 });
+  await expect(confirm.locator('.understanding')).toContainText('Rozumiem to tak');
+  await expect(confirm.locator('.facts')).toContainText('przerysowana ze zdjęcia');
+  await confirm.getByRole('button', { name: 'Dalej' }).click();
 
   const job = panel.locator('.job');
   await expect(job.getByRole('heading', { name: 'Nowy wygląd: Karta testowa' })).toBeVisible({ timeout: 120_000 });
@@ -243,5 +256,62 @@ test('assistant: a design from a photo shows its preview, slots and zones, and o
   await expect(page).toHaveURL(/#\/game\/gra-testowa\/new-type\?design=karta-testowa$/);
   await expect(page.locator('.design-pick[data-design="karta-testowa"]')).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('.slot-layer .slot').first()).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('assistant: a photo of many cards in a new style is confirmed first (wireframe, Popraw), then drawn as a fresh frame', async ({ page }) => {
+  test.setTimeout(180_000);
+  page.on('dialog', (d) => void d.accept());
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  await page.goto(`${ORIGIN}/studio/login`);
+  await page.getByLabel('Hasło').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Zaloguj' }).click();
+  await expect(page.getByRole('heading', { name: 'Studio kart' })).toBeVisible();
+  const panel = page.locator('aside.assistant[data-view="home"]');
+
+  // Stands in for the marketing photo of many cards on a table.
+  const photo = await sharp(
+    Buffer.from(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="#6b4a2f"/><rect x="80" y="60" width="200" height="300" fill="#b03a2e" transform="rotate(-12 180 210)"/><rect x="380" y="120" width="200" height="300" fill="#2e7d32" transform="rotate(8 480 270)"/></svg>',
+    ),
+  )
+    .png()
+    .toBuffer();
+  await panel.getByLabel('Załącz obraz').setInputFiles({ name: 'cuda.png', mimeType: 'image/png', buffer: photo });
+  await expect(panel.locator('.attachments')).toContainText('cuda');
+  await panel.getByLabel('Prośba do asystenta').fill('Gra to 7 cudow swiata. Chce design blizszy temu pod wzgledem ukladu karty. Szata graficzna moze byc w stylu anime. 65x100');
+  await panel.getByRole('button', { name: 'Zaplanuj' }).click();
+  await panel.locator('.plan-card').getByRole('button', { name: 'Wykonaj' }).click();
+
+  const confirm = panel.locator('.confirm-card');
+  await expect(confirm.getByRole('heading', { name: 'Sprawdź, zanim narysuję' })).toBeVisible({ timeout: 120_000 });
+  await expect(confirm.locator('.understanding')).toContainText('Rozumiem to tak: chcesz układ kart z 7 Cudów Świata');
+  await expect(confirm.locator('.facts')).toContainText('zdjęcie wielu kart');
+  await expect(confirm.locator('.facts')).toContainText('narysowana od nowa');
+  await expect(confirm.locator('.facts')).toContainText('65×100 mm');
+  await expect(confirm.locator('.wireframe img')).toBeVisible();
+  expect(await confirm.locator('.wireframe img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(confirm.locator('.estimate')).toContainText('Dalej kosztuje ok.');
+
+  // „Popraw”: the read runs again with the correction and asks again.
+  await confirm.getByLabel('Poprawka').fill('Kolumna kosztu ma być po prawej stronie.');
+  await confirm.getByRole('button', { name: 'Popraw' }).click();
+  await expect(panel.locator('.confirm-card')).toContainText('zostało 2', { timeout: 60_000 });
+  if (process.env.CF_E2E_SHOTS) await page.screenshot({ path: join(ROOT, 'out/e2e/studio-design-confirm.png'), fullPage: true });
+
+  await panel.locator('.confirm-card').getByRole('button', { name: 'Dalej' }).click();
+  const job = panel.locator('.job');
+  await expect(job.getByRole('heading', { name: 'Nowy wygląd: Karta cudu' })).toBeVisible({ timeout: 120_000 });
+  await expect(job.locator('.understanding')).toContainText('Rozumiem to tak');
+  await expect(job.locator('.quality')).toHaveCount(0);
+  await expect(job.locator('.design-zones')).toContainText('kolor');
+  await job.getByRole('button', { name: 'Zachowaj i otwórz wygląd' }).click();
+  await expect(page).toHaveURL(/#\/template\/karta-cudu$/);
+  const saved = parse(readFileSync(join(WORKSPACE, 'templates/karta-cudu/template.yaml'), 'utf8')) as { size: unknown; reference?: unknown };
+  expect(saved.size).toEqual({ width: 65, height: 100 });
+  // A fresh frame: the photo of someone else's cards is not part of the design.
+  expect(saved.reference).toBeUndefined();
   expect(errors).toEqual([]);
 });

@@ -598,7 +598,7 @@ describe('OpenAI defaults', () => {
       }
     }
     // A fixed pipeline of cheap calls; the template agent and gpt-6.2-sol are an optional plugin only.
-    expect(c.intents['template-from-reference']?.stages.map((s) => s.stage)).toEqual(['card-read', 'image-edit', 'image-gen', 'vectorize', 'zones', 'template-build']);
+    expect(c.intents['template-from-reference']?.stages.map((s) => s.stage)).toEqual(['card-read', 'image-edit', 'image-gen', 'vectorize', 'zones', 'template-build', 'quality-gate']);
     expect(c.intents['frame-from-description']?.stages.map((s) => s.stage)).toEqual(['image-prompt', 'image-gen', 'card-read', 'image-gen', 'vectorize', 'zones', 'template-build']);
     for (const [intent, def] of Object.entries(c.intents)) {
       for (const s of def!.stages) {

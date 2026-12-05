@@ -7,6 +7,9 @@
  * - run(planId): a job copies the files the stages need into a temporary directory and runs
  *   the stages there, never in the workspace. Progress goes to subscribers (SSE). The result
  *   is a file diff plus rendered previews of the changed cards.
+ * - A stage may ask for confirmation (StageOutput.confirm): the job pauses (status `waiting`,
+ *   event `confirm` with the rest's estimate) until proceed(jobId) („Dalej”), correct(jobId,
+ *   text) („Popraw”: the stage runs again with ctx.state.confirmCorrections) or reject(jobId).
  * - accept(jobId): writes the changed files into the workspace (each write snapshots the
  *   previous version into .history/, so „Cofnij” works); refused when a file changed in the
  *   workspace meanwhile. reject(jobId): discards the job.
@@ -32,6 +35,8 @@ import {
   StageError,
   type AssistantRequest,
   type Billing,
+  type Confirmation,
+  type ConfirmRequest,
   type DesignSummary,
   type Effort,
   type EstimateCall,
@@ -39,6 +44,7 @@ import {
   type Intent,
   type PipelineMode,
   type PreviewMode,
+  type QualityVerdict,
   type RoutedRequest,
   type StageContext,
   type StageOutput,
@@ -91,7 +97,20 @@ export interface Plan {
   configError?: string;
 }
 
-export type JobStatus = 'running' | 'done' | 'failed' | 'accepted' | 'rejected';
+/** `waiting`: paused for the user's confirmation (a stage's StageOutput.confirm). */
+export type JobStatus = 'running' | 'waiting' | 'done' | 'failed' | 'accepted' | 'rejected';
+
+/** A job still in progress: running, or paused for the user's confirmation. */
+export const isLive = (status: JobStatus): boolean => status === 'running' || status === 'waiting';
+
+/** Most corrections („Popraw”) at one confirmation step; each costs one more text call. */
+export const MAX_CORRECTIONS = 3;
+/** Longest correction, characters. */
+const MAX_CORRECTION = 1000;
+/** A job waiting for confirmation this long is cancelled. */
+const WAIT_TTL_MS = 30 * 60 * 1000;
+
+type Decision = { kind: 'continue' } | { kind: 'correct'; text: string };
 
 export interface FileChange {
   path: string;
@@ -116,12 +135,16 @@ export interface JobResult {
   planUsd: number;
   /** A new design the job made (template-build): the result view shows it and links to it. */
   design?: DesignSummary;
+  /** The quality gate's verdict (quality-gate): a failed one is shown as a warning at the top. */
+  quality?: QualityVerdict;
 }
 
 export type JobEvent =
   | { type: 'stage'; stage: string; status: 'start' | 'done'; message?: string }
   | { type: 'call'; stage: string; call: CallInfo; error?: string }
   | { type: 'progress'; stage: string; message: string }
+  /** The job paused: the user confirms („Dalej”), corrects („Popraw”) or cancels („Anuluj”). */
+  | { type: 'confirm'; stage: string; confirm: Confirmation }
   | { type: 'done'; result: JobResult }
   | { type: 'error'; message: string; details: string[] }
   | { type: 'end'; status: JobStatus };
@@ -134,6 +157,8 @@ export interface JobInfo {
   events: (JobEvent & { seq: number })[];
   result?: JobResult;
   error?: { message: string; details: string[] };
+  /** What the paused job asks (status `waiting`). */
+  confirm?: Confirmation;
 }
 
 interface Job extends JobInfo {
@@ -144,6 +169,8 @@ interface Job extends JobInfo {
   listeners: Set<(e: JobEvent & { seq: number }) => void>;
   abort: AbortController;
   finishedAt?: number;
+  /** Set while the job waits for confirmation: resumes it. */
+  decide?: (d: Decision) => void;
 }
 
 export interface AssistantOptions {
@@ -269,7 +296,7 @@ export class Assistant {
     const now = this.now();
     for (const [id, p] of this.plans) if (now - p.at > PLAN_TTL_MS) this.plans.delete(id);
     for (const [id, job] of this.jobs) {
-      if (job.status !== 'running' && now - (job.finishedAt ?? now) > JOB_TTL_MS) {
+      if (!isLive(job.status) && now - (job.finishedAt ?? now) > JOB_TTL_MS) {
         void rm(job.dir, { recursive: true, force: true });
         this.jobs.delete(id);
       }
@@ -369,7 +396,7 @@ export class Assistant {
   }
 
   info(id: string): JobInfo {
-    const { dir: _d, request: _r, originals: _o, listeners: _l, abort: _a, finishedAt: _f, ...info } = this.job(id);
+    const { dir: _d, request: _r, originals: _o, listeners: _l, abort: _a, finishedAt: _f, decide: _c, ...info } = this.job(id);
     return info;
   }
 
@@ -377,7 +404,8 @@ export class Assistant {
   subscribe(id: string, listener: (e: JobEvent & { seq: number }) => void): () => void {
     const job = this.job(id);
     for (const e of job.events) listener(e);
-    if (job.status === 'running') job.listeners.add(listener);
+    // A paused job keeps its subscribers: after „Dalej” the same stream goes on.
+    if (isLive(job.status)) job.listeners.add(listener);
     return () => job.listeners.delete(listener);
   }
 
@@ -394,7 +422,7 @@ export class Assistant {
     const { plan, request } = entry;
     if (plan.question || plan.unsupported || !plan.stages.length) throw new StudioError(409, 'Tego planu nie da się wykonać.');
     if (plan.blocked) throw new StudioError(409, plan.blocked);
-    if (this.starting || [...this.jobs.values()].some((j) => j.status === 'running')) throw new StudioError(409, 'Inne zadanie jeszcze trwa; poczekaj na nie.');
+    if (this.starting || [...this.jobs.values()].some((j) => isLive(j.status))) throw new StudioError(409, 'Inne zadanie jeszcze trwa (albo czeka na potwierdzenie); poczekaj na nie albo je anuluj.');
     // Claimed before the first await, so two runs sent together cannot both start.
     this.starting = true;
     try {
@@ -469,14 +497,16 @@ export class Assistant {
 
   private async execute(job: Job, steps: StageContext['step'][]): Promise<void> {
     const config = this.runtime.config.get();
-    const outputs: StageOutput[] = [];
+    // By step index: a stage run again after a correction replaces its output.
+    const ran: StageOutput[] = [];
     let costUsd = 0;
     let planUsd = 0;
     const state: Record<string, unknown> = {};
     // One cost cap for the whole job, across its stages.
     const budget = { maxUsd: config.intents[job.request.intent]?.maxUsd, spentUsd: 0 };
     try {
-      for (const step of steps) {
+      for (let i = 0; i < steps.length; ) {
+        const step = steps[i]!;
         const stage = this.runtime.registry.stage(step.stage);
         this.emit(job, { type: 'stage', stage: step.stage, status: 'start' });
         const runtime = this.runtime.forJob(
@@ -502,9 +532,20 @@ export class Assistant {
             signal: job.abort.signal,
           }),
         );
-        outputs.push(out);
+        ran[i] = out;
         this.emit(job, { type: 'stage', stage: step.stage, status: 'done', message: out.summary });
+        // A stage that asks for confirmation pauses the job before the next one (none after the last).
+        if (out.confirm && i < steps.length - 1 && !job.abort.signal.aborted) {
+          const decision = await this.awaitDecision(job, step, out.confirm, steps.slice(i + 1), state, budget);
+          if (decision.kind === 'correct') {
+            // The same stage again, with the correction (it reads ctx.state.confirmCorrections).
+            state.confirmCorrections = [...((state.confirmCorrections as string[] | undefined) ?? []), decision.text];
+            continue;
+          }
+        }
+        i++;
       }
+      const outputs = ran.filter((o): o is StageOutput => Boolean(o));
       if (job.abort.signal.aborted) return;
       const fileCosts = Object.assign({}, ...outputs.map((o) => o.fileCosts ?? {})) as Record<string, number>;
       const files = (await this.changes(job)).map((f) => (Object.hasOwn(fileCosts, f.path) ? { ...f, costUsd: round(fileCosts[f.path]!) } : f));
@@ -522,6 +563,8 @@ export class Assistant {
       };
       const design = outputs.findLast((o) => o.design)?.design;
       if (design) result.design = design;
+      const quality = outputs.findLast((o) => o.quality)?.quality;
+      if (quality) result.quality = quality;
       if (job.abort.signal.aborted) return;
       job.result = result;
       job.status = 'done';
@@ -542,6 +585,103 @@ export class Assistant {
         job.listeners.clear();
       }
     }
+  }
+
+  /* ---------------------------------------------------------------- confirmation */
+
+  /**
+   * Pauses the job (status `waiting`, event `confirm`) until „Dalej” (proceed), „Popraw”
+   * (correct) or „Anuluj” (reject, which aborts it); cancelled after WAIT_TTL_MS. The question
+   * carries the estimate of the rest of the job, made now that the stage's answer is known
+   * (e.g. the frame call card-read chose and the number of icons it listed).
+   */
+  private async awaitDecision(job: Job, step: StageContext['step'], ask: ConfirmRequest, rest: StageContext['step'][], state: Record<string, unknown>, budget: { maxUsd?: number; spentUsd: number }): Promise<Decision> {
+    const remaining: Confirmation['remaining'] = { usd: 0, calls: [] };
+    // Estimates only read; a copy keeps them from leaving anything in the job's state.
+    const scratch = { ...state };
+    for (const s of rest) {
+      try {
+        const est = await this.runtime.registry.stage(s.stage).estimate(
+          this.stageContext({
+            step: s,
+            request: job.request,
+            jobId: job.id,
+            filesDir: join(job.dir, 'files'),
+            workDir: join(job.dir, 'work'),
+            library: () => this.jobLibrary(job),
+            progress: () => {},
+            state: scratch,
+          }),
+        );
+        remaining.usd = round(remaining.usd + est.usd);
+        remaining.calls.push(...(est.calls ?? []));
+      } catch (err) {
+        this.log.warn(`studio: job ${job.id}: estimate of ${s.stage} failed: ${String(err)}`);
+      }
+    }
+    const corrections = (state.confirmCorrections as string[] | undefined)?.length ?? 0;
+    const confirm: Confirmation = {
+      ...ask,
+      stage: step.stage,
+      remaining,
+      spentUsd: round(budget.spentUsd),
+      ...(budget.maxUsd !== undefined ? { maxUsd: budget.maxUsd } : {}),
+      corrections,
+      correctionsLeft: Math.max(0, MAX_CORRECTIONS - corrections),
+    };
+    if (budget.maxUsd !== undefined && budget.spentUsd + remaining.usd > budget.maxUsd + 1e-9) {
+      confirm.blocked = `Dalsze etapy (ok. ${usd(remaining.usd)}) razem z wydanym już ${usd(budget.spentUsd)} przekroczyłyby limit zadania (${usd(budget.maxUsd)}). Anuluj i zacznij od nowa.`;
+    }
+    job.status = 'waiting';
+    job.confirm = confirm;
+    this.emit(job, { type: 'confirm', stage: step.stage, confirm });
+    return new Promise<Decision>((resolve, reject) => {
+      const timer = setTimeout(() => void this.reject(job.id).catch(() => undefined), WAIT_TTL_MS);
+      timer.unref?.();
+      const cleanup = () => {
+        clearTimeout(timer);
+        job.abort.signal.removeEventListener('abort', onAbort);
+        job.decide = undefined;
+      };
+      const onAbort = () => {
+        cleanup();
+        reject(new Error('cancelled'));
+      };
+      job.abort.signal.addEventListener('abort', onAbort, { once: true });
+      job.decide = (d) => {
+        cleanup();
+        job.status = 'running';
+        job.confirm = undefined;
+        resolve(d);
+      };
+    });
+  }
+
+  private waiting(id: string): Job & { confirm: Confirmation; decide: (d: Decision) => void } {
+    const job = this.job(id);
+    if (job.status !== 'waiting' || !job.decide || !job.confirm) throw new StudioError(409, 'To zadanie nie czeka na potwierdzenie.');
+    return job as Job & { confirm: Confirmation; decide: (d: Decision) => void };
+  }
+
+  /** „Dalej”: the paused job goes on (the paid steps after the confirmation run). */
+  proceed(id: string): JobInfo {
+    const job = this.waiting(id);
+    if (job.confirm.blocked) throw new StudioError(409, job.confirm.blocked);
+    this.emit(job, { type: 'progress', stage: job.confirm.stage, message: 'Potwierdzono układ: dalej.' });
+    job.decide({ kind: 'continue' });
+    return this.info(id);
+  }
+
+  /** „Popraw”: the stage that asked runs again with the user's correction, then asks again. */
+  correct(id: string, text: unknown): JobInfo {
+    const job = this.waiting(id);
+    const correction = typeof text === 'string' ? text.trim() : '';
+    if (!correction) throw new StudioError(400, 'Napisz, co poprawić.');
+    if (correction.length > MAX_CORRECTION) throw new StudioError(400, `Poprawka jest za długa (limit ${MAX_CORRECTION} znaków).`);
+    if (job.confirm.correctionsLeft <= 0) throw new StudioError(409, `Limit poprawek (${MAX_CORRECTIONS}) wyczerpany: wybierz „Dalej” albo „Anuluj”.`);
+    this.emit(job, { type: 'progress', stage: job.confirm.stage, message: `Poprawka: ${correction.slice(0, 200)}` });
+    job.decide({ kind: 'correct', text: correction });
+    return this.info(id);
   }
 
   /** Files of the job copy that differ from the workspace state at the start. */
@@ -651,7 +791,9 @@ export class Assistant {
   async reject(id: string): Promise<void> {
     const job = this.job(id);
     if (job.status === 'accepted' || this.accepting.has(id)) throw new StudioError(409, 'Wynik został już zachowany.');
-    if (job.status === 'running') {
+    if (isLive(job.status)) {
+      job.confirm = undefined;
+      job.decide = undefined;
       job.abort.abort();
       job.finishedAt = this.now();
       job.status = 'rejected';

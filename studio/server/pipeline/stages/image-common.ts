@@ -95,6 +95,18 @@ export interface ImageState {
   iconNames?: string[];
   /** Icons card-read may list at most: image-gen's plan estimate counts this many. */
   plannedIcons?: number;
+  /**
+   * Where the frame comes from, decided after card-read (frameSourceOf in layout.ts): `edit`
+   * redraws the photo (same look, a single card cropped to its edges); `generate` draws a fresh
+   * frame from the read layout and style, never from the photo.
+   */
+  frameSource?: FrameSource;
+  /** Corrections the user sent at the confirmation step („Popraw”), oldest first (card-read). */
+  confirmCorrections?: string[];
+  /** card-read's raw answers, oldest first: each correction follows the answer it corrects. */
+  readAnswers?: string[];
+  /** The trim preview template-build rendered (absolute PNG path), for the quality gate. */
+  trimPreview?: string;
   /** Colour zones the zones stage cut out of the frame (masks in templates/<id>/zones/). */
   zones?: ZoneMask[];
   /** A debug picture of the zones (absolute path in the job's work directory), for the result view. */
@@ -112,8 +124,12 @@ export interface ZoneMask {
   mask: string;
   /** Share of the card the zone covers (0..1). */
   coverage: number;
-  /** Where the mask came from: the redrawn frame's grey or coloured areas, or the photo alone. */
-  source: 'frame-grey' | 'frame-color' | 'photo';
+  /**
+   * Where the mask came from: the redrawn frame's grey or coloured areas, the photo alone (colour
+   * keying), or the read layout's region boxes (`geometry`), refined by the frame's neutral grey
+   * or zone colour inside them (`geometry-frame`).
+   */
+  source: 'frame-grey' | 'frame-color' | 'photo' | 'geometry' | 'geometry-frame';
 }
 
 /** A text slot kind card-read may report. */
@@ -165,9 +181,55 @@ export interface CardZone {
   description: string;
 }
 
+/** What the attached picture is (card-read's classification). */
+export const INPUT_KINDS = ['single-card-cropped', 'single-card-photo', 'many-cards', 'sketch', 'not-a-card'] as const;
+export type InputKind = (typeof INPUT_KINDS)[number];
+
+/** Kinds of layout regions card-read describes on the flat card. */
+export const REGION_KINDS = ['band', 'title-ribbon', 'cost-column', 'icon-area', 'art', 'corner-marker', 'panel', 'border', 'other'] as const;
+export type RegionKind = (typeof REGION_KINDS)[number];
+
+/** Where the design's frame comes from. */
+export type FrameSource = 'edit' | 'generate';
+
+/** One region of the layout on the flat, normalised card. */
+export interface LayoutRegion {
+  /** Unique slug. */
+  id: string;
+  kind: RegionKind;
+  /** [x, y, w, h] as fractions 0..1 of the card. */
+  box: [number, number, number, number];
+  /** The zone (card-type colour) the region is painted in; undefined: a fixed colour. */
+  zone?: string;
+  /** What it is, English, one sentence. */
+  description: string;
+}
+
+/** What the user wants, as card-read understood the request. */
+export interface ReadIntent {
+  /** `same`: the look of the picture; `new-style`: a new art style (the request names it). */
+  look: 'same' | 'new-style';
+  /** The wanted art style in English (e.g. "anime, cel-shaded, clean ink outlines"); "" for the same look. */
+  style: string;
+  /** What the picture is for: its layout, its look, or both. */
+  photoUse: 'layout' | 'look' | 'both';
+}
+
 export interface CardReadResult {
   /** A short name for the template. */
   name: string;
+  /** What the picture is. */
+  input: InputKind;
+  /** What the request asks for. */
+  intent: ReadIntent;
+  /** The layout of ONE representative card, flat (fractions of the target card). */
+  regions: LayoutRegion[];
+  /** Polish paragraph: „Rozumiem to tak: …” — what will be built. */
+  understanding: string;
+  /** English prompt for drawing a NEW empty frame of this layout in the wanted style (fresh frame path). */
+  framePrompt: string;
+  /** Problems normalisation fixed (duplicated slots dropped, icons moved, an art slot added), Polish. */
+  fixes: string[];
   /** Width / height of the card as seen. */
   aspect: number;
   /** The picture shows only the card, cut at its edge. */

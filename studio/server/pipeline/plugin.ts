@@ -8,7 +8,9 @@
  * | POST /assistant/plan | {prompt, attachments, context} -> plan (intent, stages, estimate) or a question |
  * | POST /assistant/run | {plan} -> job |
  * | GET  /assistant/jobs/:id | job state and result |
- * | GET  /assistant/jobs/:id/events | progress (Server-Sent Events) |
+ * | GET  /assistant/jobs/:id/events | progress (Server-Sent Events; stays open while the job waits for confirmation) |
+ * | POST /assistant/jobs/:id/continue | „Dalej”: a job paused for confirmation goes on |
+ * | POST /assistant/jobs/:id/correct | {text} „Popraw”: the paused stage runs again with the correction |
  * | GET  /assistant/jobs/:id/previews/:n.png | rendered card preview |
  * | GET  /assistant/jobs/:id/files/<path> | a picture the job produced (PNG, SVG), for the diff view |
  * | POST /assistant/jobs/:id/accept | applies the result to the workspace |
@@ -19,7 +21,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { streamSSE } from 'hono/streaming';
 import type { StudioContext, StudioPlugin } from '../app.ts';
 import { StudioError } from '../paths.ts';
-import { Assistant } from './assistant.ts';
+import { Assistant, isLive } from './assistant.ts';
 import { StageCache } from './cache.ts';
 import { ConfigStore } from './config.ts';
 import { BudgetError, Ledger } from './ledger.ts';
@@ -30,6 +32,7 @@ import { deckEditStage } from './stages/deck-edit.ts';
 import { gameSetupStage } from './stages/game-setup.ts';
 import { imageEditStage, imageGenStage } from './stages/image-gen.ts';
 import { imagePromptStage } from './stages/image-prompt.ts';
+import { qualityGateStage } from './stages/quality-gate.ts';
 import { templateAgentStage } from './stages/template-agent.ts';
 import { templateBuildStage } from './stages/template-build.ts';
 import { vectorizeStage } from './stages/vectorize.ts';
@@ -53,7 +56,7 @@ export interface PipelineOptions {
  * The stages this build knows. template-agent stays registered as an optional plugin (an agent
  * loop; no default intent uses it): point an intent at it in pipeline.yaml to use it.
  */
-export const STAGES = [deckEditStage, gameSetupStage, imagePromptStage, imageGenStage, imageEditStage, vectorizeStage, cardReadStage, zonesStage, templateBuildStage, templateAgentStage];
+export const STAGES = [deckEditStage, gameSetupStage, imagePromptStage, imageGenStage, imageEditStage, vectorizeStage, cardReadStage, zonesStage, templateBuildStage, qualityGateStage, templateAgentStage];
 
 export function createPipeline(ctx: StudioContext, opts: PipelineOptions = {}): { assistant: Assistant; runtime: PipelineRuntime } {
   const registry = opts.registry ?? createRegistry({ env: opts.env ?? process.env, tmpRoot: opts.tmpRoot }, STAGES);
@@ -138,7 +141,8 @@ export function pipelinePlugin(opts: PipelineOptions = {}): StudioPlugin {
             writes = writes.then(() => stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) })).catch(() => undefined);
             if (e.type === 'end') resolve();
           });
-          if (assistant.info(id).status !== 'running') resolve();
+          // A paused job keeps the stream open: after „Dalej” its events go on here.
+          if (!isLive(assistant.info(id).status)) resolve();
           stream.onAbort(() => resolve());
         });
         unsubscribe();
@@ -174,6 +178,10 @@ export function pipelinePlugin(opts: PipelineOptions = {}): StudioPlugin {
         },
       });
     });
+
+    api.post('/assistant/jobs/:id/continue', (c) => c.json(assistant.proceed(c.req.param('id')), 200, noStore));
+
+    api.post('/assistant/jobs/:id/correct', small, async (c) => c.json(assistant.correct(c.req.param('id'), (await body(c)).text), 200, noStore));
 
     api.post('/assistant/jobs/:id/accept', async (c) => c.json(await assistant.accept(c.req.param('id')), 200, noStore));
 
