@@ -1,6 +1,6 @@
 /**
  * The library the studio UI sees: the bundled (repository) files, the published library
- * (`/studio/published/`) and the workspace (`/studio/files/`), both loaded like the gallery
+ * (`/studio/published/`) and the workspace (`/studio/files/`), both loaded like the embed
  * loads `/published/` (loadPublished). Bundled files win on path conflicts, then the
  * workspace, then what is already published.
  *

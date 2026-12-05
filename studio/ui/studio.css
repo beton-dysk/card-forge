@@ -1,4 +1,4 @@
-/* card-forge studio: plain CSS in the style of src/gallery/gallery.css. */
+/* card-forge studio: plain CSS. */
 :root {
   color-scheme: light;
   font-family: system-ui, sans-serif;
@@ -206,7 +206,31 @@ a.button.primary { background: var(--accent); border-color: var(--accent); color
 a.button.small { padding: 0.1rem 0.5rem; font-size: 0.8rem; }
 button.danger { color: var(--bad); }
 button.link { border: 0; background: none; padding: 0; color: var(--accent); font-family: ui-monospace, monospace; font-size: 0.85rem; }
-.crumb { margin: 0 0 0.5rem; }
+.crumb { margin: 0 0 0.5rem; font-size: 0.9rem; color: var(--muted); }
+.crumb [aria-current="page"] { color: inherit; }
+
+/* Tabs of the game page (Elementy, Galeria, Eksport, Ustawienia) and the element page (Dane, Pola, Wygląd) */
+.tabs { display: flex; gap: 0.25rem; flex-wrap: wrap; margin: 0.5rem 0 1.25rem; border-bottom: 1px solid var(--line); }
+.tab { padding: 0.45rem 0.9rem; border: 1px solid transparent; border-bottom: none; border-radius: 0.4rem 0.4rem 0 0; margin-bottom: -1px; color: var(--muted); }
+.tab:hover { color: var(--accent); text-decoration: none; }
+.tab[aria-current="page"] { color: inherit; font-weight: 600; background: var(--panel); border-color: var(--line); border-bottom: 1px solid var(--panel); }
+.badge.kind { color: var(--accent); border-color: #b9cde0; }
+.generator-links { margin: 0 0 0.5rem; }
+
+/* Galeria of a game */
+.gallery-element { margin-bottom: 1.5rem; }
+.gallery-element h2 { display: flex; align-items: baseline; gap: 0.25rem; }
+.gallery-grid { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.9rem; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+.gallery-grid li { display: grid; gap: 0.25rem; }
+.gallery-card { display: block; width: 100%; padding: 0; border: none; background: transparent; cursor: zoom-in; }
+.gallery-card cf-card { filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.25)); }
+.gallery-card:hover cf-card, .gallery-card:focus-visible cf-card { filter: drop-shadow(0 0 0 2px var(--accent)) drop-shadow(0 4px 12px rgba(0, 0, 0, 0.35)); }
+.gallery-label { font-family: ui-monospace, monospace; font-size: 0.75rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lightbox { border: none; border-radius: 0.6rem; padding: 1rem; max-width: min(92vw, 30rem); background: var(--panel); }
+.lightbox::backdrop { background: rgba(0, 0, 0, 0.6); }
+.lightbox-card { width: min(80vw, 26rem, calc((100vh - 10rem) * 63 / 88)); margin: 0 auto; }
+.lightbox-caption { text-align: center; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+.lightbox .controls { justify-content: center; }
 .nav-group { display: inline-flex; gap: 0.6rem; align-items: baseline; }
 .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
 label.check { display: inline-flex; gap: 0.35rem; align-items: center; }

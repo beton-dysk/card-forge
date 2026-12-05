@@ -34,6 +34,8 @@ export interface RawField {
 export interface RawType {
   id: string;
   name: string;
+  /** Element kind: cards (default), tokens, board, other. */
+  kind?: string;
   description?: string;
   design?: string;
   fields: RawField[];

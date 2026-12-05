@@ -1,8 +1,11 @@
 # card-forge studio
 
-The studio is a password-protected editor at `https://card-forge.<domain>/studio/`. It edits
-decks and templates in a private workspace on the NAS, previews cards live, and publishes a
-finished deck to the gallery with one click. Everything stays private until „Publikuj”.
+The studio is card-forge: a password-protected editor at `https://card-forge.<domain>/studio/`,
+and the site's home page (nginx redirects `/` there; there is no public gallery). It edits
+games, their elements (card types) and cards, designs, decks and templates in a private
+workspace on the NAS, previews cards live, exports them, and publishes finished cards to the
+published library (`/published/`, which other apps such as boardgame-studio load through the
+embed, docs/embed.md) with one click. Everything stays private until „Publikuj”.
 
 Every view has an AI assistant panel. You describe a change (optionally with pictures),
 check the plan and its cost, run it, and look at the diff and previews. Then you keep or
@@ -13,10 +16,14 @@ discard the result. See [AI assistant](#ai-assistant).
 ```
 browser ── Traefik ─┬─ /studio, /studio/...  (priority 1000) ──> card-forge-studio  (Node, :8080)
                     └─ everything else                       ──> card-forge         (nginx, :80)
+                                                                   `/` -> 302 /studio/; /embed/, /assets/, /published/
 ```
 
+- **Container `${APP_NAME}`** (nginx, `Dockerfile`): the embed module (`/embed/card-forge.js`,
+  `/assets/`) and the published library (`/published/`, `/published/index.json`), all with
+  CORS for other apps. `/` redirects to `/studio/` (`docker/nginx.conf`).
 - **Container `${APP_NAME}-studio`**: image `ghcr.io/beton-dysk/card-forge-studio`
-  (`Dockerfile.studio`, built by GitHub Actions like the gallery image; the NAS only pulls).
+  (`Dockerfile.studio`, built by GitHub Actions like the nginx image; the NAS only pulls).
   - Base: `mcr.microsoft.com/playwright:v1.65.2-noble`, so Node and Chromium are both there.
   - The image also has the Claude Code CLI, for the optional `claude-code` provider (unused
     by default), and `docs/authoring.md` + `docs/design.md`, from which the template agent's
@@ -35,10 +42,9 @@ browser ── Traefik ─┬─ /studio, /studio/...  (priority 1000) ──> c
   - `pipeline/`: the AI assistant (a `StudioPlugin`), see [AI assistant](#ai-assistant).
 - **Template agent** (`studio/agent/`): the sandbox tools, the system prompt and `studio-snap`,
   see [Template agent](#template-agent).
-- **UI** (`studio/ui/`): vanilla TypeScript with the `h()` helper and plain CSS, like the
-  gallery; UI strings are Polish. `vite build --mode studio` builds it into
-  `build/studio-ui/`, part of `npm run build`. Like the gallery, it bundles only the public
-  library.
+- **UI** (`studio/ui/`): vanilla TypeScript with the `h()` helper and plain CSS; UI strings
+  are Polish. `vite build --mode studio` builds it into `build/studio-ui/`, part of
+  `npm run build`. Like the embed, it bundles only the public library.
 - **Render session**: `POST /studio/api/render/snap` renders a card with the render session
   of `src/export/session.ts`.
   - Chromium starts on the first call and closes after 5 minutes without use.
@@ -47,7 +53,7 @@ browser ── Traefik ─┬─ /studio, /studio/...  (priority 1000) ──> c
 
 ### Libraries in the UI
 
-The UI merges three libraries, like the gallery:
+The UI merges three libraries (the embed merges the first two the same way):
 
 - **bundled**: the repository, in the build;
 - **published**: `/studio/published/`, a read-only view of the published folder;
@@ -62,24 +68,50 @@ studio deck or template must not reuse a committed id.
 
 ### UI views
 
-The gallery's header links to the studio („Studio”), and a published deck's page has
-„Edytuj w studio” (a card type's deck opens in its card editor; the link hides when the
-studio answers 404 for the deck). The studio header links back („Galeria”).
+Hash routes live in `routes.ts` (pure, unit-tested). In the UI a card type is called an
+**element** („element”); its `kind` (karty, żetony, plansza, inne) is for display only.
+
+| Hash | View |
+|---|---|
+| `#/` | home: Gry, then Wygląd kart and Zaawansowane |
+| `#/designs` | Wygląd kart alone; `?generate=photo` or `?generate=description` opens the design generator |
+| `#/game/<game>` | game, tab Elementy |
+| `#/game/<game>/gallery`, `/export`, `/settings` | game, tabs Galeria, Eksport, Ustawienia |
+| `#/game/<game>/new-element` | new element (`?design=<id>` picks the design) |
+| `#/game/<game>/element/<element>` | element, tab Dane (the card editor) |
+| `#/game/<game>/element/<element>/fields`, `/look` | element, tabs Pola and Wygląd |
+| `#/decks`, `#/deck/<id>`, `#/templates`, `#/template/<id>` | Zaawansowane |
+
+Hashes of the earlier studio still work and are rewritten in place (`history.replaceState`):
+`#/games` → `#/`, `#/game/<g>/new-type` → `new-element`, `#/game/<g>/type/<t>` →
+`element/<t>/fields`, `#/game/<g>/type/<t>/cards` → `element/<t>`.
+
+Game and element pages start with breadcrumbs (Gry › <gra> › <element>) and their tabs
+(`nav.ts`).
 
 Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
 
-- **Home** (`#/`, `home.ts`): „Gry” (each game with its type and card counts and a preview
-  card; „Nowa gra”) and „Wygląd kart” (design thumbnails; „Nowy wygląd ze zdjęcia” and „Nowy
-  wygląd z opisu” fill the assistant's prompt for that intent, the first also opens the
-  picture picker). „Zaawansowane” links to the raw views below.
-- **Game** (`#/game/<game>`, `game-view.ts`): the card types with a preview card each
-  („Karty”, „Ustawienia typu”, „Usuń typ”), „Nowy typ karty”, the variables (values with a
-  colour picker and a hex field; a new variable takes its values as a list, and colour names
-  such as „Żółty” get a matching starting colour), the name and the private flag, „Eksport”,
-  „Publikuj” (refused for a private game) and „Opisz grę asystentowi” (prompt for
-  `game-setup`).
-- **Type wizard** (`#/game/<game>/new-type`, `#/game/<game>/type/<type>`, `type-wizard.ts`):
-  1. name the type and pick a design (thumbnails);
+- **Home** (`#/`, `home.ts`): „Gry” (each game with its element and card counts and a preview
+  card; „Nowa gra”), then two secondary sections: „Wygląd kart” (design thumbnails; „Nowy
+  wygląd ze zdjęcia” and „Nowy wygląd z opisu”, the design generator, fill the assistant's
+  prompt for that intent, the first also opens the picture picker) and „Zaawansowane” (links
+  to the raw views below). The header has „Gry”, „Wygląd kart” and „Zaawansowane: Talie,
+  Szablony”.
+- **Game, tab Elementy** (`#/game/<game>`, `game-view.ts`): the elements with a preview card
+  and kind each („Dane”, „Pola”, „Wygląd”, „Usuń element”), „Nowy element”, „Publikuj”
+  (refused for a private game) and „Opisz grę asystentowi” (prompt for `game-setup`).
+- **Game, tab Galeria** (`#/game/<game>/gallery`, `game-gallery.ts`): every card of every
+  element rendered in a grid, grouped by element; tapping a card enlarges it in a dialog with
+  „← Poprzednia” / „Następna →” (arrow keys too).
+- **Game, tab Ustawienia** (`#/game/<game>/settings`, `game-view.ts`): the name, the private
+  flag, the description, the variables (values with a colour picker and a hex field; a new
+  variable takes its values as a list, and colour names such as „Żółty” get a matching
+  starting colour), the raw game.yaml and „Usuń grę”.
+- **New element** (`#/game/<game>/new-element`, `type-wizard.ts`), every step of the wizard
+  below; a saved element shows the steps on its tabs **Pola** (name, kind, steps 2 and 4) and
+  **Wygląd** (design, colour zones, preview, and links to the design generator: `#/designs?generate=…`):
+  1. pick the kind (Karty, Żetony, Plansza, Inne; stored as `kind`), name the element and
+     pick a design (thumbnails);
   2. tap a slot on the design's debug preview (or in the list under it) to give it a field:
      label (the id follows it), kind („tekst”, „tekst z ikonami”, „liczba”, „koszt /
      wartość”, „ikony”, „ilustracja”, „wybór ze zmiennej”; only the kinds the slot accepts),
@@ -94,7 +126,7 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   „Zapisz” sends the whole game (`PUT /studio/api/games/<game>`, with `renames` for changed
   field ids); a removal that would drop card values asks first and then sends
   `confirmRemove`.
-- **Card editor** (`#/game/<game>/type/<type>/cards`, `cards-view.ts`, form in `type-form.ts`):
+- **Element, tab Dane: the card editor** (`#/game/<game>/element/<element>`, `cards-view.ts`, form in `type-form.ts`):
   card thumbnails (tap to select; „Nowa karta”, „Duplikuj”, ↑/↓, „Usuń”), a form generated
   from the type's fields (choices as colour buttons), the copies count and the card id; every
   keystroke updates the live preview and the card saves itself 0.6 s later through the games
@@ -103,7 +135,7 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   comma-separated rows (an optional header row names the columns, „Kopie” included; choices
   may be keys or labels). Reordering edits `deck.yaml` through the file API. The assistant
   panel carries the game and the type.
-- **Export** (`#/game/<game>/export`, `export-view.ts`), without publishing: PNG of each card
+- **Game, tab Eksport** (`#/game/<game>/export`, `export-view.ts`), without publishing: PNG of each card
   (`POST /studio/api/render/snap`, 600 px; tap to open, „Pobierz”), Tabletop Simulator
   sheets composed in the browser from those PNGs (`ttsSheets`; the last slot is a plain
   back), and a print view at real size with crop marks on A4 or Letter (`printPages`;
@@ -146,14 +178,15 @@ Raw views („Zaawansowane”):
   - It shows a debug preview with the reference-opacity slider.
   - „Wgraj wzorzec” stores a reference picture as `templates/<id>/reference.<ext>` and sets
     the `reference:` key.
-- `#/games?design=<id>` (where „Użyj w grze” of a new design lands) shows the home page with
-  a banner: one „<gra>: nowy typ karty” button per game, which opens the type wizard with that
-  design already picked (`#/game/<game>/new-type?design=<id>`).
+- `#/?design=<id>` (where „Użyj w grze” of a new design lands; formerly `#/games?design=`)
+  shows the home page with a banner: one „<gra>: nowy element” button per game, which opens
+  the new element with that design already picked (`#/game/<game>/new-element?design=<id>`).
 - **Header**:
+  - „Gry”, „Wygląd kart”, „Zaawansowane: Talie, Szablony”;
   - the spend meter (`GET /studio/api/spend`): USD spent of the monthly budget (Claude plan
     usage separately, only when the optional `claude-code` provider is in use), and a warning
     when `pipeline.yaml` is invalid;
-  - „Cofnij ostatnią zmianę”, the gallery link and „Wyloguj”.
+  - „Cofnij ostatnią zmianę” and „Wyloguj”.
 - **Assistant panel** (`assistant-panel.ts`, on every view): see [AI assistant](#ai-assistant).
 
 ## Environment
@@ -164,7 +197,7 @@ Raw views („Zaawansowane”):
 | `STUDIO_SESSION_SECRET` | GitHub secret → `.env` | HMAC key of the session cookie (at least 32 random characters). Changing it logs everybody out. When unset, a random key is used per process (sessions end on restart; logged as a warning). |
 | `COOKIE_SECURE` | `.env` | `0` drops the cookie's `Secure` attribute, for plain-HTTP development only. Default: Secure. |
 | `CF_STUDIO_DIR` | compose: `/data/studio` | Workspace root. Default for development: `./private/studio` (gitignored). |
-| `CF_PUBLISHED_DIR` | compose: `/data/published` | The gallery's published library, read-write for the studio. Unset: publishing is disabled. |
+| `CF_PUBLISHED_DIR` | compose: `/data/published` | The published library (served by nginx at `/published/`), read-write for the studio. Unset: publishing is disabled. |
 | `CF_DATA_ROOT` | `.env` (compose only) | Host folder holding `public/` and `studio/`. Default: `/share/Container/stacks/ops/${APP_NAME}/data`. |
 | `STUDIO_PORT`, `STUDIO_HOST` | optional | Listen address (default `0.0.0.0:8080`). |
 | `STUDIO_SESSION_DAYS` | optional | Session lifetime (default 7). |
@@ -176,7 +209,7 @@ Raw views („Zaawansowane”):
 
 `docker-compose.yml` uses one host root for both services:
 
-- `${CF_DATA_ROOT}/public` → the gallery's `/usr/share/nginx/html/published` (read-only)
+- `${CF_DATA_ROOT}/public` → nginx's `/usr/share/nginx/html/published` (read-only)
   and the studio's `/data/published` (read-write);
 - `${CF_DATA_ROOT}/studio` → the studio's `/data/studio`.
 
@@ -653,8 +686,8 @@ read's `understanding`. The assistant panel then shows, instead of the plain dif
   the zones with a colour swatch;
 - the cost, the warnings, and the files and steps folded away;
 - **„Zachowaj i otwórz wygląd”**: accepts and opens the design (`#/template/<id>`);
-  **„Zachowaj i użyj w grze”**: accepts and goes to `#/games?design=<id>` (the home page's
-  banner leads to the type wizard with the design picked); „Odrzuć”. After accepting, the panel keeps
+  **„Zachowaj i użyj w grze”**: accepts and goes to `#/?design=<id>` (the home page's
+  banner leads to a new element with the design picked); „Odrzuć”. After accepting, the panel keeps
   „Otwórz wygląd” and „Użyj w grze” links.
 
 **Cost cap per job.** Each template intent has `maxUsd: 0.15`. The runtime refuses a paid
@@ -962,10 +995,10 @@ follows `docs/authoring.md` („Publishing a deck”):
    Templates from the repository or the published library are not copied. `uploads/` is
    never read.
 3. The published `decks/<id>/` and the copied `templates/<tid>/` are replaced as a whole, so
-   files removed in the studio disappear from the gallery too.
+   files removed in the studio disappear from the published library too.
 
-The gallery's index refreshes every 30 s; the studio's view of the published folder
-(`/studio/published/index.json`) is immediate.
+nginx's `/published/index.json` refreshes every 30 s; the studio's view of the published
+folder (`/studio/published/index.json`) is immediate.
 
 A game is published with `POST /studio/api/games/<game>/publish`: every type's deck goes
 through the steps above together with its derived template, the design it draws from
@@ -983,9 +1016,12 @@ The studio separates the look of a card from the game it belongs to:
   (`zones/<zone>.png`, colour `var(--<zone>)`), so a type maps fields to them by meaning.
 - **Gra** (game): `games/<game>/game.yaml`: a name, variables (e.g. `kolor` with its values
   and colours) and card types.
-- **Typ karty** (card type): one design plus a fixed set of fields, each mapped to a slot of
-  the design. Every card of a type has the same elements in the same places; a field may be
-  empty on a card (its element hides), but the layout never changes otherwise.
+- **Typ karty** (card type; **element** in the UI): one design plus a fixed set of fields,
+  each mapped to a slot of the design. Every card of a type has the same elements in the
+  same places; a field may be empty on a card (its element hides), but the layout never
+  changes otherwise. `kind` (`cards` by default, `tokens`, `board`, `other`; „Karty”,
+  „Żetony”, „Plansza”, „Inne”) only changes how the studio lists the element; it does not
+  change the compiled template.
 - **Karty**: edited per type (form, live preview, duplicate, table, assistant), stored in
   `decks/<game>-<type>/deck.yaml`.
 
@@ -1004,6 +1040,7 @@ variables:
 types:
   - id: kabel
     name: Kabel
+    kind: cards                # element kind: cards (default), tokens, board, other; display only
     design: bb-frame           # a template id (the design)
     fields:
       - { id: numer, label: Numer, kind: number, slot: title, required: true, range: [1, 12], grow: x }
@@ -1114,7 +1151,7 @@ each number range), so it has a preview at once.
 | `PUT /studio/api/games/<game>/types/<type>/cards/<card>` | `{values, id?, count?}`: `null` removes a value; `id` renames the card |
 | `DELETE /studio/api/games/<game>/types/<type>/cards/<card>` | deletes a card; the last card takes the deck file with it |
 | `POST /studio/api/games/<game>/types/<type>/cards/<card>/duplicate` | copies a card after it |
-| `GET /studio/api/games/<game>/types/<type>/export` | the deck id and where to see and export it (studio deck view, `render/snap`, the gallery after „Publikuj”) |
+| `GET /studio/api/games/<game>/types/<type>/export` | the deck id and where to see and export it (the element page, the game's Galeria and Eksport tabs, `render/snap`, whether it is published) |
 | `GET /studio/api/designs` | designs (templates that are not derived) with `slots`, `zones`, `vars`, `traced` |
 
 Card values are checked against the type (numbers and their range, choice values, icon names;
@@ -1142,27 +1179,32 @@ their types:
 The flow `tests/e2e/studio-games.spec.ts` runs (Bomb Busters is someone else's game, so it
 stays private):
 
-1. In the gallery, „Studio”; log in. The home page lists games and designs.
+1. Open `https://card-forge.<domain>/` (it redirects to the studio) and log in. The home
+   page lists games, then designs.
 2. Make the look once: „Nowy wygląd ze zdjęcia” (attach a photo) or „Nowy wygląd z opisu”,
    then „Zaplanuj”, „Wykonaj”, „Zachowaj i otwórz wygląd”. The design has slots (where text
    goes) and colour zones.
 3. „Nowa gra”: name „Bomb Busters”, tick „Cudza gra (prywatna)”, „Utwórz grę”.
-4. On the game page add the variable „Kolor” with values „Niebieski, Żółty, Czerwony” (the
-   colours are pre-filled; adjust them with the pickers), „Zapisz grę”.
-5. „Nowy typ karty” → „Kabel”: pick the design, tap the title slot → „Przypisz nowe pole”:
+4. On the game's tab „Ustawienia” add the variable „Kolor” with values „Niebieski, Żółty,
+   Czerwony” (the colours are pre-filled; adjust them with the pickers), „Zapisz grę”.
+5. Tab „Elementy”, „Nowy element” → kind „Karty”, name „Kabel”: pick the design, tap the
+   title slot → „Przypisz nowe pole”:
    label „Numer”, kind „liczba”, range 1–12, grows „poziomo”. Under „Kolory stref” set the
    band zone to „zmienna gry: Kolor” (this adds the „Kolor” choice field). The preview shows
    a blue card 1. „Zapisz i przejdź do kart”.
-6. In the card editor, „Nowa karta”, tap „Czerwony”: the band turns red at once; type the
-   number. Cards save themselves. „Tabela” edits many cards at once or takes rows pasted from
-   a spreadsheet.
-7. Back on the game page, „Nowy typ karty” → „Wyposażenie”: title slot „Nazwa” (tekst,
-   grows „poziomo”), value slot „Numer” (liczba), rules slot „Efekt” (tekst z ikonami,
-   optional: an empty effect hides its box). A long name widens the plate behind it.
-8. Ask the assistant on the type's page („dodaj 3 karty wyposażenia”) or on the game page;
+6. On the element's tab „Dane” (the card editor), „Nowa karta”, tap „Czerwony”: the band
+   turns red at once; type the number. Cards save themselves. „Tabela” edits many cards at
+   once or takes rows pasted from a spreadsheet. Tabs „Pola” and „Wygląd” change the fields
+   and the design later.
+7. Back on the game page (breadcrumbs: Gry › Bomb Busters), „Nowy element” → „Wyposażenie”:
+   title slot „Nazwa” (tekst, grows „poziomo”), value slot „Numer” (liczba), rules slot
+   „Efekt” (tekst z ikonami, optional: an empty effect hides its box). A long name widens the
+   plate behind it.
+8. Ask the assistant on the element's page („dodaj 3 karty wyposażenia”) or on the game page;
    „Zachowaj i otwórz karty” shows them.
-9. „Eksport”: PNG of every card, TTS sheets, or the print view for a PDF. „Publikuj” is
-   refused for a private game; your own game goes to the gallery with it.
+9. Tab „Galeria”: every card of both elements; tap one to enlarge it.
+10. Tab „Eksport”: PNG of every card, TTS sheets, or the print view for a PDF. „Publikuj” is
+    refused for a private game; your own game goes to the published library with it.
 
 ## Security
 
@@ -1198,10 +1240,11 @@ stays private):
 - **Template agent**: see [Template agent](#template-agent). Its tools are the sandbox's,
   checked in code; it never gets a shell, the environment or the API key, and its output
   enters the workspace only through „Zachowaj”, after schema and render checks.
-- **Traefik**: the studio router takes only `/studio` and `/studio/...`, so `/` and
-  everything else stays with the gallery. TSDProxy gives the studio its own tailnet name
-  (`${APP_NAME}-studio`) per the label standard. The gallery's tailnet name reaches
-  `/studio` too.
+- **Traefik**: the studio router takes only `/studio` and `/studio/...`; `/` and
+  everything else goes to nginx, which redirects `/` to `/studio/` and serves the embed and
+  the published library. TSDProxy gives the studio its own tailnet name
+  (`${APP_NAME}-studio`) per the label standard. The main tailnet name (`${APP_NAME}`)
+  reaches `/studio` too.
 
 ## Development
 

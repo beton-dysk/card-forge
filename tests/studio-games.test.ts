@@ -120,6 +120,17 @@ describe('game.yaml schema', () => {
     expect(game.types[1]!.fields[2]!.required).toBe(false);
   });
 
+  it('gives every type (element) a kind, cards by default', () => {
+    const game = (parseGame(GAME) as { game: GameDef }).game;
+    expect(game.types.map((t) => t.kind)).toEqual(['cards', 'cards']);
+    const tokens = structuredClone(GAME) as Record<string, any>;
+    tokens.types[0].kind = 'tokens';
+    expect((parseGame(tokens) as { game: GameDef }).game.types[0]!.kind).toBe('tokens');
+    tokens.types[0].kind = 'kostki';
+    const r = parseGame(tokens);
+    expect(r.ok ? [] : r.problems).toEqual([expect.stringMatching(/^types\.0\.kind: rodzaj elementu: jeden z cards, tokens, board, other/)]);
+  });
+
   it('reports problems in Polish', () => {
     const problems = (raw: unknown) => {
       const r = parseGame(raw);
@@ -353,7 +364,13 @@ describe('games API', () => {
     expect((await ws.history()).some((h) => h.path === deckPath && h.action === 'delete')).toBe(true);
 
     const links = (await (await send('GET', '/studio/api/games/bomb-busters/types/kabel/export')).json()) as Record<string, unknown>;
-    expect(links).toMatchObject({ deck: 'bomb-busters-kabel', exists: true, studio: '/studio/#/deck/bomb-busters-kabel' });
+    expect(links).toMatchObject({
+      deck: 'bomb-busters-kabel',
+      exists: true,
+      studio: '/studio/#/game/bomb-busters/element/kabel',
+      gallery: '/studio/#/game/bomb-busters/gallery',
+      export: '/studio/#/game/bomb-busters/export',
+    });
   });
 
   it('a field rename never loses card content', async () => {

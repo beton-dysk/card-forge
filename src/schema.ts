@@ -592,10 +592,16 @@ export const GameFieldSchema = z
     if (f.slot?.endsWith(':icon') && f.kind !== 'icons' && f.kind !== 'choice') ctx.addIssue({ code: 'custom', path: ['slot'], message: 'miejsce „:icon” przyjmuje tylko ikonę (icons albo choice)' });
   });
 
+/** What a type (an „element” in the studio) is; display only, every kind compiles the same. */
+export const GAME_TYPE_KINDS = ['cards', 'tokens', 'board', 'other'] as const;
+export type GameTypeKind = (typeof GAME_TYPE_KINDS)[number];
+
 export const GameTypeSchema = z
   .strictObject({
     id: GameIdSchema,
     name: gameLabel,
+    /** Karty, żetony, plansza, inne: how the studio lists the element (default: cards). */
+    kind: z.enum(GAME_TYPE_KINDS, { error: `rodzaj elementu: jeden z ${GAME_TYPE_KINDS.join(', ')}` }).default('cards'),
     description: z.string().optional(),
     /** Template id of the design (look only). A type without a design cannot be compiled yet. */
     design: z.string().regex(ID_RE, 'identyfikator wyglądu (szablonu)').optional(),

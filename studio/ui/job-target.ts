@@ -5,10 +5,12 @@
  * | Changed file | Opens |
  * |---|---|
  * | games/<g>/game.yaml | the game page |
- * | decks/<g>-<t>/... of a card type | the type's card editor |
+ * | decks/<g>-<t>/... of a card type | the element's cards (tab Dane) |
  * | decks/<d>/... | the deck editor |
  * | templates/<t>/... | the design (template editor) |
  */
+import { elementHash } from './routes.ts';
+
 export interface JobTarget {
   /** Hash route, e.g. `#/game/bomb-busters`. */
   hash: string;
@@ -33,8 +35,9 @@ export function typeOfDeck(deck: string, games: KnownTypes): { game: string; typ
   return undefined;
 }
 
+/** The card editor of a card type (the element page, tab Dane). */
 export function cardsHash(game: string, type: string): string {
-  return `#/game/${enc(game)}/type/${enc(type)}/cards`;
+  return elementHash(game, type);
 }
 
 export function jobTarget(

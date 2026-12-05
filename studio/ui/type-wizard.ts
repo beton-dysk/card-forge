@@ -1,7 +1,10 @@
 /**
- * Card type wizard (`#/game/<game>/type/<type>`, a new type: `#/game/<game>/new-type`):
+ * Element wizard. An element is a card type of game.yaml. A new element
+ * (`#/game/<game>/new-element`) goes through every step; a saved one shows them on two tabs of
+ * its page: Pola (`#/game/<game>/element/<element>/fields`: name, kind, steps 3 and 5) and
+ * Wygląd (`.../look`: steps 2, 4 and 5, plus links to the design generator).
  *
- * 1. name the type,
+ * 1. pick the kind (karty, żetony, plansza, inne; display only) and name the element,
  * 2. pick a design (thumbnails of every design),
  * 3. tap a slot on the design's debug preview to give it a field: label, kind, required or
  *    optional, whether the element grows with its text,
@@ -44,24 +47,28 @@ import {
 import { cardData, cardElement, cardPlaceholder, compileInBrowser, designCard, loadDesign, type Design } from './game-render.ts';
 import { cardsHash } from './job-target.ts';
 import { loadStudioLibrary } from './library.ts';
+import { breadcrumbs, elementHead } from './nav.ts';
+import { ELEMENT_KINDS, elementHash, gameHash } from './routes.ts';
 import { buildTypeForm } from './type-form.ts';
 import type { ViewContext } from './view.ts';
 
-const enc = encodeURIComponent;
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
-/** `design`: preselected for a new type (from „Użyj w grze”). */
-export async function typeWizardView(gameId: string, typeId: string | null, ctx: ViewContext, design?: string): Promise<HTMLElement> {
+/** Which steps a saved element shows (its tab); a new element shows all. */
+export type WizardPart = 'fields' | 'look';
+
+/** `design`: preselected for a new element (from „Użyj w grze”). */
+export async function typeWizardView(gameId: string, typeId: string | null, ctx: ViewContext, opts: { design?: string; part?: WizardPart } = {}): Promise<HTMLElement> {
   const [view, designs, lib] = await Promise.all([api.game(gameId), api.designs(), loadStudioLibrary()]);
-  const back = h('p', { class: 'crumb' }, h('a', { href: `#/game/${enc(gameId)}` }, `← ${view.game?.name ?? gameId}`));
+  const crumbs = breadcrumbs([{ label: 'Gry', href: '#/' }, { label: view.game?.name ?? gameId, href: gameHash(gameId) }, { label: typeId ?? 'Nowy element' }]);
   if (!view.game) {
-    return h('main', { class: 'page' }, back, h('h1', {}, 'Gra ma błędy'), h('p', {}, 'Popraw game.yaml (Zaawansowane), potem wróć do kreatora.'), h('pre', { class: 'error' }, view.problems.join('\n')));
+    return h('main', { class: 'page' }, crumbs, h('h1', {}, 'Gra ma błędy'), h('p', {}, 'Popraw game.yaml (Ustawienia gry, Zaawansowane), potem wróć do kreatora.'), h('pre', { class: 'error' }, view.problems.join('\n')));
   }
   const raw = (parse(view.text) ?? {}) as RawGame;
   raw.types ??= [];
   const existing = typeId === null ? undefined : raw.types.find((t) => t.id === typeId);
-  if (typeId !== null && !existing) return h('main', { class: 'page' }, back, h('p', { class: 'error' }, `Gra nie ma typu kart „${typeId}”.`));
-  return wizard(gameId, view, raw, existing ?? null, designs, lib.library, ctx, back, design);
+  if (typeId !== null && !existing) return h('main', { class: 'page' }, crumbs, h('p', { class: 'error' }, `Gra nie ma elementu „${typeId}”.`));
+  return wizard(gameId, view, raw, existing ?? null, designs, lib.library, ctx, crumbs, existing ? (opts.part ?? 'fields') : null, opts.design);
 }
 
 function wizard(
@@ -72,12 +79,13 @@ function wizard(
   designs: DesignInfo[],
   library: Awaited<ReturnType<typeof loadStudioLibrary>>['library'],
   ctx: ViewContext,
-  back: HTMLElement,
+  crumbs: HTMLElement,
+  part: WizardPart | null,
   preset?: string,
 ): HTMLElement {
   const game = view.game as GameDef;
   const variables: Record<string, RawVariable> = (raw.variables ?? {}) as Record<string, RawVariable>;
-  const t: RawType = existing ? structuredClone(existing) : { id: '', name: '', fields: [], ...(preset && designs.some((d) => d.id === preset) ? { design: preset } : {}) };
+  const t: RawType = existing ? structuredClone(existing) : { id: '', name: '', kind: 'cards', fields: [], ...(preset && designs.some((d) => d.id === preset) ? { design: preset } : {}) };
   const isNew = existing === null;
   const origIds = new Map<RawField, string>(t.fields.map((f) => [f, f.id]));
   /** Field ids the user typed (they no longer follow the label). */
@@ -153,7 +161,7 @@ function wizard(
   nameInput.addEventListener('input', () => {
     t.name = nameInput.value;
     if (isNew && !typeIdTouched) {
-      t.id = nameInput.value.trim() ? asciiId(nameInput.value, 'typ') : '';
+      t.id = nameInput.value.trim() ? asciiId(nameInput.value, 'element') : '';
       idInput.value = t.id;
     }
     schedulePreview();
@@ -162,6 +170,20 @@ function wizard(
     typeIdTouched = true;
     t.id = idInput.value.trim();
   });
+
+  /** The element's kind: display only (lists, badges), every kind compiles the same. */
+  const kindGroup = h('div', { class: 'choice-group', role: 'radiogroup', ariaLabel: 'Rodzaj elementu' });
+  for (const [kind, label] of Object.entries(ELEMENT_KINDS)) {
+    const b = h('button', { type: 'button', class: 'choice', textContent: label });
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', String((t.kind ?? 'cards') === kind));
+    b.dataset.kind = kind;
+    b.addEventListener('click', () => {
+      t.kind = kind;
+      for (const x of kindGroup.querySelectorAll('button')) x.setAttribute('aria-checked', String(x === b));
+    });
+    kindGroup.append(b);
+  }
 
   const designGrid = h('div', { class: 'design-grid', role: 'radiogroup', ariaLabel: 'Wygląd' });
   const stage = h('div', { class: 'slot-stage' });
@@ -180,7 +202,7 @@ function wizard(
 
   const renderDesigns = async () => {
     if (!designs.length) {
-      designGrid.replaceChildren(h('p', { class: 'muted' }, 'Nie ma jeszcze żadnego wyglądu. Zrób go asystentem na stronie głównej („Nowy wygląd ze zdjęcia / z opisu”).'));
+      designGrid.replaceChildren(h('p', { class: 'muted' }, 'Nie ma jeszcze żadnego wyglądu. Zrób go generatorem wyglądu („Nowy wygląd ze zdjęcia / z opisu”).'));
       return;
     }
     designGrid.replaceChildren(
@@ -426,7 +448,7 @@ function wizard(
       const ids = Object.keys(variables);
       const vid = ids.find((v) => !t.fields.some((f) => f.kind === 'choice' && f.variable === v)) ?? ids[0];
       if (!vid) {
-        ctx.status('Gra nie ma zmiennych. Dodaj zmienną (np. kolor) na stronie gry.', 'error');
+        ctx.status('Gra nie ma zmiennych. Dodaj zmienną (np. kolor) w ustawieniach gry.', 'error');
         return;
       }
       const label = variables[vid]?.label ?? labelFromName(vid);
@@ -437,7 +459,7 @@ function wizard(
     }, { class: 'small' });
     looseBox.replaceChildren(
       h('h3', {}, 'Pola bez miejsca na karcie'),
-      h('p', { class: 'muted small' }, 'Np. kolor kabla: nie ma swojego napisu, tylko barwi strefę (niżej, „Kolory stref”).'),
+      h('p', { class: 'muted small' }, `Np. kolor kabla: nie ma swojego napisu, tylko barwi strefę (${part === 'fields' ? '„Kolory stref” w zakładce Wygląd' : 'niżej, „Kolory stref”'}).`),
       ...loose.map((f) => fieldEditor(f, null)),
       ...(fieldsWithoutSlot(t).length ? [h('p', { class: 'warn small' }, `Te pola potrzebują miejsca na karcie: ${fieldsWithoutSlot(t).map((f) => f.label).join(', ')}. Dotknij wolnego miejsca i wybierz „Przenieś tu”.`)] : []),
       h('div', { class: 'row' }, add),
@@ -476,7 +498,7 @@ function wizard(
     zonesBox.replaceChildren(
       h('h3', {}, 'Kolory stref'),
       h('p', { class: 'muted small' }, 'Strefa może mieć stały kolor albo brać go z wartości zmiennej gry na karcie (np. kolor kabla).'),
-      ...(Object.keys(variables).length ? [] : [h('p', { class: 'warn small' }, 'Gra nie ma zmiennych: dodaj je na stronie gry (np. kolor: niebieski, żółty, czerwony).')]),
+      ...(Object.keys(variables).length ? [] : [h('p', { class: 'warn small' }, 'Gra nie ma zmiennych: dodaj je w ustawieniach gry (np. kolor: niebieski, żółty, czerwony).')]),
       list,
     );
   };
@@ -518,7 +540,7 @@ function wizard(
     const notices = d && type ? notes.filter((n) => !problems.includes(n) && (n.startsWith('Bez pola') || n.includes('nic nie zmienia'))) : [];
     const blocking = notes.filter((n) => !notices.includes(n));
     problemsBox.replaceChildren(
-      blocking.length ? h('ul', { class: 'error small' }, ...blocking.map((n) => h('li', {}, n))) : h('p', { class: 'ok small' }, d ? 'Typ pasuje do wyglądu.' : ''),
+      blocking.length ? h('ul', { class: 'error small' }, ...blocking.map((n) => h('li', {}, n))) : h('p', { class: 'ok small' }, d ? 'Element pasuje do wyglądu.' : ''),
       ...(notices.length ? [h('ul', { class: 'muted small' }, ...notices.map((n) => h('li', {}, n)))] : []),
     );
     previewBox.classList.toggle('stale', blocking.length > 0);
@@ -529,7 +551,7 @@ function wizard(
     fillSample();
     const { type } = parsedType();
     if (!type) {
-      sampleBox.replaceChildren(h('p', { class: 'muted small' }, 'Przykładowe wartości pojawią się, gdy typ będzie poprawny.'));
+      sampleBox.replaceChildren(h('p', { class: 'muted small' }, 'Przykładowe wartości pojawią się, gdy element będzie poprawny.'));
       return;
     }
     const form = buildTypeForm({
@@ -549,19 +571,23 @@ function wizard(
   const renderLayout = async () => {
     const d = info();
     if (!d) {
-      layoutSection.replaceChildren(h('h2', {}, '2. Miejsca na karcie'), h('p', { class: 'muted' }, 'Najpierw wybierz wygląd.'));
+      layoutSection.replaceChildren(
+        h('h2', {}, 'Pola w miejscach na karcie'),
+        h('p', { class: 'muted' }, 'Najpierw wybierz wygląd.', ...(existing ? [' ', h('a', { href: elementHash(gameId, existing.id, 'look') }, 'Wybierz wygląd')] : [])),
+      );
       schedulePreview();
       return;
     }
     stage.replaceChildren(cardPlaceholder('…'));
     layoutSection.replaceChildren(
-      h('h2', {}, '2. Pola w miejscach na karcie'),
+      h('h2', {}, part === null ? '3. Pola w miejscach na karcie' : 'Pola w miejscach na karcie'),
       h('p', { class: 'muted' }, 'Ramki na wyglądzie to miejsca na treść. Dotknij miejsca i nadaj mu pole: etykietę, rodzaj, czy jest wymagane i czy rośnie z tekstem.'),
       h(
         'div',
         { class: 'wizard-grid' },
         h('div', { class: 'slots-pane' }, stage, slotLegend),
-        h('div', { class: 'fields-pane' }, editorBox, looseBox, zonesBox),
+        // Colour zones belong to the look: on the tab Wygląd they have their own section.
+        h('div', { class: 'fields-pane' }, editorBox, looseBox, part === null ? zonesBox : null),
       ),
     );
     try {
@@ -588,12 +614,12 @@ function wizard(
     const fail = (text: string, details: string[] = []) =>
       message.replaceChildren(h('p', { class: 'error' }, text), ...(details.length ? [h('ul', { class: 'error small' }, ...details.map((d) => h('li', {}, d)))] : []));
     t.name = t.name.trim();
-    if (!t.name) return fail('Nadaj typowi nazwę (np. Kabel).');
+    if (!t.name) return fail('Nadaj elementowi nazwę (np. Kabel).');
     if (isNew) {
-      if (!/^[a-z][a-z0-9_-]*$/.test(t.id)) return fail('Id typu: małe litery bez polskich znaków, cyfry, _ lub -, na początku litera.');
-      if ((raw.types ?? []).some((x) => x.id === t.id)) return fail(`Gra ma już typ „${t.id}”.`);
+      if (!/^[a-z][a-z0-9_-]*$/.test(t.id)) return fail('Id elementu: małe litery bez polskich znaków, cyfry, _ lub -, na początku litera.');
+      if ((raw.types ?? []).some((x) => x.id === t.id)) return fail(`Gra ma już element „${t.id}”.`);
     }
-    if (!t.fields.length) return fail('Typ potrzebuje co najmniej jednego pola: dotknij miejsca na karcie i przypisz pole.');
+    if (!t.fields.length) return fail(part === 'look' ? 'Element nie ma jeszcze pól: przypisz je w zakładce Pola.' : 'Element potrzebuje co najmniej jednego pola: dotknij miejsca na karcie i przypisz pole.');
     const types = (raw.types ?? []).filter((x) => x !== existing);
     const at = existing ? (raw.types ?? []).indexOf(existing) : types.length;
     const mine = structuredClone(t);
@@ -619,13 +645,13 @@ function wizard(
     saved = JSON.stringify(t);
     const status = result.view.types.find((x) => x.id === t.id);
     if (status?.problems.length) {
-      fail('Zapisano, ale typu nie da się jeszcze zbudować:', status.problems);
+      fail('Zapisano, ale elementu nie da się jeszcze zbudować:', status.problems);
       return;
     }
-    ctx.status(`Zapisano typ „${t.name}”${status ? ` (${status.cards} kart)` : ''}.`, 'ok');
+    ctx.status(`Zapisano element „${t.name}”${status ? ` (${status.cards} kart)` : ''}.`, 'ok');
     ctx.setDirty(null);
     if (thenCards) location.hash = cardsHash(gameId, t.id);
-    else if (isNew) location.hash = `#/game/${enc(gameId)}/type/${enc(t.id)}`;
+    else if (isNew) location.hash = elementHash(gameId, t.id, 'fields');
     else ctx.rerender();
   };
 
@@ -633,29 +659,66 @@ function wizard(
   void renderLayout();
 
   const assetNote = existing ? h('p', { class: 'muted small' }, `Karty: decks/${typeAssetId(gameId, existing.id)}/deck.yaml · zbudowany szablon: templates/${typeAssetId(gameId, existing.id)}/`) : null;
+  const nameRow = h('div', { class: 'row' }, h('label', {}, 'Nazwa elementu ', nameInput), h('label', {}, 'Id ', idInput));
+  const kindRow = h('div', { class: 'field-row' }, h('span', { class: 'label' }, 'Rodzaj: '), kindGroup);
+  // The design generator: the assistant on „Wygląd kart”, preset for a photo or a description.
+  const generator = h(
+    'p',
+    { class: 'generator-links' },
+    'Brak pasującego wyglądu? ',
+    h('a', { href: '#/designs?generate=photo' }, 'Nowy wygląd ze zdjęcia'),
+    ' · ',
+    h('a', { href: '#/designs?generate=description' }, 'Nowy wygląd z opisu'),
+    h('span', { class: 'muted small' }, ' (generator wyglądu; gotowy wygląd wybierzesz tutaj)'),
+  );
+  const preview = h(
+    'section',
+    { class: 'wizard-step wizard-preview' },
+    h('h2', {}, part === null ? '4. Podgląd' : 'Podgląd'),
+    h('div', { class: 'preview-row' }, previewBox, h('div', {}, problemsBox, sampleBox)),
+  );
+  const actions = h(
+    'div',
+    { class: 'wizard-actions' },
+    button('Zapisz', () => save(false)),
+    button('Zapisz i przejdź do kart', () => save(true), { class: 'primary' }),
+    message,
+  );
+
+  let steps: (HTMLElement | null)[];
+  if (part === 'look') {
+    steps = [
+      h('p', { class: 'lead' }, 'Wygląd elementu: ramka, miejsca na treść i strefy koloru. Po zmianie wyglądu pola zostają w miejscach o tych samych nazwach.'),
+      h('section', { class: 'wizard-step' }, h('h2', {}, 'Wybór wyglądu'), generator, designGrid),
+      h('section', { class: 'wizard-step' }, zonesBox),
+      preview,
+      actions,
+    ];
+  } else if (part === 'fields') {
+    steps = [
+      h('p', { class: 'lead' }, 'Każda karta elementu ma te same pola w tych samych miejscach; puste pole opcjonalne tylko chowa swój element.'),
+      h('section', { class: 'wizard-step' }, h('h2', {}, 'Nazwa i rodzaj'), nameRow, kindRow),
+      layoutSection,
+      preview,
+      actions,
+      assetNote,
+    ];
+  } else {
+    steps = [
+      h('p', { class: 'lead' }, `Gra ${game.name}. Element to np. karty jednego rodzaju, żetony albo plansza: każda jego karta ma te same pola w tych samych miejscach.`),
+      h('section', { class: 'wizard-step' }, h('h2', {}, '1. Rodzaj i nazwa'), kindRow, nameRow),
+      h('section', { class: 'wizard-step' }, h('h2', {}, '2. Wygląd'), generator, designGrid),
+      layoutSection,
+      preview,
+      actions,
+    ];
+  }
+  const head = existing && part ? elementHead({ id: gameId, name: game.name }, { id: existing.id, name: existing.name, kind: existing.kind }, part) : [crumbs, h('h1', {}, 'Nowy element')];
   return h(
     'main',
-    { class: 'page wizard' },
-    back,
-    h('h1', {}, isNew ? 'Nowy typ karty' : `Typ karty: ${t.name}`),
-    h('p', { class: 'lead' }, `Gra ${game.name}. Każda karta tego typu ma te same elementy w tych samych miejscach; puste pole opcjonalne tylko chowa swój element.`),
-    h('section', { class: 'wizard-step' }, h('h2', {}, '1. Nazwa i wygląd'), h('div', { class: 'row' }, h('label', {}, 'Nazwa typu ', nameInput), h('label', {}, 'Id ', idInput)), designGrid),
-    layoutSection,
-    h(
-      'section',
-      { class: 'wizard-step wizard-preview' },
-      h('h2', {}, '3. Podgląd'),
-      h('div', { class: 'preview-row' }, previewBox, h('div', {}, problemsBox, sampleBox)),
-    ),
-    h(
-      'div',
-      { class: 'wizard-actions' },
-      button('Zapisz', () => save(false)),
-      button('Zapisz i przejdź do kart', () => save(true), { class: 'primary' }),
-      existing ? h('a', { href: cardsHash(gameId, existing.id) }, 'Karty tego typu') : null,
-      message,
-    ),
-    assetNote,
+    { class: `page wizard${part ? ` wizard-${part}` : ''}` },
+    ...head,
+    ...steps,
     assistantPanel({ view: 'type', game: gameId, ...(existing ? { type: existing.id } : {}), refresh: ctx.rerender }),
   );
 }
