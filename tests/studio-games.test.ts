@@ -697,6 +697,8 @@ describe('game sets (base game, expansions, workshop)', () => {
     expect(ids(deckWithoutDrafts(deck, { set: 'draft' }).text)).toEqual(['c']);
     expect(deckWithoutDrafts(deck.replace(/ {4}set: [^\n]+\n/g, ''), { set: 'draft' })).toMatchObject({ kept: 0, dropped: 3 });
     expect(deckWithoutDrafts(deck.replace('    set: draft\n', ''), { set: 'base' })).toMatchObject({ kept: 3, dropped: 0 });
+    // A broken deck is refused, never skipped quietly (its published copy would disappear).
+    expect(() => deckWithoutDrafts('cards: [\n  - id: a\n', { set: 'base' }, 'decks/x/deck.yaml')).toThrow(/decks\/x\/deck\.yaml nie jest poprawnym YAML-em/);
 
     const game = gameYaml({ ...GAME, types: [GAME.types[0], { ...GAME.types[1], set: 'draft' }] });
     const out = gameWithoutDrafts(`# Moja gra\n${game}`);

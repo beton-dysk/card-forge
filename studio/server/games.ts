@@ -1091,7 +1091,7 @@ export class Games {
         const file = typeDeckFile(id, s.id);
         if (!studio.has(file)) continue;
         const type = game.types.find((t) => t.id === s.id)!;
-        const only = deckWithoutDrafts(await this.workspace.readText(file), type);
+        const only = deckWithoutDrafts(await this.workspace.readText(file), type, file);
         drafts.cards += only.dropped;
         if (!only.kept) continue;
         await collectDeck(pub, { workspace: this.workspace, lib, studio }, s.deck, only.dropped ? { deckText: only.text } : {});
@@ -1116,9 +1116,9 @@ export class Games {
  * deck.yaml of a type without the workshop's cards (a card's own `set`, else the type's),
  * comments kept: what publishing writes. `kept`/`dropped`: cards left and taken out.
  */
-export function deckWithoutDrafts(text: string, type: Pick<GameType, 'set'>): { text: string; kept: number; dropped: number } {
+export function deckWithoutDrafts(text: string, type: Pick<GameType, 'set'>, file = 'deck.yaml'): { text: string; kept: number; dropped: number } {
   const doc = parseDeck(text);
-  if (doc.errors.length) return { text, kept: 0, dropped: 0 };
+  if (doc.errors.length) throw new StudioError(422, `Talia ${file} nie jest poprawnym YAML-em; popraw ją przed publikacją.`, doc.errors.map((e) => e.message));
   const n = cardIds(doc).length;
   const drafts = Array.from({ length: n }, (_, i) => i).filter((i) => cardSet(type, cardRaw(doc, i)) === DRAFT_SET);
   // Nothing left to publish: the deck is skipped (a deck needs at least one card).
