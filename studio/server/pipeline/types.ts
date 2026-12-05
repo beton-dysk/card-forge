@@ -397,6 +397,51 @@ export interface StageOutput {
   fileCosts?: Record<string, number>;
   /** A new design (template) the stage built: the result view shows it and links to it. */
   design?: DesignSummary;
+  /**
+   * The job pauses after this stage until the user confirms („Dalej”), corrects („Popraw”: the
+   * stage runs again with the correction) or cancels („Anuluj”). Nothing after it runs before.
+   */
+  confirm?: ConfirmRequest;
+  /** The quality gate's verdict on the result (quality-gate stage). */
+  quality?: QualityVerdict;
+}
+
+/** What a stage asks the user to confirm before the job goes on (StageOutput.confirm). */
+export interface ConfirmRequest {
+  /** Polish paragraph „Rozumiem to tak: …”. */
+  understanding: string;
+  /** Short Polish facts: what the picture is, the style, where the frame comes from, the size. */
+  facts: string[];
+  /** A wireframe of the layout (SVG, mm units), drawn in code. */
+  wireframe: string;
+  /** Problems worth a look before paying (Polish). */
+  warnings: string[];
+}
+
+/** A paused job's question to the user, as the panel shows it (JobInfo.confirm, event `confirm`). */
+export interface Confirmation extends ConfirmRequest {
+  /** The stage that asked. */
+  stage: string;
+  /** What the rest of the job is estimated to cost (the calls after „Dalej”). */
+  remaining: { usd: number; calls: EstimateCall[] };
+  /** Paid so far in this job, USD. */
+  spentUsd: number;
+  /** The job's cost cap, USD. */
+  maxUsd?: number;
+  /** Corrections sent so far, and how many more are allowed. */
+  corrections: number;
+  correctionsLeft: number;
+  /** Set when „Dalej” would pass the job's cap (Polish). */
+  blocked?: string;
+}
+
+/** The quality gate's verdict (one cheap vision call on the finished card). */
+export interface QualityVerdict {
+  ok: boolean;
+  /** What is wrong, Polish (empty when ok). */
+  problems: string[];
+  /** The gate did not run (no preview, provider failure): the result is unchecked. */
+  skipped?: string;
 }
 
 /** What a preview picture shows: the card (trim), its debug overlay, or the colour zones. */
@@ -413,6 +458,8 @@ export interface DesignSummary {
   slots: { id: string; role: string; kind: string; sample: string; grow?: 'x' | 'y' }[];
   /** Recolourable zones (name = mask file name = CSS var). */
   zones: { name: string; color: string; description: string; coverage: number }[];
+  /** What card-read understood („Rozumiem to tak: …”), when the read gave it. */
+  understanding?: string;
 }
 
 export interface Stage {

@@ -23,6 +23,7 @@ import { CARD_READ_SCHEMA } from '../studio/server/pipeline/stages/card-read.ts'
 import { deckEditSchema } from '../studio/server/pipeline/stages/deck-edit.ts';
 import { GAME_SETUP_SCHEMA } from '../studio/server/pipeline/stages/game-setup.ts';
 import { IMAGE_PROMPT_SCHEMA } from '../studio/server/pipeline/stages/image-prompt.ts';
+import { QUALITY_GATE_SCHEMA } from '../studio/server/pipeline/stages/quality-gate.ts';
 import { TEMPLATE_AGENT_SCHEMA } from '../studio/server/pipeline/stages/template-agent.ts';
 import { ProviderError, type JsonSchema, type StepConfig, type TextCall } from '../studio/server/pipeline/types.ts';
 
@@ -37,7 +38,7 @@ function fullDeckEditSchema(): JsonSchema {
 }
 
 /** Every structured output schema the studio defines. */
-const SCHEMAS: JsonSchema[] = [CARD_READ_SCHEMA, ROUTER_SCHEMA, fullDeckEditSchema(), deckEditSchema(new Map(), {}), GAME_SETUP_SCHEMA, IMAGE_PROMPT_SCHEMA, TEMPLATE_AGENT_SCHEMA];
+const SCHEMAS: JsonSchema[] = [CARD_READ_SCHEMA, ROUTER_SCHEMA, fullDeckEditSchema(), deckEditSchema(new Map(), {}), GAME_SETUP_SCHEMA, IMAGE_PROMPT_SCHEMA, TEMPLATE_AGENT_SCHEMA, QUALITY_GATE_SCHEMA];
 
 /** Schema names declared in the studio's sources (`*_SCHEMA_NAME = '...'` and `name: '...', schema: {`). */
 function declaredSchemaNames(): Set<string> {

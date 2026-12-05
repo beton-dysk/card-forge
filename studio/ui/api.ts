@@ -2,8 +2,8 @@
 import type { CardsView, CardView, DesignInfo, GameSummary, GameView, SaveResult } from '../server/games.ts';
 import type { JobInfo, Plan } from '../server/pipeline/assistant.ts';
 
-export type { FileChange, JobEvent, JobInfo, JobResult, Plan, PlannedStage } from '../server/pipeline/assistant.ts';
-export type { DesignSummary } from '../server/pipeline/types.ts';
+export type { FileChange, JobEvent, JobInfo, JobResult, JobStatus, Plan, PlannedStage } from '../server/pipeline/assistant.ts';
+export type { Confirmation, DesignSummary, QualityVerdict } from '../server/pipeline/types.ts';
 export type { CardsView, CardView, DesignInfo, GameSummary, GameView, SaveResult, TypeStatus } from '../server/games.ts';
 
 export const BASE = '/studio';
@@ -158,6 +158,10 @@ export const api = {
   plan: async (body: PlanRequest): Promise<Plan> => (await request('POST', '/api/assistant/plan', ...jsonBody(body))).json(),
   run: async (plan: string): Promise<JobInfo> => (await request('POST', '/api/assistant/run', ...jsonBody({ plan }))).json(),
   job: async (id: string): Promise<JobInfo> => (await request('GET', `/api/assistant/jobs/${encodeURIComponent(id)}`)).json(),
+  /** „Dalej”: a job paused for confirmation goes on. */
+  proceed: async (id: string): Promise<JobInfo> => (await request('POST', `/api/assistant/jobs/${encodeURIComponent(id)}/continue`)).json(),
+  /** „Popraw”: the paused stage runs again with the correction. */
+  correct: async (id: string, text: string): Promise<JobInfo> => (await request('POST', `/api/assistant/jobs/${encodeURIComponent(id)}/correct`, ...jsonBody({ text }))).json(),
   accept: async (id: string): Promise<{ files: string[] }> => (await request('POST', `/api/assistant/jobs/${encodeURIComponent(id)}/accept`)).json(),
   reject: async (id: string): Promise<void> => {
     await request('POST', `/api/assistant/jobs/${encodeURIComponent(id)}/reject`);

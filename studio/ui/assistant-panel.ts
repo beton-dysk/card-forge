@@ -5,6 +5,11 @@
  *   estimate) or the assistant's question -> „Wykonaj” -> progress (SSE) -> diff + previews
  *   -> „Zachowaj” / „Odrzuć”
  *
+ * A job may pause for confirmation (status `waiting`, e.g. the design pipeline after card-read,
+ * before any picture is paid for): the panel shows „Rozumiem to tak: …”, a wireframe of the
+ * layout, the facts and what the rest costs, with „Dalej”, „Popraw” (a correction box: the read
+ * runs again with it) and „Anuluj”. The SSE stream stays open meanwhile.
+ *
  * A job that made a design (template pipeline) shows it instead: a big preview of the card, its
  * debug overlay, the colour zones and the card recoloured, the slots by role and the zones,
  * the cost, and „Zachowaj i otwórz wygląd” / „Zachowaj i użyj w grze”. Accepting goes to the
@@ -13,7 +18,22 @@
  * The state lives in this module, so a running job survives a re-render or a view change.
  * UI strings are Polish.
  */
-import { api, jobEventsUrl, jobFileUrl, previewUrl, type DesignSummary, type FileChange, type JobEvent, type JobInfo, type JobResult, type Plan, type PlannedStage } from './api.ts';
+import {
+  api,
+  jobEventsUrl,
+  jobFileUrl,
+  previewUrl,
+  type Confirmation,
+  type DesignSummary,
+  type FileChange,
+  type JobEvent,
+  type JobInfo,
+  type JobResult,
+  type JobStatus,
+  type Plan,
+  type PlannedStage,
+  type QualityVerdict,
+} from './api.ts';
 import { setAssistantRenderer, viewIsDirty, type AssistantContext } from './assistant.ts';
 import { button, errorText, h } from './dom.ts';
 import { jobTarget, type JobTarget, type KnownTypes } from './job-target.ts';
@@ -42,7 +62,11 @@ const STAGE_LABELS: Record<string, string> = {
   'template-build': 'Budowa wyglądu',
   'template-agent': 'Agent szablonu',
   'game-setup': 'Opis gry',
+  'quality-gate': 'Kontrola jakości',
 };
+
+/** A job still in progress (running, or paused for confirmation). */
+const live = (status: JobStatus | undefined) => status === 'running' || status === 'waiting';
 
 /** Polish names of the slot roles card-read gives (studio/server/pipeline/stages/image-common.ts). */
 export const ROLE_LABELS: Record<string, string> = {
@@ -94,9 +118,11 @@ interface PanelState {
   saved?: DesignSummary;
   /** What the last kept result created or changed („Otwórz”). */
   opened?: JobTarget;
+  /** The correction typed at a confirmation step („Popraw”). */
+  correction: string;
 }
 
-const state: PanelState = { prompt: '', attachments: [], excluded: new Set(), contextKey: '', busy: false, events: [], openGroups: new Set() };
+const state: PanelState = { prompt: '', attachments: [], excluded: new Set(), contextKey: '', busy: false, events: [], openGroups: new Set(), correction: '' };
 /** Card types of the studio's games, so a changed type deck opens its card editor. */
 let knownTypes: KnownTypes = {};
 export function setKnownTypes(types: KnownTypes): void {
@@ -137,7 +163,7 @@ function open(target: JobTarget): void {
  * `attach` it also opens the picture picker. A running job is left alone.
  */
 export function presetAssistant(prompt: string, opts: { attach?: boolean } = {}): void {
-  if (state.job?.status === 'running') {
+  if (live(state.job?.status)) {
     slot?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     return;
   }
@@ -208,19 +234,34 @@ function follow(id: string): void {
   source?.close();
   const es = new EventSource(jobEventsUrl(id));
   source = es;
-  const types: JobEvent['type'][] = ['stage', 'call', 'progress', 'done', 'error', 'end'];
+  const types: JobEvent['type'][] = ['stage', 'call', 'progress', 'confirm', 'done', 'error', 'end'];
   for (const type of types) {
     es.addEventListener(type, (e) => {
       const event = JSON.parse((e as MessageEvent<string>).data) as JobEvent;
-      if (!state.events.some((x) => (x as { seq?: number }).seq === (event as { seq?: number }).seq)) state.events.push(event);
+      const fresh = !state.events.some((x) => (x as { seq?: number }).seq === (event as { seq?: number }).seq);
+      if (fresh) state.events.push(event);
       if (event.type === 'end') void finish(id);
+      // The job paused: its state carries the question (status waiting, confirm).
+      else if (event.type === 'confirm' && fresh) void refreshJob(id);
       else redraw();
     });
   }
   es.onerror = () => {
     // The server closed the stream (job over) or the connection broke: ask for the state.
-    if (es.readyState === EventSource.CLOSED || state.job?.status !== 'running') void finish(id);
+    if (es.readyState === EventSource.CLOSED || !live(state.job?.status)) void finish(id);
   };
+}
+
+/** Reloads the job's state (e.g. after it paused) and redraws. */
+async function refreshJob(id: string): Promise<void> {
+  try {
+    const job = await api.job(id);
+    if (state.job?.id === id) state.job = job;
+  } catch (err) {
+    state.message = { text: errorText(err), kind: 'error' };
+  }
+  spendChanged();
+  redraw();
 }
 
 async function finish(id: string): Promise<void> {
@@ -228,13 +269,33 @@ async function finish(id: string): Promise<void> {
     source.close();
     source = null;
   }
+  await refreshJob(id);
+  // The stream broke while the job still runs or waits: follow it again (events are replayed, duplicates skipped).
+  if (state.job?.id === id && live(state.job.status)) setTimeout(() => state.job?.id === id && !source && follow(id), 1000);
+}
+
+/** „Dalej” or „Popraw” at a confirmation step. */
+async function decide(kind: 'continue' | 'correct'): Promise<void> {
+  const job = state.job;
+  if (!job) return;
+  const lastConfirm = () => Math.max(0, ...state.events.map((e) => (e.type === 'confirm' ? ((e as { seq?: number }).seq ?? 0) : 0)));
+  const answered = lastConfirm();
+  state.busy = true;
+  state.message = undefined;
+  redraw();
   try {
-    state.job = await api.job(id);
+    state.job = kind === 'continue' ? await api.proceed(job.id) : await api.correct(job.id, state.correction);
+    if (kind === 'correct') state.correction = '';
+    // A quick re-read may have paused the job again before this answer arrived.
+    if (lastConfirm() > answered) await refreshJob(job.id);
+    if (!source) follow(job.id);
   } catch (err) {
     state.message = { text: errorText(err), kind: 'error' };
+  } finally {
+    state.busy = false;
+    spendChanged();
+    redraw();
   }
-  spendChanged();
-  redraw();
 }
 
 /** Accepts the job's files; a design then opens (`then: open`) or goes to the games (`then: game`). */
@@ -266,7 +327,7 @@ async function accept(then: 'open' | 'game' | 'stay' = 'stay'): Promise<void> {
   }
 }
 
-async function reject(): Promise<void> {
+async function reject(message = 'Odrzucono wynik; przestrzeń robocza bez zmian.'): Promise<void> {
   const job = state.job;
   if (!job) return;
   try {
@@ -277,7 +338,7 @@ async function reject(): Promise<void> {
   source?.close();
   source = null;
   reset();
-  setMessage('Odrzucono wynik; przestrzeń robocza bez zmian.', 'info');
+  setMessage(message, 'info');
 }
 
 function reset(): void {
@@ -435,6 +496,8 @@ function eventLine(e: JobEvent, count = 1): HTMLElement | null {
     }
     case 'error':
       return h('li', { class: 'error' }, counted(e.message, count));
+    case 'confirm':
+      return h('li', { class: 'muted' }, counted(`Czekam na potwierdzenie (${STAGE_LABELS[e.stage] ?? e.stage})…`, count));
     default:
       return null;
   }
@@ -546,7 +609,14 @@ function designResult(job: JobInfo, result: JobResult, design: DesignSummary): H
   const rest = result.previews.filter((p) => p !== trim);
   const caption = (p: JobResult['previews'][number]) =>
     p.mode === 'zones' ? 'Strefy koloru' : p.mode === 'debug' ? `Nakładka debug: ${p.card.replace(/ \(debug\)$/, '')}` : p.card === 'w innym kolorze' ? 'W innym kolorze' : p.card;
-  const out: HTMLElement[] = [h('h3', {}, `Nowy wygląd: ${design.name}`), h('p', { class: 'muted small' }, `Szablon ${design.template} · talia próbna ${design.deck}`)];
+  const quality = qualityBanner(result.quality);
+  const failed = result.quality && !result.quality.ok && !result.quality.skipped;
+  const out: HTMLElement[] = [
+    ...(quality ? [quality] : []),
+    h('h3', {}, failed ? `Wygląd z problemami: ${design.name}` : `Nowy wygląd: ${design.name}`),
+    h('p', { class: 'muted small' }, `Szablon ${design.template} · talia próbna ${design.deck}`),
+  ];
+  if (design.understanding) out.push(h('p', { class: 'muted small understanding' }, design.understanding));
   if (trim) out.push(shot(trim, 'design-preview', 'Podgląd karty'));
   else out.push(h('p', { class: 'warn small' }, 'Podgląd nie powstał (zob. ostrzeżenia); wygląd zobaczysz po zachowaniu.'));
   if (rest.length) out.push(h('div', { class: 'previews design-overlays' }, ...rest.map((p) => shot(p, '', caption(p)))));
@@ -586,6 +656,70 @@ function savedDesign(design: DesignSummary): HTMLElement {
   );
 }
 
+/** The wireframe SVG as a picture (an <img> never runs anything inside an SVG). */
+export const wireframeUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+
+/** A paused job's question: what was understood, the wireframe, the rest's cost; Dalej / Popraw / Anuluj. */
+function confirmCard(c: Confirmation): HTMLElement {
+  const calls = c.remaining.calls.map((x) => `${x.count} × ${x.label} (${x.model}) ok. ${money(x.usd)}`).join(' · ');
+  const area = h('textarea', {
+    rows: 2,
+    value: state.correction,
+    placeholder: 'Co poprawić? Np. „Koszt ma być w prawym górnym rogu” albo „Bez ilustracji na całą kartę”.',
+    ariaLabel: 'Poprawka',
+  });
+  const fix = button('Popraw', () => decide('correct'));
+  fix.disabled = state.busy || !state.correction.trim() || c.correctionsLeft <= 0;
+  area.addEventListener('input', () => {
+    state.correction = area.value;
+    fix.disabled = state.busy || !area.value.trim() || c.correctionsLeft <= 0;
+  });
+  const go = button('Dalej', () => decide('continue'), { class: 'primary' });
+  go.disabled = state.busy || Boolean(c.blocked);
+  return h(
+    'section',
+    { class: 'confirm-card', ariaLabel: 'Potwierdzenie' },
+    h('h3', {}, 'Sprawdź, zanim narysuję'),
+    h('p', { class: 'understanding' }, c.understanding),
+    h(
+      'figure',
+      { class: 'wireframe' },
+      h('img', { src: wireframeUrl(c.wireframe), alt: 'Szkic układu karty' }),
+      h('figcaption', { class: 'muted small' }, 'Szkic układu: niebieskie pola to miejsca na treść, zabarwione obszary przyjmą kolor typu karty.'),
+    ),
+    h('ul', { class: 'facts small' }, ...c.facts.map((f) => h('li', {}, f))),
+    c.warnings.length ? h('ul', { class: 'warn small' }, ...c.warnings.map((w) => h('li', {}, w))) : '',
+    h(
+      'p',
+      { class: 'estimate' },
+      `Dalej kosztuje ok. ${money(c.remaining.usd)}`,
+      ` · wydano dotąd ${money(c.spentUsd)}`,
+      c.maxUsd !== undefined ? ` · limit zadania ${money(c.maxUsd)}` : '',
+    ),
+    calls ? h('p', { class: 'muted small' }, calls) : '',
+    c.blocked ? h('p', { class: 'error' }, c.blocked) : '',
+    h('div', { class: 'row' }, go, button('Anuluj', () => reject('Anulowano; nic nie narysowano, przestrzeń robocza bez zmian.'))),
+    h(
+      'div',
+      { class: 'correction' },
+      area,
+      h('div', { class: 'row' }, fix, h('span', { class: 'muted small' }, c.correctionsLeft > 0 ? `Poprawka to jeszcze jeden odczyt (zostało ${c.correctionsLeft}).` : 'Limit poprawek wyczerpany.')),
+    ),
+  );
+}
+
+/** The quality gate's verdict, at the top of a result: a clear warning when it failed or did not run. */
+function qualityBanner(q: QualityVerdict | undefined): HTMLElement | null {
+  if (!q || q.ok) return null;
+  if (q.skipped) return h('p', { class: 'warn quality' }, `Wynik niesprawdzony (kontrola jakości: ${q.skipped}). Obejrzyj go uważnie, zanim go zachowasz.`);
+  return h(
+    'div',
+    { class: 'error quality', role: 'alert' },
+    h('strong', {}, 'Uwaga: kontrola jakości mówi, że to nie wygląda na pojedynczą, czystą kartę z zamówionym układem.'),
+    q.problems.length ? h('ul', { class: 'small' }, ...q.problems.map((p) => h('li', {}, p))) : '',
+  );
+}
+
 function jobView(job: JobInfo): HTMLElement {
   const box = h('section', { class: 'job', ariaLabel: 'Zadanie' });
   const events = state.events.length ? state.events : job.events;
@@ -595,7 +729,11 @@ function jobView(job: JobInfo): HTMLElement {
   // A finished design puts its result first: the steps fold away.
   if (job.status === 'done' && job.result?.design) box.append(h('details', { class: 'progress-done' }, h('summary', {}, `Przebieg (${items.length} kroków)`), list));
   else box.append(list);
-  if (job.status === 'running') {
+  if (job.status === 'waiting' && job.confirm) {
+    box.append(confirmCard(job.confirm));
+    return box;
+  }
+  if (live(job.status)) {
     box.append(h('p', { class: 'muted' }, 'Trwa…'), h('div', { class: 'row' }, button('Przerwij', () => reject())));
     return box;
   }
@@ -611,6 +749,8 @@ function jobView(job: JobInfo): HTMLElement {
     box.append(...designResult(job, result, result.design));
     return box;
   }
+  const quality = qualityBanner(result.quality);
+  if (quality) box.append(quality);
   box.append(h('h3', {}, 'Wynik'));
   for (const s of result.summary) box.append(h('p', {}, s));
   if (result.details.length) box.append(h('ul', { class: 'small' }, ...result.details.map((d) => h('li', {}, d))));
@@ -667,7 +807,7 @@ function panel(): Node[] {
 
 /** Redraws the panel after the view's selection changed (e.g. another card: the context chips follow). */
 export function refreshAssistantContext(): void {
-  if (state.job?.status !== 'running') redraw();
+  if (!live(state.job?.status)) redraw();
 }
 
 /** Installs the panel renderer (main.ts calls this once). */

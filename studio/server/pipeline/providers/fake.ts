@@ -128,7 +128,11 @@ export class FakeProvider implements TextProvider, ImageProvider, AgentProvider 
     };
   }
 
+  /** Edit requests (also in imageCalls), so tests can tell an edit of a picture from a generation. */
+  readonly edits: ImageRequest[] = [];
+
   async edit(req: ImageRequest): Promise<ImageResult> {
+    this.edits.push(req);
     return this.generate(req);
   }
 

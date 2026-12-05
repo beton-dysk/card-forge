@@ -17,7 +17,10 @@
  *
  * Frames by mode: rebuild: frame.png (image-edit) or frame.svg (vectorizeFrame); trace: the
  * upload itself (reference.png; the template stays private, Publikuj refuses it); frame: the
- * frame image-gen drew.
+ * frame image-gen drew. A fresh frame of mode rebuild (card-read's frame source `generate`: a
+ * new style, a photo of many cards or in perspective, a sketch) gets no reference.png and no
+ * `reference:` overlay: the photo was only a layout or style reference. The trim preview of
+ * the card as read is left in ctx.state.trimPreview for the quality gate.
  *
  * The result is checked with the engine (loadTemplate, loadDeck, validateDeck) and rendered
  * (trim, debug with the reference overlay, the zones overview, the recoloured card) for the
@@ -322,6 +325,7 @@ export function designSummary(
       return { id: s.field, role: s.slotRole, kind: s.kind, sample: s.sampleText.slice(0, 80), ...(grow ? { grow } : {}) };
     }),
     zones: zones.map((z) => ({ name: z.name, color: z.color, description: z.description, coverage: z.coverage })),
+    ...(read.understanding ? { understanding: read.understanding } : {}),
   };
 }
 
@@ -374,9 +378,12 @@ export function createTemplateBuildStage(overrides: Partial<TemplateBuildDeps> =
       const warnings: string[] = [];
       const fileCosts: Record<string, number> = {};
 
-      // The pictures: the reference (upload) and the frame.
+      // The pictures: the reference (upload) and the frame. A fresh frame (drawn from the read
+      // layout, not from the photo) gets no photo overlay: the photo may show many cards, a
+      // perspective, another style, and someone else's art should not ship with the design.
       let reference: string | undefined;
-      if (mode !== 'frame') {
+      const fresh = mode === 'rebuild' && state.frameSource === 'generate' && Boolean(state.frame);
+      if (mode !== 'frame' && !fresh) {
         if (!state.reference) throw new StageError('Brak zdjęcia karty do szablonu.');
         await copy(state.reference, `${tdir}/reference.png`);
         reference = 'reference.png';
@@ -419,6 +426,7 @@ export function createTemplateBuildStage(overrides: Partial<TemplateBuildDeps> =
       // Previews: trim and debug (reference overlay) of the card as read, the zones overview, the
       // recoloured card, then the short and long variants in debug; overflow is only a warning.
       ctx.progress('Renderuję karty przykładowe…');
+      state.trimPreview = undefined;
       const snapshots: NonNullable<StageOutput['snapshots']> = [];
       const renderProblems: string[] = [];
       let snapper: DraftSnapper | undefined;
@@ -432,6 +440,8 @@ export function createTemplateBuildStage(overrides: Partial<TemplateBuildDeps> =
           const file = join(previewDir, `${card}-${mode}.png`);
           await writeFile(file, shot.png);
           snapshots.push({ deck: ids.deck, card: label, file, mode });
+          // The quality gate looks at the card as read, in trim.
+          if (mode === 'trim' && !state.trimPreview) state.trimPreview = file;
         };
         const [first, ...rest] = sample.cards.filter((c) => c.id !== RECOLOUR_CARD);
         await shoot(first!.id, 'trim', first!.id);

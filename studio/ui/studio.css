@@ -180,6 +180,13 @@ pre.diff .ctx { display: block; }
 .design-slots th, .design-slots td { text-align: left; padding: 0.15rem 0.3rem; border-bottom: 1px solid var(--line); vertical-align: top; }
 .design-zones { list-style: none; padding: 0; display: grid; gap: 0.2rem; }
 .swatch { display: inline-block; width: 0.9rem; height: 0.9rem; margin-right: 0.35rem; vertical-align: -0.15rem; border: 1px solid rgba(0, 0, 0, 0.3); border-radius: 0.2rem; }
+/* A job paused for confirmation (design pipeline after card-read): summary, wireframe, the rest's cost. */
+.confirm-card .understanding { font-weight: 500; }
+.confirm-card .wireframe { margin: 0.5rem 0; text-align: center; }
+.confirm-card .wireframe img { display: block; width: 100%; max-width: 16rem; margin: 0 auto 0.25rem; height: auto; background: #fff; }
+.confirm-card .facts { padding-left: 1.1rem; }
+.confirm-card .correction textarea { width: 100%; box-sizing: border-box; }
+.quality { margin: 0.25rem 0 0.5rem; padding: 0.4rem 0.6rem; border-radius: 0.3rem; border: 1px solid currentColor; }
 a.button {
   display: inline-block; padding: 0.35rem 0.8rem; border: 1px solid var(--line); border-radius: 0.4rem; background: #fff; color: inherit; text-decoration: none;
 }

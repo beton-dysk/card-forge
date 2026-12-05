@@ -18,6 +18,15 @@
  *    white: with `blend: multiply` the zone then shows its colour exactly, keeping the shading.
  *    So the frame works whether or not the image model painted the zones grey.
  *
+ * That colour keying is used only when the frame was redrawn from the photo (one card cropped
+ * to its edges, same look). For a fresh frame (and a described frame whose read gave region
+ * boxes) the masks come from GEOMETRY instead: the boxes of the regions card-read assigned to
+ * the zone, refined to the frame's neutral grey (or the zone's own colour) inside them.
+ *
+ * Every mask then passes sanity checks: coverage within a plausible range (maxCoverage), few
+ * separate pieces (maxPieces), inside its region (minInside); a failing mask is dropped with a
+ * Polish warning (a colour key over a photo of many cards gives exactly such blobs).
+ *
  * template-build wires the zones as `zones:` of the frame layer with `color: var(--<zone>)` and
  * the original colour as the var's default. A zones overview (the frame with every zone tinted)
  * goes to the result view.
@@ -25,13 +34,15 @@
  * Step params: tolerance (Lab distance, default 28), workSize (long side of the masks in px,
  * default 768), close (hole filling radius as a share of the width, default 0.012), align
  * (how far the frame may be off the photo, share of the width, default 0.02), minCoverage
- * (a smaller zone is dropped, default 0.002).
+ * (a smaller zone is dropped, default 0.002), maxCoverage (default 0.6), maxPieces (default 6),
+ * minInside (share of a mask inside its region, default 0.8).
  */
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { requestMode } from '../config.ts';
 import { StageError, type Stage, type StageContext, type StageEstimate, type StageOutput } from '../types.ts';
 import { imageState, type ZoneMask } from './image-common.ts';
+import { zoneBoxes, type Box } from './layout.ts';
 
 export interface RawRgb {
   /** RGB, 3 bytes per pixel, row-major. */
@@ -230,6 +241,125 @@ export function zoneMasks(photo: RawRgb, frame: RawRgb, zones: readonly { name: 
   return out;
 }
 
+/* ------------------------------------------------------------------ geometry */
+
+/** A 0/1 mask of boxes given as fractions [x, y, w, h] of the picture. */
+export function boxMask(boxes: readonly Box[], w: number, h: number): Uint8Array {
+  const m = new Uint8Array(w * h);
+  for (const [bx, by, bw, bh] of boxes) {
+    const x0 = Math.max(0, Math.round(bx * w));
+    const y0 = Math.max(0, Math.round(by * h));
+    const x1 = Math.min(w, Math.round((bx + bw) * w));
+    const y1 = Math.min(h, Math.round((by + bh) * h));
+    for (let y = y0; y < y1; y++) m.fill(1, y * w + x0, y * w + Math.max(x0, x1));
+  }
+  return m;
+}
+
+/**
+ * Zone masks from the read layout's region boxes (a fresh frame, or any frame with regions):
+ * the boxes of each zone, refined to the frame's neutral grey (what the image model was asked
+ * to paint there) or the zone's own colour inside them, when that covers at least `refineMin`
+ * of the boxes (so a white title ribbon inside a band stays white); else the boxes as they are.
+ */
+export function geometryMasks(frame: RawRgb, zones: readonly { name: string; color: string; boxes: readonly Box[] }[], o: ZoneOptions & { refineMin?: number }): ZoneResult[] {
+  const { width: w, height: h } = frame;
+  const n = w * h;
+  const lab = labImage(frame);
+  const out: ZoneResult[] = [];
+  for (const zone of zones) {
+    const boxes = boxMask(zone.boxes, w, h);
+    const target = rgbToLab(...hexRgb(zone.color));
+    const fit = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      if (!boxes[i]) continue;
+      const L = lab[i * 3]!;
+      const C = Math.hypot(lab[i * 3 + 1]!, lab[i * 3 + 2]!);
+      fit[i] = (C < 10 && L > 45 && L < 95) || distance(lab, i, target) < o.tolerance ? 1 : 0;
+    }
+    const refined = open(close(open(fit, w, h, 1), w, h, o.closeRadius), w, h, 2);
+    const area = count(boxes);
+    const useRefined = area > 0 && count(refined) >= area * (o.refineMin ?? 0.35);
+    const mask = useRefined ? refined : boxes;
+    const coverage = count(mask) / n;
+    if (coverage < o.minCoverage) continue;
+    out.push({ name: zone.name, alpha: feather(mask, w, h), coverage, source: useRefined ? 'geometry-frame' : 'geometry' });
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ sanity checks */
+
+/** Limits a zone mask must keep (see checkMask). */
+export interface MaskLimits {
+  /** Share of the card, at least. */
+  minCoverage: number;
+  /** Share of the card, at most: more is background, not an accent. */
+  maxCoverage: number;
+  /** Separate pieces, at most (pieces under `minPiece` of the card are not counted). */
+  maxPieces: number;
+  minPiece: number;
+  /** Share of the mask that must lie inside its region (when the read gave one). */
+  minInside: number;
+}
+
+export const DEFAULT_MASK_LIMITS: MaskLimits = { minCoverage: 0.002, maxCoverage: 0.6, maxPieces: 6, minPiece: 0.001, minInside: 0.8 };
+
+/** Connected pieces (4-neighbour) of a 0/1 mask with at least `minArea` pixels. */
+export function pieces(mask: Uint8Array, w: number, h: number, minArea: number): number {
+  const seen = new Uint8Array(mask.length);
+  const stack = new Int32Array(mask.length);
+  let found = 0;
+  for (let start = 0; start < mask.length; start++) {
+    if (!mask[start] || seen[start]) continue;
+    let top = 0;
+    let size = 0;
+    stack[top++] = start;
+    seen[start] = 1;
+    while (top) {
+      const i = stack[--top]!;
+      size++;
+      const x = i % w;
+      const y = (i - x) / w;
+      const visit = (j: number) => {
+        if (mask[j] && !seen[j]) {
+          seen[j] = 1;
+          stack[top++] = j;
+        }
+      };
+      if (x > 0) visit(i - 1);
+      if (x < w - 1) visit(i + 1);
+      if (y > 0) visit(i - w);
+      if (y < h - 1) visit(i + w);
+    }
+    if (size >= minArea) found++;
+  }
+  return found;
+}
+
+/**
+ * Checks a zone mask (alpha, 0..255): coverage within the limits, few pieces, inside its region
+ * (when given, a 0/1 mask). Returns why it fails, in Polish, or undefined when it passes. A
+ * colour key run over a photo of many cards (the failure this guards against) gives a huge or
+ * scattered mask.
+ */
+export function checkMask(alpha: Uint8Array, w: number, h: number, limits: MaskLimits = DEFAULT_MASK_LIMITS, region?: Uint8Array): string | undefined {
+  const n = w * h;
+  const bin = Uint8Array.from(alpha, (v) => (v >= 128 ? 1 : 0));
+  const area = count(bin);
+  const coverage = area / n;
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  if (coverage < limits.minCoverage) return `jest za mała (${pct(coverage)} karty)`;
+  if (coverage > limits.maxCoverage) return `obejmuje ${pct(coverage)} karty, a strefa koloru to akcent, nie tło`;
+  const parts = pieces(bin, w, h, Math.max(4, Math.round(limits.minPiece * n)));
+  if (parts > limits.maxPieces) return `rozpada się na ${parts} oddzielnych plam`;
+  if (region) {
+    const inside = count(and(bin, region)) / Math.max(1, area);
+    if (inside < limits.minInside) return `w ${pct(1 - inside)} wychodzi poza swój obszar w układzie`;
+  }
+  return undefined;
+}
+
 /**
  * The frame with every zone turned neutral: grey from the pixel's lightness, normalised so the
  * zone's median is white (a `multiply` zone then shows its colour exactly), mixed in by the
@@ -307,15 +437,32 @@ export interface ZoneFiles {
   warnings: string[];
 }
 
+/** A zone to cut: its colour, and the region boxes the read layout gives it (fractions of the card). */
+export interface ZoneSpec {
+  name: string;
+  color: string;
+  description: string;
+  boxes?: readonly Box[];
+}
+
 /**
  * Builds the zone files from the frame picture and the original (`photo`, omitted when the
  * frame is the picture that was read).
+ *
+ * - `geometry: true`: masks from the zones' region boxes (geometryMasks); a zone without boxes
+ *   is dropped with a warning. The photo is not used.
+ * - otherwise: colour keying (zoneMasks), with the region boxes, when given, as the area each
+ *   mask must stay in.
+ *
+ * Every mask then passes the sanity checks (checkMask; step params maxCoverage, maxPieces,
+ * minInside); a failing mask is dropped with a Polish warning and the frame keeps its colour there.
  */
 export async function buildZones(
   frameFile: string | Buffer,
   photoFile: string | Buffer | undefined,
-  zones: readonly { name: string; color: string; description: string }[],
+  zones: readonly ZoneSpec[],
   params: Record<string, unknown> = {},
+  options: { geometry?: boolean } = {},
 ): Promise<ZoneFiles> {
   const { default: sharp } = await import('sharp');
   const meta = await sharp(frameFile).metadata();
@@ -326,20 +473,48 @@ export async function buildZones(
   const w = Math.max(1, Math.round(fw * scale));
   const h = Math.max(1, Math.round(fh * scale));
   const frame = await rawOf(sharp, frameFile, w, h);
-  const photo = photoFile === undefined ? frame : await rawOf(sharp, photoFile, w, h);
-  const results = zoneMasks(photo, frame, zones, {
+  const opts: ZoneOptions = {
     tolerance: num(params.tolerance, 28, 5, 80),
     closeRadius: Math.max(1, Math.round(num(params.close, 0.012, 0, 0.1) * w)),
     alignRadius: Math.max(1, Math.round(num(params.align, 0.02, 0, 0.1) * w)),
     minCoverage: num(params.minCoverage, 0.002, 0, 0.5),
-  });
+  };
+  const limits: MaskLimits = {
+    ...DEFAULT_MASK_LIMITS,
+    minCoverage: opts.minCoverage,
+    maxCoverage: num(params.maxCoverage, DEFAULT_MASK_LIMITS.maxCoverage, 0.05, 1),
+    maxPieces: Math.round(num(params.maxPieces, DEFAULT_MASK_LIMITS.maxPieces, 1, 100)),
+    minInside: num(params.minInside, DEFAULT_MASK_LIMITS.minInside, 0, 1),
+  };
 
   const warnings: string[] = [];
-  const found = new Set(results.map((r) => r.name));
-  for (const z of zones) if (!found.has(z.name)) warnings.push(`Strefy koloru „${z.name}” (${z.color}) nie znaleziono na karcie; pominięto ją.`);
-  for (const r of results) {
-    if (r.coverage > 0.8) warnings.push(`Strefa „${r.name}” obejmuje ${Math.round(r.coverage * 100)}% karty: to raczej tło niż akcent; sprawdź ją w podglądzie stref.`);
+  let candidates: ZoneResult[];
+  if (options.geometry) {
+    const placed = zones.filter((z) => z.boxes?.length);
+    for (const z of zones) if (!z.boxes?.length) warnings.push(`Strefa koloru „${z.name}” nie ma obszaru w układzie karty; pominięto ją.`);
+    candidates = geometryMasks(frame, placed.map((z) => ({ name: z.name, color: z.color, boxes: z.boxes! })), opts);
+  } else {
+    const photo = photoFile === undefined ? frame : await rawOf(sharp, photoFile, w, h);
+    candidates = zoneMasks(photo, frame, zones, opts);
+  }
+  const found = new Set(candidates.map((r) => r.name));
+  for (const z of zones) if ((!options.geometry || z.boxes?.length) && !found.has(z.name)) warnings.push(`Strefy koloru „${z.name}” (${z.color}) nie znaleziono na karcie; pominięto ją.`);
+
+  // Sanity checks: a mask that is too big, scattered or outside its region is dropped.
+  const byName = new Map(zones.map((z) => [z.name, z]));
+  const results: ZoneResult[] = [];
+  for (const r of candidates) {
+    const boxes = byName.get(r.name)?.boxes;
+    // Colour keying may drift a little off its region (alignment, feathering): the region grows by the alignment radius.
+    const region = boxes?.length ? dilate(boxMask(boxes, w, h), w, h, opts.alignRadius) : undefined;
+    const problem = checkMask(r.alpha, w, h, limits, region);
+    if (problem) {
+      warnings.push(`Strefa koloru „${r.name}” odrzucona: maska ${problem}. Ramka zostaje w tym miejscu w swoim kolorze.`);
+      continue;
+    }
     if (r.source === 'photo') warnings.push(`Strefa „${r.name}”: przerysowana ramka nie pokrywa się ze zdjęciem, maska pochodzi z samego zdjęcia; sprawdź ją w podglądzie stref.`);
+    if (r.source === 'geometry') warnings.push(`Strefa „${r.name}”: maska z prostokątów układu (ramka nie ma tam szarego pola); sprawdź ją w podglądzie stref.`);
+    results.push(r);
   }
 
   // Full-size alphas for the frame, then the frame with the zones neutral.
@@ -357,7 +532,6 @@ export async function buildZones(
   const smallNeutral = await rawOf(sharp, neutralPng, w, h);
   const overviewPng = await sharp(Buffer.from(overview(smallNeutral, results.map((r) => r.alpha))), { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
 
-  const byName = new Map(zones.map((z) => [z.name, z]));
   return {
     zones: results.map((r) => ({
       name: r.name,
@@ -397,8 +571,14 @@ export const zonesStage: Stage = {
     if (!state.frame) throw new StageError('Etap zones potrzebuje ramki: dodaj przed nim etap image-edit (zdjęcie) albo image-gen (opis).');
 
     ctx.progress('Wycinam strefy koloru z ramki…');
-    const photo = requestMode(ctx.request) === 'frame' ? undefined : state.reference;
-    const built = await buildZones(state.frame.file, photo, read.zones, ctx.step.params);
+    const mode = requestMode(ctx.request);
+    const boxes = zoneBoxes(read);
+    const specs = read.zones.map((z) => ({ ...z, boxes: boxes.get(z.name) }));
+    // Colour keying against the photo only when the frame was redrawn from it (a single cropped
+    // card, same look); a fresh frame, or a described one with region boxes: geometry.
+    const geometry = state.frameSource === 'generate' || (mode === 'frame' && boxes.size > 0);
+    const photo = mode === 'frame' || geometry ? undefined : state.reference;
+    const built = await buildZones(state.frame.file, photo, specs, ctx.step.params, { geometry });
     const tdir = `templates/${ids.template}`;
     const put = async (path: string, data: Buffer) => {
       const file = join(ctx.filesDir, path);
