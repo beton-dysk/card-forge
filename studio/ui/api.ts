@@ -98,6 +98,8 @@ export interface CardInput {
   id?: string;
   count?: number | null;
   after?: string;
+  /** The card's set (base, expansion:<id>, draft); `null`: its type's set. */
+  set?: string | null;
 }
 
 /** Body of a game save (see docs/studio.md, „Changing fields”). */
@@ -139,7 +141,7 @@ export const api = {
   createGame: async (game: unknown, id?: string): Promise<SaveResult> => (await request('POST', '/api/games', ...jsonBody({ game, ...(id ? { id } : {}) }))).json(),
   saveGame: async (id: string, body: GameSaveInput): Promise<SaveResult> => (await request('PUT', `/api/games/${encodeURIComponent(id)}`, ...jsonBody(body))).json(),
   deleteGame: async (id: string): Promise<{ removed: string[] }> => (await request('DELETE', `/api/games/${encodeURIComponent(id)}`)).json(),
-  publishGame: async (id: string): Promise<{ game: string; decks: string[]; templates: string[]; files: string[] }> =>
+  publishGame: async (id: string): Promise<{ game: string; decks: string[]; templates: string[]; files: string[]; drafts: { types: string[]; cards: number } }> =>
     (await request('POST', `/api/games/${encodeURIComponent(id)}/publish`)).json(),
   designs: async (): Promise<DesignInfo[]> => ((await (await request('GET', '/api/designs')).json()) as { designs: DesignInfo[] }).designs,
   cards: async (game: string, type: string): Promise<CardsView> => (await request('GET', typePath(game, type, '/cards'))).json(),

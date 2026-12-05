@@ -14,7 +14,7 @@ import { createStudioApp } from '../studio/server/app.ts';
 import { signSession } from '../studio/server/auth.ts';
 import { loadConfig, type StudioConfig } from '../studio/server/config.ts';
 import { checkTypeCard, compileType, designSlots, GENERATED_MARK } from '../studio/server/game-compile.ts';
-import { derivedOf, fieldChanges, Games, gameYaml, migrateDeck } from '../studio/server/games.ts';
+import { deckWithoutDrafts, derivedOf, fieldChanges, Games, gameWithoutDrafts, gameYaml, migrateDeck } from '../studio/server/games.ts';
 import type { JobInfo, Plan } from '../studio/server/pipeline/assistant.ts';
 import { pipelinePlugin } from '../studio/server/pipeline/plugin.ts';
 import { fakeRoute, parseRouterAnswer } from '../studio/server/pipeline/router.ts';
@@ -24,7 +24,7 @@ import { Workspace } from '../studio/server/workspace.ts';
 import { parseDeck } from '../studio/ui/deck-doc.ts';
 import { addStyle, deleteStyle, rawGame, renameStyle } from '../studio/ui/game-model.ts';
 import { loadDeck, loadDeckWithTemplate, loadTemplate } from '../src/loader.ts';
-import { migrateGameRaw, parseGame, type GameDef } from '../src/schema.ts';
+import { cardSet, isGameSet, migrateGameRaw, parseGame, type GameDef } from '../src/schema.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -646,6 +646,140 @@ describe('games API', () => {
     const traced = await send('POST', '/studio/api/games/wlasna/publish');
     expect(traced.status).toBe(409);
     expect(((await traced.json()) as { error: string }).error).toMatch(/odrysowany/);
+  });
+});
+
+/* ------------------------------------------------------------------ sets */
+
+describe('game sets (base game, expansions, workshop)', () => {
+  it('parses expansions and type sets; old files default to the base game', () => {
+    const old = parseGame(GAME);
+    expect(old.ok && old.game.expansions).toEqual({});
+    expect(old.ok && old.game.types.map((t) => t.set)).toEqual(['base', 'base']);
+    const r = parseGame({ ...GAME, expansions: { zima: { label: 'Zima' }, lato: {} }, types: [{ ...GAME.types[0], set: 'expansion:zima' }, { ...GAME.types[1], set: 'draft' }] });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.game.expansions).toEqual({ zima: { label: 'Zima' }, lato: { label: 'lato' } });
+    expect(r.game.types.map((t) => t.set)).toEqual(['expansion:zima', 'draft']);
+    expect(isGameSet(r.game, 'expansion:lato')).toBe(true);
+    expect(isGameSet(r.game, 'expansion:wiosna')).toBe(false);
+    expect(isGameSet(r.game, 'dodatek')).toBe(false);
+    expect(cardSet(r.game.types[0]!, {})).toBe('expansion:zima');
+    expect(cardSet(r.game.types[0]!, { set: 'draft' })).toBe('draft');
+  });
+
+  it('reports set problems in Polish', () => {
+    const unknown = parseGame({ ...GAME, types: [{ ...GAME.types[0], set: 'expansion:zima' }] });
+    expect(!unknown.ok && unknown.problems.join('\n')).toMatch(/types\.0\.set: gra nie ma dodatku „zima”/);
+    const bad = parseGame({ ...GAME, types: [{ ...GAME.types[0], set: 'dodatek' }] });
+    expect(!bad.ok && bad.problems.join('\n')).toMatch(/types\.0\.set: zestaw: base/);
+    const id = parseGame({ ...GAME, expansions: { Zima: {} } });
+    expect(!id.ok && id.problems.join('\n')).toMatch(/expansions\.Zima/);
+  });
+
+  it('checks a card set against the game', () => {
+    const r = parseGame({ ...GAME, expansions: { zima: {} } });
+    if (!r.ok) throw new Error(r.problems.join('\n'));
+    const kabel = r.game.types[0]!;
+    expect(checkTypeCard(r.game, kabel, { numer: 1, kolor: 'zolty', set: 'expansion:zima' })).toMatchObject({ card: { set: 'expansion:zima' }, problems: [] });
+    expect(checkTypeCard(r.game, kabel, { numer: 1, kolor: 'zolty', set: 'expansion:lato' }).problems.join()).toMatch(/zestaw karty: nie ma zestawu „expansion:lato”/);
+    expect(checkTypeCard(r.game, kabel, { numer: 1, kolor: 'zolty', set: null }).card).not.toHaveProperty('set');
+  });
+
+  it('takes the workshop out of published deck.yaml and game.yaml, comments kept', () => {
+    const deck = ['# Talia', 'name: T', 'template: x', 'cards:', '  - id: a # gotowa', '    n: 1', '  - id: b', '    set: draft', '  - id: c', '    set: expansion:zima', ''].join('\n');
+    const ids = (text: string) => (parse(text) as { cards: { id: string }[] }).cards.map((c) => c.id);
+    const base = deckWithoutDrafts(deck, { set: 'base' });
+    expect(base).toMatchObject({ kept: 2, dropped: 1 });
+    expect(base.text).toContain('# gotowa');
+    expect(ids(base.text)).toEqual(['a', 'c']);
+    // A workshop element: only the cards moved out of the workshop are kept.
+    expect(ids(deckWithoutDrafts(deck, { set: 'draft' }).text)).toEqual(['c']);
+    expect(deckWithoutDrafts(deck.replace(/ {4}set: [^\n]+\n/g, ''), { set: 'draft' })).toMatchObject({ kept: 0, dropped: 3 });
+    expect(deckWithoutDrafts(deck.replace('    set: draft\n', ''), { set: 'base' })).toMatchObject({ kept: 3, dropped: 0 });
+
+    const game = gameYaml({ ...GAME, types: [GAME.types[0], { ...GAME.types[1], set: 'draft' }] });
+    const out = gameWithoutDrafts(`# Moja gra\n${game}`);
+    expect(out).toContain('# Moja gra');
+    expect((parse(out) as { types: { id: string }[] }).types.map((t) => t.id)).toEqual(['kabel']);
+    const kept = game.replace('set: draft', 'set: base');
+    expect(gameWithoutDrafts(kept)).toBe(kept);
+  });
+
+  describe('through the API', () => {
+    let app: ReturnType<typeof createStudioApp>;
+    let cookie: string;
+    beforeEach(() => {
+      cookie = `cf_studio=${signSession(config.sessionSecret, Date.now(), 60_000)}`;
+      app = createStudioApp({ config, workspace: ws });
+    });
+    const send = (method: string, path: string, body?: unknown) =>
+      app.request(path, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'content-type': 'application/json', cookie, 'x-cf-studio': '1' } });
+    const SETS_GAME = { ...GAME, name: 'Zestawy', private: false, expansions: { zima: { label: 'Zima' } } };
+    const deckCards = (type: string) => (parse(yamlOf(`decks/zestawy-${type}/deck.yaml`)) as { cards: Record<string, unknown>[] }).cards;
+    type Status = { id: string; set: string; counts: Record<string, number> };
+
+    it('cards keep their own set in deck.yaml; a set equal to the type is not written; counts per set', async () => {
+      expect((await send('POST', '/studio/api/games', { id: 'zestawy', game: SETS_GAME })).status).toBe(201);
+      const cards = '/studio/api/games/zestawy/types/wyposazenie/cards';
+      const draft = (await (await send('POST', cards, { values: { nazwa: 'Szkic', numer: 1 }, set: 'draft' })).json()) as { card: { id: string; set: string } };
+      expect(draft.card).toMatchObject({ id: 'szkic', set: 'draft' });
+      const same = (await (await send('POST', cards, { values: { nazwa: 'Zwykła', numer: 2 }, set: 'base' })).json()) as { card: { set: string } };
+      expect(same.card.set).toBe('base');
+      expect((await send('POST', cards, { values: { nazwa: 'Zła', numer: 3 }, set: 'expansion:lato' })).status).toBe(422);
+      expect(deckCards('wyposazenie').map((c) => [c.id, c.set])).toEqual([
+        ['wyposazenie-1', undefined],
+        ['szkic', 'draft'],
+        ['zwykla', undefined],
+      ]);
+      // Moving a card: into an expansion, then back to its element's set (the key goes away).
+      expect((await send('PUT', `${cards}/zwykla`, { set: 'expansion:zima' })).status).toBe(200);
+      expect(deckCards('wyposazenie').find((c) => c.id === 'zwykla')!.set).toBe('expansion:zima');
+      const view = (await (await send('GET', '/studio/api/games/zestawy')).json()) as { types: Status[] };
+      expect(view.types.find((t) => t.id === 'wyposazenie')).toMatchObject({ set: 'base', counts: { base: 1, draft: 1, 'expansion:zima': 1 } });
+      expect((await send('PUT', `${cards}/zwykla`, { set: null })).status).toBe(200);
+      expect(deckCards('wyposazenie').find((c) => c.id === 'zwykla')).not.toHaveProperty('set');
+      const list = (await (await send('GET', '/studio/api/games')).json()) as { games: { expansions: Record<string, string>; types: Status[] }[] };
+      expect(list.games[0]!.expansions).toEqual({ zima: 'Zima' });
+      expect(list.games[0]!.types.find((t) => t.id === 'wyposazenie')!.counts).toEqual({ base: 2, draft: 1 });
+
+      // Moving the element writes its set into game.yaml; its own cards follow, overrides stay.
+      const raw = parse(yamlOf('games/zestawy/game.yaml')) as { types: Record<string, unknown>[] };
+      raw.types[1]!.set = 'expansion:zima';
+      expect((await send('PUT', '/studio/api/games/zestawy', { game: raw })).status).toBe(200);
+      expect(yamlOf('games/zestawy/game.yaml')).toMatch(/set: expansion:zima/);
+      const moved = (await (await send('GET', '/studio/api/games/zestawy')).json()) as { types: Status[] };
+      expect(moved.types.find((t) => t.id === 'wyposazenie')).toMatchObject({ set: 'expansion:zima', counts: { 'expansion:zima': 2, draft: 1 } });
+    });
+
+    it('publishes the base game and expansions, never the workshop', async () => {
+      const game = { ...SETS_GAME, types: [{ ...GAME.types[0], set: 'draft' }, { ...GAME.types[1], set: 'expansion:zima' }] };
+      expect((await send('POST', '/studio/api/games', { id: 'zestawy', game })).status).toBe(201);
+      const cards = '/studio/api/games/zestawy/types/wyposazenie/cards';
+      // A workshop card may be incomplete (no number): it does not block publishing.
+      expect((await send('POST', cards, { values: { nazwa: 'Szkic' }, set: 'draft' })).status).toBe(201);
+      const res = await send('POST', '/studio/api/games/zestawy/publish');
+      expect(res.status).toBe(200);
+      const out = (await res.json()) as { decks: string[]; files: string[]; drafts: { types: string[]; cards: number } };
+      expect(out.decks).toEqual(['zestawy-wyposazenie']);
+      expect(out.drafts).toEqual({ types: ['kabel'], cards: 1 });
+      expect(out.files.some((f) => f.startsWith('decks/zestawy-kabel/'))).toBe(false);
+      expect(out.files.some((f) => f.startsWith('templates/zestawy-kabel-'))).toBe(false);
+      const published = parse(readFileSync(join(dir, 'published/decks/zestawy-wyposazenie/deck.yaml'), 'utf8')) as { cards: { id: string }[] };
+      expect(published.cards.map((c) => c.id)).toEqual(['wyposazenie-1']);
+      expect(yamlOf('decks/zestawy-wyposazenie/deck.yaml')).toMatch(/szkic/);
+      const pubGame = parse(readFileSync(join(dir, 'published/games/zestawy/game.yaml'), 'utf8')) as { types: { id: string }[]; expansions: unknown };
+      expect(pubGame.types.map((t) => t.id)).toEqual(['wyposazenie']);
+      expect(pubGame.expansions).toEqual({ zima: { label: 'Zima' } });
+
+      // Everything in the workshop: nothing to publish.
+      const raw = parse(yamlOf('games/zestawy/game.yaml')) as { types: Record<string, unknown>[] };
+      raw.types[1]!.set = 'draft';
+      expect((await send('PUT', '/studio/api/games/zestawy', { game: raw })).status).toBe(200);
+      const none = await send('POST', '/studio/api/games/zestawy/publish');
+      expect(none.status).toBe(422);
+      expect(((await none.json()) as { error: string }).error).toMatch(/pracowni/);
+    });
   });
 });
 

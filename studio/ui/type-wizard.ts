@@ -4,7 +4,8 @@
  * its page: Pola (`#/game/<game>/element/<element>/fields`: name, kind, steps 3 and 5) and
  * Wygląd (`.../look`: steps 2, 4 and 5, plus links to the design generator).
  *
- * 1. pick the kind (karty, żetony, plansza, inne; display only) and name the element,
+ * 1. pick the kind (karty, żetony, plansza, inne; display only), name the element and pick its
+ *    set (a new element starts in the workshop, „Pracownia”, unless `?set=` or the user says otherwise),
  * 2. pick a design (thumbnails of every design) for the style shown (the style switcher; each
  *    style of the game has its own design, the fields and their slots are shared),
  * 3. tap a slot on the design's debug preview to give it a field: label, kind, required or
@@ -18,7 +19,7 @@
  * Every card of a type has the same elements: an optional field only hides its element.
  */
 import { parse } from 'yaml';
-import { parseGame, typeAssetId, typeStyleAssetId, type GameDef, type GameType } from '../../src/schema.ts';
+import { DRAFT_SET, isGameSet, parseGame, typeAssetId, typeStyleAssetId, type GameDef, type GameType } from '../../src/schema.ts';
 import type { CfCardElement } from '../../src/element.ts';
 import { checkTypeAgainstDesign, type DesignSlot } from '../server/game-compile.ts';
 import { api, ApiError, type DesignInfo, type GameView } from './api.ts';
@@ -28,6 +29,7 @@ import {
   asciiId,
   fieldIdFor,
   fieldsWithoutSlot,
+  gameSets,
   GROW_OPTIONS,
   GROWING_KINDS,
   kindLabel,
@@ -38,6 +40,7 @@ import {
   rawGame,
   retargetType,
   setTypeDesign,
+  setTypeSet,
   setZoneColor,
   slotRect,
   valueColor,
@@ -61,8 +64,8 @@ const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 /** Which steps a saved element shows (its tab); a new element shows all. */
 export type WizardPart = 'fields' | 'look';
 
-/** `design`: preselected for a new element (from „Użyj w grze”). */
-export async function typeWizardView(gameId: string, typeId: string | null, ctx: ViewContext, opts: { design?: string; part?: WizardPart } = {}): Promise<HTMLElement> {
+/** `design`: preselected for a new element (from „Użyj w grze”); `set`: the set a new element starts in (default: the workshop). */
+export async function typeWizardView(gameId: string, typeId: string | null, ctx: ViewContext, opts: { design?: string; part?: WizardPart; set?: string } = {}): Promise<HTMLElement> {
   const [view, designs, lib] = await Promise.all([api.game(gameId), api.designs(), loadStudioLibrary()]);
   const crumbs = breadcrumbs([{ label: 'Gry', href: '#/' }, { label: view.game?.name ?? gameId, href: gameHash(gameId) }, { label: typeId ?? 'Nowy element' }]);
   if (!view.game) {
@@ -72,7 +75,7 @@ export async function typeWizardView(gameId: string, typeId: string | null, ctx:
   raw.types ??= [];
   const existing = typeId === null ? undefined : raw.types.find((t) => t.id === typeId);
   if (typeId !== null && !existing) return h('main', { class: 'page' }, crumbs, h('p', { class: 'error' }, `Gra nie ma elementu „${typeId}”.`));
-  return wizard(gameId, view, raw, existing ?? null, designs, lib.library, ctx, crumbs, existing ? (opts.part ?? 'fields') : null, opts.design);
+  return wizard(gameId, view, raw, existing ?? null, designs, lib.library, ctx, crumbs, existing ? (opts.part ?? 'fields') : null, opts.design, opts.set);
 }
 
 function wizard(
@@ -86,6 +89,7 @@ function wizard(
   crumbs: HTMLElement,
   part: WizardPart | null,
   preset?: string,
+  presetSet?: string,
 ): HTMLElement {
   const game = view.game as GameDef;
   const variables: Record<string, RawVariable> = (raw.variables ?? {}) as Record<string, RawVariable>;
@@ -93,7 +97,8 @@ function wizard(
   const style = shownStyle(gameId, game.styles);
   const t: RawType = existing
     ? structuredClone(existing)
-    : { id: '', name: '', kind: 'cards', fields: [], ...(preset && designs.some((d) => d.id === preset) ? { designs: { [style.id]: preset } } : {}) };
+    : { id: '', name: '', kind: 'cards', set: DRAFT_SET, fields: [], ...(preset && designs.some((d) => d.id === preset) ? { designs: { [style.id]: preset } } : {}) };
+  if (!existing && presetSet && isGameSet(game, presetSet)) setTypeSet(t, presetSet);
   const isNew = existing === null;
   const origIds = new Map<RawField, string>(t.fields.map((f) => [f, f.id]));
   /** Field ids the user typed (they no longer follow the label). */
@@ -199,6 +204,12 @@ function wizard(
     });
     kindGroup.append(b);
   }
+
+  /** The set of a new element (moving a saved one: the game page). */
+  const setSelect = h('select', { ariaLabel: 'Zestaw' });
+  for (const s of gameSets(game.expansions)) setSelect.append(h('option', { value: s.id, textContent: s.label }));
+  setSelect.value = t.set ?? 'base';
+  setSelect.addEventListener('change', () => setTypeSet(t, setSelect.value));
 
   const designGrid = h('div', { class: 'design-grid', role: 'radiogroup', ariaLabel: 'Wygląd' });
   const stage = h('div', { class: 'slot-stage' });
@@ -729,7 +740,14 @@ function wizard(
   } else {
     steps = [
       h('p', { class: 'lead' }, `Gra ${game.name}. Element to np. karty jednego rodzaju, żetony albo plansza: każda jego karta ma te same pola w tych samych miejscach.`),
-      h('section', { class: 'wizard-step' }, h('h2', {}, '1. Rodzaj i nazwa'), kindRow, nameRow),
+      h(
+        'section',
+        { class: 'wizard-step' },
+        h('h2', {}, '1. Rodzaj i nazwa'),
+        kindRow,
+        nameRow,
+        h('div', { class: 'row' }, h('label', {}, 'Zestaw ', setSelect), h('span', { class: 'muted small' }, 'Nowy element zaczyna w pracowni (nie jest publikowany); do gry albo dodatku przeniesiesz go na stronie gry.')),
+      ),
       h('section', { class: 'wizard-step' }, h('h2', {}, Object.keys(game.styles).length > 1 ? `2. Wygląd (styl „${style.label}”)` : '2. Wygląd'), generator, designGrid),
       layoutSection,
       preview,

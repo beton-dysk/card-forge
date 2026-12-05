@@ -18,6 +18,7 @@
  */
 import type { LoadedTemplate } from '../../src/loader.ts';
 import {
+  isGameSet,
   srcPlaceholders,
   SRC_PLACEHOLDER_RE,
   type Box,
@@ -483,7 +484,7 @@ export function cardIdBase(type: GameType, card: Record<string, unknown>): strin
 }
 
 const ICON_RE = /^[a-z][a-z0-9_-]*$/;
-const RESERVED = new Set(['id', 'count', 'vars', 'back']);
+const RESERVED = new Set(['id', 'count', 'vars', 'back', 'set']);
 
 const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
 
@@ -503,6 +504,13 @@ export function checkTypeCard(game: GameDef, type: GameType, card: Record<string
   const missing: string[] = [];
   const fields = new Map(type.fields.map((f) => [f.id, f]));
   for (const [key, value] of Object.entries(card)) {
+    if (key === 'set') {
+      // The card's own set (base, expansion:<id>, draft); empty: the type's set.
+      if (isEmpty(value)) continue;
+      if (isGameSet(game, value)) out[key] = value;
+      else problems.push(`zestaw karty: nie ma zestawu „${String(value)}” (base, draft${Object.keys(game.expansions).map((e) => `, expansion:${e}`).join('')})`);
+      continue;
+    }
     if (RESERVED.has(key)) {
       out[key] = value;
       continue;

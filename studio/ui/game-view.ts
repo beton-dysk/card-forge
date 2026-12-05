@@ -2,7 +2,11 @@
  * Game page, two of its tabs (the others: Galeria, game-gallery.ts; Eksport, export-view.ts):
  *
  * - Elementy (`#/game/<game>`): the game's elements (card types of game.yaml) with a preview
- *   card and kind each, „Nowy element”, „Opisz grę asystentowi” and „Publikuj”,
+ *   card and kind each, grouped by set (docs/studio.md, „Zestawy”): „Gra podstawowa”, one
+ *   section per „Dodatek: <nazwa>” and „Pracownia” (work in progress, never published), each
+ *   with its counts; „Przenieś do gry” / „Przenieś do dodatku …” / „Do pracowni” move an
+ *   element, „Nowy dodatek” adds an expansion; „Nowy element” (it starts in the workshop unless
+ *   it is added from a set's section), „Opisz grę asystentowi” and „Publikuj”,
  * - Ustawienia (`#/game/<game>/settings`): name, private, description, the game's variables
  *   (values with colour pickers), the raw game.yaml and „Usuń grę”.
  *
@@ -12,8 +16,26 @@ import { parse } from 'yaml';
 import { api, ApiError, type GameView } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { presetAssistant } from './assistant-panel.ts';
+import type { TypeStatus } from './api.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
-import { asciiId, rawGame, uniqueId, valueColor, valueLabel, valuesFromList, type RawGame, type RawValue, type RawVariable } from './game-model.ts';
+import {
+  addExpansion,
+  asciiId,
+  deleteExpansion,
+  gameSets,
+  moveActions,
+  rawGame,
+  setCounts,
+  setTypeSet,
+  uniqueId,
+  valueColor,
+  valueLabel,
+  valuesFromList,
+  type RawGame,
+  type RawValue,
+  type RawVariable,
+  type SetInfo,
+} from './game-model.ts';
 import { cardPlaceholder, typePreview } from './game-render.ts';
 import { missingDesign, shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
@@ -211,8 +233,41 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
   /* ------------------------------------------------------------ elements */
 
   const style = shownStyle(gameId, game.styles);
-  const typeList = h('ul', { class: 'type-list' });
-  for (const status of view.types) {
+  const sets = gameSets(game.expansions);
+  const counts = setCounts(view.types);
+  const elementsLabel = (n: number) => plural(n, 'element', 'elementy', 'elementów');
+
+  /** Saves game.yaml as saved (not this page's unsaved edits) after `change`, then re-renders. */
+  const saveFresh = async (change: (fresh: RawGame) => void, done: string): Promise<void> => {
+    if (dirty()) return ctx.status('Najpierw zapisz zmiany gry.', 'error');
+    try {
+      const fresh = rawGame(parse(view.text));
+      change(fresh);
+      await api.saveGame(gameId, { game: fresh });
+      ctx.status(done, 'ok');
+      ctx.setDirty(null);
+      ctx.rerender();
+    } catch (err) {
+      const details = err instanceof ApiError && err.details.length ? `\n${err.details.join('\n')}` : '';
+      ctx.status(`${errorText(err)}${details}`, 'error');
+    }
+  };
+
+  const moveElement = (status: TypeStatus, to: SetInfo) =>
+    saveFresh((fresh) => {
+      const type = (fresh.types ?? []).find((t) => t.id === status.id);
+      if (!type) throw new Error(`Gra nie ma elementu „${status.id}”.`);
+      setTypeSet(type, to.id);
+    }, `Element „${status.name}” jest teraz w: ${to.label}.`);
+
+  const moveButtons = (status: TypeStatus) =>
+    moveActions(status.set, sets).map((a) => {
+      const b = button(a.label, () => void moveElement(status, sets.find((s) => s.id === a.set)!), { class: 'small move' });
+      b.dataset.set = a.set;
+      return b;
+    });
+
+  const typeItem = (status: TypeStatus): HTMLElement => {
     const design = status.designs[style.id] ?? null;
     const hasLook = Object.keys(status.designs).length > 0;
     const holder = h('div', { class: 'thumb-card' }, design ? cardPlaceholder('…') : missingDesign(gameId, status.id, style));
@@ -229,6 +284,10 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
         ctx.status(`Nie usunięto: ${errorText(err)}`, 'error');
       }
     }, { class: 'small' });
+    // Cards of this element that sit in other sets (their own `set`).
+    const elsewhere = Object.entries(status.counts)
+      .filter(([set]) => set !== status.set)
+      .map(([set, n]) => `${sets.find((s) => s.id === set)?.label ?? set}: ${cardsLabel(n)}`);
     const li = h(
       'li',
       { class: 'type-card' },
@@ -238,6 +297,7 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
         { class: 'type-info' },
         h('strong', { class: 'type-name' }, status.name, h('span', { class: 'badge kind' }, elementKindLabel(status.kind))),
         h('span', { class: 'muted small' }, `${cardsLabel(status.cards)} · ${design ? `wygląd ${design}` : hasLook ? `bez wyglądu w stylu „${style.label}”` : 'bez wyglądu'}`),
+        elsewhere.length ? h('span', { class: 'muted small set-elsewhere' }, `W innych zestawach: ${elsewhere.join('; ')}`) : null,
         status.problems.length ? h('ul', { class: 'error small' }, ...status.problems.map((p) => h('li', {}, p))) : null,
         status.warnings.length ? h('ul', { class: 'warn small' }, ...status.warnings.map((p) => h('li', {}, p))) : null,
         h(
@@ -248,11 +308,68 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
           h('a', { class: 'button', href: elementHash(gameId, status.id, 'look') }, design ? 'Wygląd' : 'Wybierz wygląd'),
           remove,
         ),
+        h('div', { class: 'row move-actions' }, ...moveButtons(status)),
       ),
     );
     li.dataset.type = status.id;
-    typeList.append(li);
-  }
+    return li;
+  };
+
+  /** An element of another set with cards in this one (e.g. new expansion cards of a base element). */
+  const guestItem = (status: TypeStatus, set: SetInfo): HTMLElement => {
+    const home = sets.find((s) => s.id === status.set)?.label ?? status.set;
+    const li = h(
+      'li',
+      { class: 'type-card guest' },
+      h(
+        'div',
+        { class: 'type-info' },
+        h('strong', { class: 'type-name' }, h('a', { href: elementHash(gameId, status.id) }, status.name), h('span', { class: 'badge kind' }, elementKindLabel(status.kind))),
+        h('span', { class: 'muted small' }, `${cardsLabel(status.counts[set.id] ?? 0)} w tym zestawie · element: ${home}`),
+      ),
+    );
+    li.dataset.type = status.id;
+    li.dataset.guest = 'true';
+    return li;
+  };
+
+  const setSection = (set: SetInfo): HTMLElement => {
+    const own = view.types.filter((t) => t.set === set.id);
+    const guests = view.types.filter((t) => t.set !== set.id && (t.counts[set.id] ?? 0) > 0);
+    const n = counts[set.id] ?? { elements: 0, cards: 0 };
+    const expansion = set.id.startsWith('expansion:');
+    const empty = !own.length && !guests.length;
+    let removeExpansion: HTMLButtonElement | null = null;
+    if (expansion) {
+      removeExpansion = button('Usuń dodatek', () => {
+        if (!confirm(`Usunąć pusty dodatek „${set.name}”?`)) return;
+        void saveFresh((fresh) => deleteExpansion(fresh, set.id), `Usunięto dodatek „${set.name}”.`);
+      }, { class: 'small', title: empty ? '' : 'Dodatek ma elementy albo karty; przenieś je najpierw' });
+      removeExpansion.disabled = !empty;
+    }
+    const hint =
+      set.id === 'draft'
+        ? 'Pracownia jest pusta. Tu trafiają nowe elementy i karty, dopóki ich nie przeniesiesz do gry albo dodatku.'
+        : expansion
+          ? 'Dodatek nie ma jeszcze elementów ani kart. Przenieś tu element albo kartę, albo dodaj nowy element.'
+          : 'Gra podstawowa nie ma jeszcze elementów. Element to np. karty Kabel, żetony albo plansza: jeden wygląd i stały zestaw pól.';
+    const section = h(
+      'section',
+      { class: `set-section${set.id === 'draft' ? ' workshop' : ''}` },
+      h('h2', {}, set.label, h('span', { class: 'muted small set-counts' }, ` · ${elementsLabel(n.elements)} · ${cardsLabel(n.cards)}`)),
+      set.id === 'draft' ? h('p', { class: 'muted small' }, 'Pracownia: elementy i karty w przygotowaniu. Galeria i Eksport pokazują je tylko po zaznaczeniu; Publikuj nigdy ich nie obejmuje.') : null,
+      empty ? h('p', { class: 'muted' }, hint) : h('ul', { class: 'type-list' }, ...own.map(typeItem), ...guests.map((t) => guestItem(t, set))),
+      h('div', { class: 'row' }, h('a', { class: 'button small', href: newElementHash(gameId, undefined, set.id) }, 'Nowy element tutaj'), removeExpansion),
+    );
+    section.dataset.set = set.id;
+    return section;
+  };
+
+  const newExpansion = button('Nowy dodatek', () => {
+    const name = prompt('Nazwa dodatku:')?.trim();
+    if (!name) return;
+    void saveFresh((fresh) => void addExpansion(fresh, name), `Dodano dodatek „${name}”.`);
+  });
 
   /* ------------------------------------------------------------ actions */
 
@@ -262,10 +379,11 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
       ctx.status(`Gra „${game.name}” jest prywatna (cudza gra), więc nie jest publikowana. Eksport PNG/TTS/PDF działa bez publikowania.`, 'error');
       return;
     }
-    if (!confirm(`Opublikować grę „${game.name}”? Karty wszystkich elementów, we wszystkich stylach, będą publiczne (dla innych aplikacji, np. boardgame-studio).`)) return;
+    if (!confirm(`Opublikować grę „${game.name}”? Karty gry podstawowej i dodatków, we wszystkich stylach, będą publiczne (dla innych aplikacji, np. boardgame-studio). Pracownia nie jest publikowana.`)) return;
     try {
       const r = await api.publishGame(gameId);
-      ctx.status(`Opublikowano: ${r.decks.join(', ')} (${r.files.length} plików). Widoczne w opublikowanej bibliotece w ciągu 30 s.`, 'ok');
+      const skipped = r.drafts.types.length || r.drafts.cards ? ` Pracownia pominięta (${elementsLabel(r.drafts.types.length)}; ${cardsLabel(r.drafts.cards)} innych elementów).` : '';
+      ctx.status(`Opublikowano: ${r.decks.join(', ')} (${r.files.length} plików). Widoczne w opublikowanej bibliotece w ciągu 30 s.${skipped}`, 'ok');
     } catch (err) {
       const details = err instanceof ApiError && err.details.length ? `\n${err.details.join('\n')}` : '';
       ctx.status(`Nie opublikowano: ${errorText(err)}${details}`, 'error');
@@ -298,12 +416,17 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
           h('details', { class: 'advanced' }, h('summary', {}, 'Zaawansowane'), h('p', { class: 'muted small' }, `Plik: games/${gameId}/game.yaml`), h('pre', { class: 'yaml' }, view.text), deleteGame),
         ]
       : [
-          h('p', { class: 'lead' }, `${plural(view.types.length, 'element', 'elementy', 'elementów')} · ${cardsLabel(totalCards)}`),
+          h('p', { class: 'lead' }, `${elementsLabel(view.types.length)} · ${cardsLabel(totalCards)}`),
           view.problems.length ? h('ul', { class: 'error' }, ...view.problems.map((p) => h('li', {}, p))) : null,
-          h('div', { class: 'controls game-actions' }, publish, button('Opisz grę asystentowi', () => presetAssistant(`Gra ${game.name} ma `))),
-          h('h2', {}, 'Elementy'),
-          view.types.length ? typeList : h('p', { class: 'muted' }, 'Gra nie ma jeszcze elementów. Element to np. karty Kabel, żetony albo plansza: jeden wygląd i stały zestaw pól.'),
-          h('p', {}, h('a', { class: 'button primary', href: newElementHash(gameId) }, 'Nowy element')),
+          h(
+            'div',
+            { class: 'controls game-actions' },
+            h('a', { class: 'button primary', href: newElementHash(gameId) }, 'Nowy element'),
+            newExpansion,
+            publish,
+            button('Opisz grę asystentowi', () => presetAssistant(`Gra ${game.name} ma `)),
+          ),
+          ...sets.map(setSection),
         ];
   return h(
     'main',

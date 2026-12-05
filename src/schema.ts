@@ -9,8 +9,11 @@ const FIELD_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const ICON_RE = /^[a-z][a-z0-9_-]*$/;
 
-/** Card keys with a fixed meaning; templates cannot use them as data fields. */
-export const RESERVED_CARD_KEYS = ['id', 'count', 'vars', 'back'] as const;
+/**
+ * Card keys with a fixed meaning; templates cannot use them as data fields. `set` is the
+ * studio's set of a card (base game, an expansion or the workshop); the engine ignores it.
+ */
+export const RESERVED_CARD_KEYS = ['id', 'count', 'vars', 'back', 'set'] as const;
 
 const fieldName = z
   .string()
@@ -395,6 +398,8 @@ export const CardSchema = z.looseObject({
   vars: z.record(varName, varValue).optional(),
   /** This card's back (overrides the deck `back`): a template id or an image path. */
   back: z.string().min(1).optional(),
+  /** Studio only: the card's set when it differs from its type's (`base`, `expansion:<id>`, `draft`). */
+  set: z.string().min(1).optional(),
 });
 
 /** Placeholder in asset paths (card data and `back`) replaced with the active style id. */
@@ -612,6 +617,45 @@ export const GameStyleSchema = z.strictObject({
   label: gameLabel.optional(),
 });
 
+/*
+ * Sets of a game (docs/studio.md, „Zestawy”): the base game (`base`), an expansion
+ * (`expansion:<id>`, the id is a key of the game's `expansions`) or the workshop (`draft`:
+ * work in progress, never published). A type has a set (default `base`); a card may override
+ * it with its own `set` in deck.yaml.
+ */
+export const BASE_SET = 'base';
+export const DRAFT_SET = 'draft';
+export type GameSet = 'base' | 'draft' | `expansion:${string}`;
+const SET_RE = /^(?:base|draft|expansion:[a-z][a-z0-9_-]*)$/;
+export const GameSetSchema = z
+  .string({ error: 'musi być tekstem' })
+  .regex(SET_RE, 'zestaw: base (gra podstawowa), draft (pracownia) albo expansion:<id dodatku>')
+  .transform((s) => s as GameSet);
+
+/** The set of an expansion. */
+export const expansionSet = (id: string): GameSet => `expansion:${id}`;
+
+/** The expansion id of a set (null for the base game and the workshop). */
+export const setExpansion = (set: string): string | null => (set.startsWith('expansion:') ? set.slice('expansion:'.length) : null);
+
+/** A set the game has: base, draft, or an expansion listed in `expansions`. */
+export function isGameSet(game: { expansions: Record<string, unknown> }, set: unknown): set is GameSet {
+  if (typeof set !== 'string' || !SET_RE.test(set)) return false;
+  const expansion = setExpansion(set);
+  return expansion === null || Object.hasOwn(game.expansions, expansion);
+}
+
+/** The set a card belongs to: its own `set`, else its type's. */
+export function cardSet(type: { set?: GameSet }, card: object): GameSet {
+  const own = (card as { set?: unknown }).set;
+  return typeof own === 'string' && SET_RE.test(own) ? (own as GameSet) : (type.set ?? BASE_SET);
+}
+
+/** An expansion of a game (its label is shown as „Dodatek: <label>”). */
+export const GameExpansionSchema = z.strictObject({
+  label: gameLabel.optional(),
+});
+
 /** What a type (an „element” in the studio) is; display only, every kind compiles the same. */
 export const GAME_TYPE_KINDS = ['cards', 'tokens', 'board', 'other'] as const;
 export type GameTypeKind = (typeof GAME_TYPE_KINDS)[number];
@@ -623,6 +667,8 @@ export const GameTypeSchema = z
     /** Karty, żetony, plansza, inne: how the studio lists the element (default: cards). */
     kind: z.enum(GAME_TYPE_KINDS, { error: `rodzaj elementu: jeden z ${GAME_TYPE_KINDS.join(', ')}` }).default('cards'),
     description: z.string().optional(),
+    /** The set of the type's cards (cards may override it): base (default), expansion:<id> or draft. */
+    set: GameSetSchema.default(BASE_SET),
     /** Old format (before styles): the design of the default style. Parsed into `designs`. */
     design: designId.optional(),
     /** Style id -> template id of the design (look only). A type without any design cannot be compiled yet. */
@@ -662,6 +708,8 @@ export const GameSchema = z
     private: z.boolean().default(false),
     /** Looks of the whole game, the first is the default (omitted: one style, `podstawowy`). */
     styles: z.record(styleId, GameStyleSchema).optional(),
+    /** Expansions of the game: id -> label. Types and cards join one with `set: expansion:<id>`. */
+    expansions: z.record(z.string().max(40, 'najwyżej 40 znaków').regex(GAME_ID_RE, 'identyfikator dodatku: małe litery bez polskich znaków, cyfry, _ lub -, na początku litera'), GameExpansionSchema).default({}),
     variables: z.record(z.string().regex(GAME_ID_RE, 'identyfikator zmiennej: małe litery bez polskich znaków, cyfry, _ lub -'), GameVariableSchema).default({}),
     types: z.array(GameTypeSchema).default([]),
   })
@@ -672,6 +720,10 @@ export const GameSchema = z
     g.types.forEach((t, i) => {
       if (ids.has(t.id)) ctx.addIssue({ code: 'custom', path: ['types', i, 'id'], message: `typ „${t.id}” występuje dwa razy (także types[${ids.get(t.id)}])` });
       ids.set(t.id, i);
+      const expansion = setExpansion(t.set);
+      if (expansion !== null && !Object.hasOwn(g.expansions, expansion)) {
+        ctx.addIssue({ code: 'custom', path: ['types', i, 'set'], message: `gra nie ma dodatku „${expansion}” (dodatki: ${Object.keys(g.expansions).join(', ') || 'brak'})` });
+      }
       for (const style of Object.keys(t.designs)) {
         if (!styleIds.includes(style)) ctx.addIssue({ code: 'custom', path: ['types', i, 'designs', style], message: `gra nie ma stylu „${style}” (style: ${styleIds.join(', ')})` });
       }
@@ -698,7 +750,8 @@ export const GameSchema = z
     const styles: Record<string, GameStyle> = g.styles === undefined ? { [DEFAULT_STYLE.id]: { label: DEFAULT_STYLE.label } } : Object.fromEntries(Object.entries(g.styles).map(([id, s]) => [id, { label: s.label ?? id }]));
     const first = Object.keys(styles)[0]!;
     const types = g.types.map(({ design, ...t }): GameType => ({ ...t, designs: design !== undefined && t.designs[first] === undefined ? { [first]: design, ...t.designs } : t.designs }));
-    return { name: g.name, ...(g.description !== undefined ? { description: g.description } : {}), private: g.private, styles, variables: g.variables, types };
+    const expansions = Object.fromEntries(Object.entries(g.expansions).map(([id, e]) => [id, { label: e.label ?? id }]));
+    return { name: g.name, ...(g.description !== undefined ? { description: g.description } : {}), private: g.private, styles, expansions, variables: g.variables, types };
   });
 
 export type GameInput = z.input<typeof GameSchema>;
@@ -716,6 +769,8 @@ export interface GameDef {
   description?: string;
   private: boolean;
   styles: Record<string, GameStyle>;
+  /** Expansion id -> label (the type and card set `expansion:<id>`). */
+  expansions: Record<string, { label: string }>;
   variables: Record<string, GameVariable>;
   types: GameType[];
 }

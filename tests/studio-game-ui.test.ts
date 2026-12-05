@@ -1,6 +1,6 @@
 /**
  * Pure parts of the studio's game workspace UI (studio/ui/game-model.ts with the game's
- * styles, job-target.ts, routes.ts, deck-doc.ts moveCard, game-render.ts compileInBrowser).
+ * styles and sets, job-target.ts, routes.ts, deck-doc.ts moveCard, game-render.ts compileInBrowser).
  * No DOM, no server.
  */
 import { describe, expect, it } from 'vitest';
@@ -11,15 +11,20 @@ import { designSlots } from '../studio/server/game-compile.ts';
 import { cardIds, moveCard, parseDeck } from '../studio/ui/deck-doc.ts';
 import { elementHash, elementKindLabel, gameHash, newElementHash, parseHash, routeHash, type Route } from '../studio/ui/routes.ts';
 import {
+  addExpansion,
   addStyle,
   asciiId,
   defaultKind,
+  deleteExpansion,
   deleteStyle,
   ensureChoiceField,
   fieldIdFor,
   fieldsWithoutSlot,
+  gameSets,
   guessColor,
+  inSets,
   kindsForSlot,
+  moveActions,
   newSlotField,
   normalizeField,
   parsePastedRows,
@@ -27,7 +32,10 @@ import {
   rawGame,
   renameStyle,
   retargetType,
+  setCounts,
+  setLabel,
   setTypeDesign,
+  setTypeSet,
   setZoneColor,
   slotRect,
   styleList,
@@ -210,6 +218,62 @@ types:
   });
 });
 
+describe('game sets', () => {
+  it('lists the base game, every expansion and the workshop, with Polish labels', () => {
+    expect(gameSets(undefined)).toEqual([
+      { id: 'base', label: 'Gra podstawowa', name: 'Gra podstawowa' },
+      { id: 'draft', label: 'Pracownia', name: 'Pracownia' },
+    ]);
+    const sets = gameSets({ zima: { label: 'Zima' }, lato: {} });
+    expect(sets.map((s) => s.id)).toEqual(['base', 'expansion:zima', 'expansion:lato', 'draft']);
+    expect(sets.map((s) => s.label)).toEqual(['Gra podstawowa', 'Dodatek: Zima', 'Dodatek: lato', 'Pracownia']);
+    expect(setLabel(sets, 'expansion:zima')).toBe('Dodatek: Zima');
+    expect(setLabel(sets, 'expansion:brak')).toBe('Dodatek: brak');
+  });
+
+  it('offers the moves to every other set', () => {
+    const sets = gameSets({ zima: { label: 'Zima' } });
+    expect(moveActions('base', sets)).toEqual([
+      { set: 'expansion:zima', label: 'Przenieś do dodatku „Zima”' },
+      { set: 'draft', label: 'Do pracowni' },
+    ]);
+    expect(moveActions('draft', sets).map((a) => a.label)).toEqual(['Przenieś do gry', 'Przenieś do dodatku „Zima”']);
+  });
+
+  it('counts elements by their set and cards by each card set', () => {
+    const counts = setCounts([
+      { set: 'base', counts: { base: 3, 'expansion:zima': 2, draft: 1 } },
+      { counts: { base: 1 } },
+      { set: 'draft', counts: { draft: 4 } },
+      { set: 'expansion:zima', counts: {} },
+    ]);
+    expect(counts).toEqual({ base: { elements: 2, cards: 4 }, 'expansion:zima': { elements: 1, cards: 2 }, draft: { elements: 1, cards: 5 } });
+    expect(inSets(undefined, new Set(['base']))).toBe(true);
+    expect(inSets('draft', new Set(['base']))).toBe(false);
+  });
+
+  it('adds and deletes expansions and moves elements; base is not written, set follows kind', () => {
+    const raw: RawGame = { name: 'Gra', styles: { podstawowy: { label: 'Podstawowy' } }, variables: {}, types: [{ id: 'kabel', name: 'Kabel', kind: 'cards', fields: [] }] };
+    expect(addExpansion(raw, 'Zimowy dodatek')).toBe('expansion:zimowy-dodatek');
+    expect(addExpansion(raw, 'Zimowy dodatek')).toBe('expansion:zimowy-dodatek-2');
+    expect(Object.keys(raw)).toEqual(['name', 'styles', 'expansions', 'variables', 'types']);
+    expect(raw.expansions).toEqual({ 'zimowy-dodatek': { label: 'Zimowy dodatek' }, 'zimowy-dodatek-2': { label: 'Zimowy dodatek' } });
+    expect(() => addExpansion(raw, ' ')).toThrow(/nazwę/);
+    const t = raw.types![0]!;
+    setTypeSet(t, 'expansion:zimowy-dodatek');
+    expect(Object.keys(t)).toEqual(['id', 'name', 'kind', 'set', 'fields']);
+    setTypeSet(t, 'draft');
+    expect(t.set).toBe('draft');
+    setTypeSet(t, 'base');
+    expect(t.set).toBeUndefined();
+    deleteExpansion(raw, 'expansion:zimowy-dodatek-2');
+    deleteExpansion(raw, 'expansion:zimowy-dodatek');
+    expect(raw.expansions).toBeUndefined();
+    expect(() => deleteExpansion(raw, 'expansion:brak')).toThrow(/dodatku/);
+    expect(parseGame({ ...raw, types: [{ id: 'kabel', name: 'Kabel', fields: [{ id: 'nazwa', label: 'Nazwa', kind: 'text' }] }] }).ok).toBe(true);
+  });
+});
+
 describe('pasting rows', () => {
   const fields = [
     { id: 'nazwa', label: 'Nazwa', kind: 'text' as const },
@@ -280,6 +344,7 @@ describe('studio routes', () => {
     expect(parseHash('#/game/bb/export')).toEqual({ route: { view: 'game', game: 'bb', tab: 'export' } });
     expect(parseHash('#/game/bb/settings')).toEqual({ route: { view: 'game', game: 'bb', tab: 'settings' } });
     expect(parseHash('#/game/bb/new-element?design=ramka')).toEqual({ route: { view: 'new-element', game: 'bb', design: 'ramka' } });
+    expect(parseHash('#/game/bb/new-element?set=expansion%3Azima')).toEqual({ route: { view: 'new-element', game: 'bb', set: 'expansion:zima' } });
     expect(parseHash('#/game/bb/element/kabel')).toEqual({ route: { view: 'element', game: 'bb', element: 'kabel', tab: 'data' } });
     expect(parseHash('#/game/bb/element/kabel/fields')).toEqual({ route: { view: 'element', game: 'bb', element: 'kabel', tab: 'fields' } });
     expect(parseHash('#/game/bb/element/kabel/look')).toEqual({ route: { view: 'element', game: 'bb', element: 'kabel', tab: 'look' } });
@@ -310,6 +375,8 @@ describe('studio routes', () => {
       { view: 'game', game: 'g', tab: 'gallery' },
       { view: 'new-element', game: 'g' },
       { view: 'new-element', game: 'g', design: 'x/y' },
+      { view: 'new-element', game: 'g', set: 'draft' },
+      { view: 'new-element', game: 'g', design: 'x', set: 'expansion:zima' },
       { view: 'element', game: 'g', element: 'e', tab: 'data' },
       { view: 'element', game: 'g', element: 'e', tab: 'look' },
       { view: 'deck', deck: 'd?x' },
@@ -319,6 +386,7 @@ describe('studio routes', () => {
     expect(elementHash('bb', 'kabel', 'fields')).toBe('#/game/bb/element/kabel/fields');
     expect(gameHash('bb', 'gallery')).toBe('#/game/bb/gallery');
     expect(newElementHash('bb')).toBe('#/game/bb/new-element');
+    expect(newElementHash('bb', undefined, 'base')).toBe('#/game/bb/new-element?set=base');
   });
 
   it('names the element kinds in Polish', () => {

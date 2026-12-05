@@ -10,10 +10,10 @@
  * | PUT    /games/:game | {game \| text, renames?, confirmRemove?} -> validates, migrates cards, compiles |
  * | DELETE /games/:game | deletes the game, its derived templates and decks (undo brings them back) |
  * | POST   /games/:game/compile | {types?} -> rebuilds derived templates, creates missing decks |
- * | POST   /games/:game/publish | publishes every type's deck (refused for private games, traced designs) |
+ * | POST   /games/:game/publish | publishes every type's deck without the workshop (drafts); refused for private games, traced designs |
  * | GET    /games/:game/types/:type/cards | the type's cards with problems per card |
- * | POST   /games/:game/types/:type/cards | {id?, values, count?, after?} -> adds a card |
- * | PUT    /games/:game/types/:type/cards/:card | {values, id?, count?} -> changes a card (null removes a value) |
+ * | POST   /games/:game/types/:type/cards | {id?, values, count?, after?, set?} -> adds a card (set: base, expansion:<id>, draft; default the type's) |
+ * | PUT    /games/:game/types/:type/cards/:card | {values, id?, count?, set?} -> changes a card (null removes a value; set null: the type's set) |
  * | DELETE /games/:game/types/:type/cards/:card | deletes a card |
  * | POST   /games/:game/types/:type/cards/:card/duplicate | copies a card |
  * | GET    /games/:game/types/:type/export | where to see and export the type's cards |
@@ -70,12 +70,12 @@ export function gameRoutes(api: Hono, games: Games): void {
 
   api.post('/games/:game/types/:type/cards', cardBody, async (c) => {
     const b = await body(c);
-    return json(c, await games.addCard(c.req.param('game'), c.req.param('type'), { id: b.id, values: b.values, count: b.count, after: b.after }), 201);
+    return json(c, await games.addCard(c.req.param('game'), c.req.param('type'), { id: b.id, values: b.values, count: b.count, after: b.after, set: b.set }), 201);
   });
 
   api.put('/games/:game/types/:type/cards/:card', cardBody, async (c) => {
     const b = await body(c);
-    return json(c, await games.updateCard(c.req.param('game'), c.req.param('type'), c.req.param('card'), { id: b.id, values: b.values, count: b.count }));
+    return json(c, await games.updateCard(c.req.param('game'), c.req.param('type'), c.req.param('card'), { id: b.id, values: b.values, count: b.count, set: b.set }));
   });
 
   api.delete('/games/:game/types/:type/cards/:card', async (c) => json(c, await games.deleteCard(c.req.param('game'), c.req.param('type'), c.req.param('card'))));

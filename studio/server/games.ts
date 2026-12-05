@@ -15,6 +15,10 @@
  * of a style the game no longer has (or the type has no design in), and the pre-style
  * `templates/<game>-<type>/`, are removed when the game compiles.
  *
+ * Sets (docs/studio.md, „Zestawy”): a type is in the base game, an expansion or the workshop
+ * (`types[].set`); a card may have its own `set` in deck.yaml (written only when it differs
+ * from its type's). Publishing leaves the workshop out.
+ *
  * Every mutation runs under one lock (read, change, write of a deck is not interleaved).
  */
 import { createHash } from 'node:crypto';
@@ -28,6 +32,8 @@ import { checkCard } from '../../src/fields.ts';
 import type { Library } from '../../src/library.ts';
 import { loadDeck, loadStyleTemplates, loadTemplate, validateDeck, withStyle, type LoadedTemplate } from '../../src/loader.ts';
 import {
+  cardSet,
+  DRAFT_SET,
   GameIdSchema,
   migrateGameRaw,
   parseGame,
@@ -35,6 +41,7 @@ import {
   typeAssetId,
   typeStyleAssetId,
   type GameDef,
+  type GameSet,
   type GameType,
   type GameTypeKind,
 } from '../../src/schema.ts';
@@ -104,12 +111,16 @@ export interface TypeStatus {
   name: string;
   /** Element kind (display only). */
   kind: GameTypeKind;
+  /** The type's set: base, expansion:<id> or draft (its cards may override it). */
+  set: GameSet;
   /** Style -> design (styles without a design are left out). */
   designs: Record<string, string>;
   /** Deck id: `<game>-<type>`. */
   deck: string;
   /** Cards in the type's deck (0 when the deck does not exist yet). */
   cards: number;
+  /** Cards per set (a card's own `set`, else the type's); sets without cards are left out. */
+  counts: Record<string, number>;
   /** Every game style, in order. */
   styles: StyleStatus[];
   /** Every style with a design is built and up to date. */
@@ -126,7 +137,9 @@ export interface GameSummary {
   private: boolean;
   /** Style id -> label, the first is the default (empty while game.yaml is invalid). */
   styles: Record<string, string>;
-  types: { id: string; name: string; kind: GameTypeKind; designs: Record<string, string>; deck: string; cards: number }[];
+  /** Expansion id -> label. */
+  expansions: Record<string, string>;
+  types: { id: string; name: string; kind: GameTypeKind; set: GameSet; designs: Record<string, string>; deck: string; cards: number; counts: Record<string, number> }[];
   problems: string[];
 }
 
@@ -177,6 +190,8 @@ export interface SaveResult {
 export interface CardView {
   id: string;
   count: number;
+  /** The card's set: its own `set`, else its type's. */
+  set: GameSet;
   /** The card as written (field values, plus count/vars/back when set). */
   values: Record<string, unknown>;
   /** Wrong values (Polish). */
@@ -406,20 +421,30 @@ export class Games {
       const r = await this.read(id);
       const types = [];
       for (const t of r.game?.types ?? []) {
-        types.push({ id: t.id, name: t.name, kind: t.kind, designs: t.designs, deck: typeAssetId(id, t.id), cards: await this.cardCount(id, t.id) });
+        const { cards, counts } = await this.cardCounts(id, t);
+        types.push({ id: t.id, name: t.name, kind: t.kind, set: t.set, designs: t.designs, deck: typeAssetId(id, t.id), cards, counts });
       }
       const name = r.game?.name ?? (isPlain(r.raw) && typeof r.raw.name === 'string' ? r.raw.name : id);
       const styles = Object.fromEntries(Object.entries(r.game?.styles ?? {}).map(([s, v]) => [s, v.label]));
-      out.push({ id, name, description: r.game?.description, private: r.game?.private ?? false, styles, types, problems: r.problems });
+      const expansions = Object.fromEntries(Object.entries(r.game?.expansions ?? {}).map(([e, v]) => [e, v.label]));
+      out.push({ id, name, description: r.game?.description, private: r.game?.private ?? false, styles, expansions, types, problems: r.problems });
     }
     return out;
   }
 
-  private async cardCount(game: string, type: string): Promise<number> {
-    const file = typeDeckFile(game, type);
-    if (!(await this.workspace.has(file))) return 0;
+  /** Cards of a type's deck, in all and per set (a card's own `set`, else the type's). */
+  private async cardCounts(game: string, type: GameType): Promise<{ cards: number; counts: Record<string, number> }> {
+    const file = typeDeckFile(game, type.id);
+    if (!(await this.workspace.has(file))) return { cards: 0, counts: {} };
     const doc = parseDeck(await this.workspace.readText(file));
-    return doc.errors.length ? 0 : cardIds(doc).length;
+    if (doc.errors.length) return { cards: 0, counts: {} };
+    const counts: Record<string, number> = {};
+    const n = cardIds(doc).length;
+    for (let i = 0; i < n; i++) {
+      const set = cardSet(type, cardRaw(doc, i));
+      counts[set] = (counts[set] ?? 0) + 1;
+    }
+    return { cards: n, counts };
   }
 
   /** The game with the state of each type; stale derived templates are rebuilt first. */
@@ -509,8 +534,8 @@ export class Games {
     const icons: string[] = [];
     for (const path of lib.paths(`templates/${design.id}/icons/`)) icons.push(`${path}:${sha256(await this.fileBytes(lib, path))}`);
     const variables = Object.fromEntries(type.fields.filter((f) => f.variable).map((f) => [f.variable, game.variables[f.variable!]]));
-    // `kind` is display only, and the designs of other styles do not change this one.
-    const { kind: _kind, designs: _designs, ...built } = type;
+    // `kind` and `set` are display only, and the designs of other styles do not change this one.
+    const { kind: _kind, set: _set, designs: _designs, ...built } = type;
     return sha256(JSON.stringify({ v: COMPILER_VERSION, name: game.name, style, type: built, variables, design: { id: design.id, text: design.text }, icons }));
   }
 
@@ -536,9 +561,10 @@ export class Games {
       id: type.id,
       name: type.name,
       kind: type.kind,
+      set: type.set,
       designs: { ...type.designs },
       deck: typeAssetId(gameId, type.id),
-      cards: await this.cardCount(gameId, type.id),
+      ...(await this.cardCounts(gameId, type)),
       styles: [],
       compiled: false,
       problems: [],
@@ -562,6 +588,7 @@ export class Games {
       if (opts.createDecks && !(await this.workspace.has(typeDeckFile(gameId, type.id)))) {
         await this.workspace.write(typeDeckFile(gameId, type.id), typeDeckYaml(gameId, game, type, [sampleTypeCard(game, type, `${type.id}-1`)], deckStyles));
         status.cards = 1;
+        status.counts = { [type.set]: 1 };
       } else await this.syncDeckHeader(gameId, game, type, deckStyles);
     }
     return status;
@@ -866,7 +893,7 @@ export class Games {
       for (let i = 0; i < cardIds(doc).length; i++) {
         const raw = cardRaw(doc, i);
         const check = checkTypeCard(game, type, raw);
-        cards.push({ id: String(raw.id ?? `#${i + 1}`), count: typeof raw.count === 'number' ? raw.count : 1, values: raw, problems: check.problems, missing: check.missing });
+        cards.push({ id: String(raw.id ?? `#${i + 1}`), count: typeof raw.count === 'number' ? raw.count : 1, set: cardSet(type, raw), values: raw, problems: check.problems, missing: check.missing });
       }
     }
     const deckProblems: string[] = [];
@@ -905,12 +932,15 @@ export class Games {
     return body;
   }
 
-  /** Adds a card (id from the values when not given). Missing required values are reported, not refused. */
-  addCard(gameId: string, typeId: string, input: { id?: unknown; values?: unknown; count?: unknown; after?: unknown }): Promise<{ card: CardView; view: CardsView }> {
+  /**
+   * Adds a card (id from the values when not given). Missing required values are reported, not
+   * refused. `set`: the card's set (default: the type's); a set equal to the type's is not written.
+   */
+  addCard(gameId: string, typeId: string, input: { id?: unknown; values?: unknown; count?: unknown; after?: unknown; set?: unknown }): Promise<{ card: CardView; view: CardsView }> {
     return this.lock(async () => {
       const { game } = await this.readValid(gameId);
       const type = this.typeOf(game, gameId, typeId);
-      const values = Games.values(input.values ?? {});
+      const values = { ...Games.values(input.values ?? {}), ...(input.set !== undefined ? { set: input.set } : {}) };
       const check = checkTypeCard(game, type, Object.fromEntries(Object.entries(values).filter(([k]) => k !== 'id')));
       if (check.problems.length) throw new StudioError(422, 'Karta ma niepoprawne wartości.', check.problems);
       let doc = await this.deckDoc(gameId, type);
@@ -926,7 +956,9 @@ export class Games {
       const id = input.id !== undefined ? checkCardId(String(input.id)) : uniqueCardId(doc, cardIdBase(type, check.card));
       if (cardIds(doc).includes(id)) throw new StudioError(409, `Karta „${id}” już jest w talii.`);
       const card: Record<string, unknown> = { id };
-      for (const [k, v] of Object.entries(check.card)) if (k !== 'id' && !isEmpty(v)) card[k] = v;
+      const set = ownSet(type, check.card.set);
+      if (set !== undefined) card.set = set;
+      for (const [k, v] of Object.entries(check.card)) if (k !== 'id' && k !== 'set' && !isEmpty(v)) card[k] = v;
       if (input.count !== undefined) card.count = cardCountValue(input.count);
       const index = appendCard(doc, card);
       if (typeof input.after === 'string') {
@@ -939,8 +971,11 @@ export class Games {
     });
   }
 
-  /** Changes a card: values (`null` removes one), `id` (rename), `count`. */
-  updateCard(gameId: string, typeId: string, cardId: string, input: { id?: unknown; values?: unknown; count?: unknown }): Promise<{ card: CardView; view: CardsView }> {
+  /**
+   * Changes a card: values (`null` removes one), `id` (rename), `count`, `set` (the card's set;
+   * `null` or the type's set: the card follows its type).
+   */
+  updateCard(gameId: string, typeId: string, cardId: string, input: { id?: unknown; values?: unknown; count?: unknown; set?: unknown }): Promise<{ card: CardView; view: CardsView }> {
     return this.lock(async () => {
       checkCardId(cardId);
       const { game } = await this.readValid(gameId);
@@ -948,7 +983,7 @@ export class Games {
       const doc = await this.deckDoc(gameId, type);
       const index = doc ? cardIds(doc).indexOf(cardId) : -1;
       if (!doc || index < 0) throw new StudioError(404, `Nie ma karty „${cardId}”.`);
-      const patch = input.values === undefined ? {} : Games.values(input.values);
+      const patch = { ...(input.values === undefined ? {} : Games.values(input.values)), ...(input.set !== undefined ? { set: input.set } : {}) };
       const merged: Record<string, unknown> = { ...cardRaw(doc, index) };
       for (const [k, v] of Object.entries(patch)) {
         if (k === 'id') continue;
@@ -959,7 +994,7 @@ export class Games {
       if (check.problems.length) throw new StudioError(422, 'Karta ma niepoprawne wartości.', check.problems);
       for (const k of Object.keys(patch)) {
         if (k === 'id') continue;
-        const v = check.card[k];
+        const v = k === 'set' ? ownSet(type, check.card.set) : check.card[k];
         setCardValue(doc, index, k, isEmpty(v) ? undefined : v);
       }
       if (input.count !== undefined) setCardValue(doc, index, 'count', input.count === null ? undefined : cardCountValue(input.count));
@@ -1031,8 +1066,13 @@ export class Games {
 
   /* ---------------------------------------------------------------- publish */
 
-  /** Publishes every type's deck with the derived template and design of every style, and game.yaml. */
-  publish(id: string): Promise<{ game: string; decks: string[]; templates: string[]; files: string[] }> {
+  /**
+   * Publishes every type's deck with the derived template and design of every style, and
+   * game.yaml: the base game and the expansions, never the workshop. Types in the workshop are
+   * left out (and their previously published deck removed), workshop cards of other types are
+   * taken out of the published deck.yaml, workshop types out of the published game.yaml.
+   */
+  publish(id: string): Promise<{ game: string; decks: string[]; templates: string[]; files: string[]; drafts: { types: string[]; cards: number } }> {
     return this.lock(async () => {
       if (!this.opts.publishedDir) throw new StudioError(503, 'Publikowanie jest wyłączone: nie ustawiono CF_PUBLISHED_DIR.');
       const { game } = await this.readValid(id);
@@ -1040,23 +1080,61 @@ export class Games {
         throw new StudioError(409, `Gra „${game.name}” jest prywatna (private: true, np. karty cudzej gry), więc zostaje w studiu. Nie publikuje się jej ani jej wyglądów.`);
       }
       const statuses = await this.compileAll(id, game, { createDecks: false, write: true });
-      const broken = statuses.filter((s) => s.problems.length);
+      const drafts = { types: statuses.filter((s) => s.set === DRAFT_SET).map((s) => s.id), cards: 0 };
+      const released = statuses.filter((s) => s.set !== DRAFT_SET);
+      const broken = released.filter((s) => s.problems.length);
       if (broken.length) throw new StudioError(422, 'Nie wszystkie typy kart dają się zbudować.', broken.flatMap((s) => s.problems.map((p) => `${s.name}: ${p}`)));
       const { lib, studio } = await this.library();
       const pub = emptyPublication();
       const decks: string[] = [];
-      for (const s of statuses) {
-        if (!studio.has(typeDeckFile(id, s.id))) continue;
-        await collectDeck(pub, { workspace: this.workspace, lib, studio }, s.deck);
+      for (const s of released) {
+        const file = typeDeckFile(id, s.id);
+        if (!studio.has(file)) continue;
+        const type = game.types.find((t) => t.id === s.id)!;
+        const only = deckWithoutDrafts(await this.workspace.readText(file), type);
+        drafts.cards += only.dropped;
+        if (!only.kept) continue;
+        await collectDeck(pub, { workspace: this.workspace, lib, studio }, s.deck, only.dropped ? { deckText: only.text } : {});
         decks.push(s.deck);
       }
-      if (!decks.length) throw new StudioError(422, 'Gra nie ma jeszcze kart do opublikowania.');
-      pub.copies.set(gameFile(id), () => this.workspace.readText(gameFile(id)));
+      if (!decks.length) throw new StudioError(422, drafts.types.length || drafts.cards ? 'Gra nie ma kart do opublikowania poza pracownią (karty w pracowni nie są publikowane).' : 'Gra nie ma jeszcze kart do opublikowania.');
+      // A type moved to the workshop disappears from the published library.
+      for (const t of drafts.types) pub.replace.add(`decks/${typeAssetId(id, t)}`);
+      for (const s of released) if (!decks.includes(s.deck)) pub.replace.add(`decks/${s.deck}`);
+      const gameText = await this.workspace.readText(gameFile(id));
+      pub.copies.set(gameFile(id), async () => gameWithoutDrafts(gameText));
       pub.replace.add(`games/${id}`);
       const files = await writePublication(this.opts.publishedDir, pub);
-      return { game: id, decks, templates: [...pub.templates].sort(), files };
+      return { game: id, decks, templates: [...pub.templates].sort(), files, drafts };
     });
   }
+}
+
+/* ------------------------------------------------------------------ sets */
+
+/**
+ * deck.yaml of a type without the workshop's cards (a card's own `set`, else the type's),
+ * comments kept: what publishing writes. `kept`/`dropped`: cards left and taken out.
+ */
+export function deckWithoutDrafts(text: string, type: Pick<GameType, 'set'>): { text: string; kept: number; dropped: number } {
+  const doc = parseDeck(text);
+  if (doc.errors.length) return { text, kept: 0, dropped: 0 };
+  const n = cardIds(doc).length;
+  const drafts = Array.from({ length: n }, (_, i) => i).filter((i) => cardSet(type, cardRaw(doc, i)) === DRAFT_SET);
+  // Nothing left to publish: the deck is skipped (a deck needs at least one card).
+  if (drafts.length === n || !drafts.length) return { text, kept: n - drafts.length, dropped: drafts.length };
+  for (const i of drafts.reverse()) removeCardAt(doc, i);
+  return { text: doc.toString(), kept: n - drafts.length, dropped: drafts.length };
+}
+
+/** game.yaml without the workshop's types (`set: draft`), comments kept: what publishing writes. */
+export function gameWithoutDrafts(text: string): string {
+  const doc = parseDocument(text);
+  const seq = doc.get('types', true);
+  if (doc.errors.length || !isSeq(seq)) return text;
+  const before = seq.items.length;
+  seq.items = seq.items.filter((item) => !(isMap(item) && item.get('set') === DRAFT_SET));
+  return seq.items.length === before ? text : doc.toString();
 }
 
 /* ------------------------------------------------------------------ migration */
@@ -1118,6 +1196,11 @@ export function migrateDeck(doc: DeckDocument, renames: Record<string, string>, 
     }
   }
   return { lost };
+}
+
+/** The `set` a card writes: none when it is empty or the type's own set (the card follows its type). */
+function ownSet(type: GameType, set: unknown): GameSet | undefined {
+  return typeof set === 'string' && set !== '' && set !== type.set ? (set as GameSet) : undefined;
 }
 
 function cardCountValue(v: unknown): number {

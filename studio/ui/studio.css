@@ -279,6 +279,17 @@ a.game-item:hover, a.design-item:hover { border-color: var(--accent); text-decor
 .type-info { display: grid; gap: 0.4rem; align-content: start; }
 .type-name { font-size: 1.1rem; }
 .type-info ul { margin: 0; padding-left: 1.2rem; }
+/* Sets: base game, expansions, workshop (docs/studio.md, „Zestawy”) */
+.set-section { margin: 1.25rem 0; }
+.set-section > h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem; }
+.set-section.workshop { padding: 0.75rem; border: 1px dashed var(--line); border-radius: 0.5rem; }
+.type-card.guest { grid-template-columns: minmax(0, 1fr); border-style: dashed; }
+.move-actions { gap: 0.35rem; }
+.set-filter { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.5rem 0 1rem; padding: 0.5rem 0.75rem; border: 1px solid var(--line); border-radius: 0.5rem; }
+.set-filter legend { color: var(--muted); font-size: 0.9rem; padding: 0 0.25rem; }
+.set-tag { align-self: flex-start; font-size: 0.68rem; }
+.new-card-set select { max-width: 100%; }
+.card-set { display: grid; gap: 0.35rem; }
 .variables { display: grid; gap: 0.75rem; margin-bottom: 0.75rem; }
 .variable { padding: 0.75rem; background: var(--panel); border: 1px solid var(--line); border-radius: 0.5rem; display: grid; gap: 0.5rem; }
 .values { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.35rem; }

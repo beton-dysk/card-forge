@@ -9,7 +9,7 @@
  * | `#/game/<g>/gallery` | game: every card of every element |
  * | `#/game/<g>/export` | game: PNG, TTS, PDF |
  * | `#/game/<g>/settings` | game: name, variables, publishing |
- * | `#/game/<g>/new-element` (`?design=<id>`) | new element: kind, name, look, fields |
+ * | `#/game/<g>/new-element` (`?design=<id>`, `&set=<set>`) | new element: kind, name, set (default: the workshop), look, fields |
  * | `#/game/<g>/element/<e>` | element: Dane (the card editor) |
  * | `#/game/<g>/element/<e>/fields` | element: Pola |
  * | `#/game/<g>/element/<e>/look` | element: Wygląd |
@@ -30,7 +30,7 @@ export type Route =
   | { view: 'home'; design?: string }
   | { view: 'designs'; generate?: Generate; style?: string }
   | { view: 'game'; game: string; tab: GameTab }
-  | { view: 'new-element'; game: string; design?: string }
+  | { view: 'new-element'; game: string; design?: string; set?: string }
   | { view: 'element'; game: string; element: string; tab: ElementTab }
   | { view: 'decks' }
   | { view: 'deck'; deck: string }
@@ -57,9 +57,10 @@ export function parseHash(hash: string): { route: Route; redirect?: string } {
   const parts = path.split('/').filter((p, i, all) => p !== '' || i < all.length - 1).map(decode);
   const [head, a, b, c, d] = parts;
   const design = params.get('design') || undefined;
+  const set = params.get('set') || undefined;
   const route = ((): Route => {
     if (head === 'game' && a) {
-      if (b === 'new-type' || b === 'new-element') return { view: 'new-element', game: a, ...(design ? { design } : {}) };
+      if (b === 'new-type' || b === 'new-element') return { view: 'new-element', game: a, ...(design ? { design } : {}), ...(set ? { set } : {}) };
       if ((b === 'type' || b === 'element') && c) {
         const tab: ElementTab = b === 'type' ? (d === 'cards' ? 'data' : 'fields') : (ELEMENT_TABS[d ?? ''] ?? 'data');
         return { view: 'element', game: a, element: c, tab };
@@ -91,7 +92,7 @@ export function routeHash(route: Route): string {
     case 'game':
       return gameHash(route.game, route.tab);
     case 'new-element':
-      return newElementHash(route.game, route.design);
+      return newElementHash(route.game, route.design, route.set);
     case 'element':
       return elementHash(route.game, route.element, route.tab);
     case 'decks':
@@ -113,8 +114,10 @@ export function elementHash(game: string, element: string, tab: ElementTab = 'da
   return `#/game/${enc(game)}/element/${enc(element)}${tab === 'data' ? '' : `/${tab}`}`;
 }
 
-export function newElementHash(game: string, design?: string): string {
-  return `#/game/${enc(game)}/new-element${design ? `?design=${enc(design)}` : ''}`;
+/** `set`: the set the new element starts in (default: the workshop). */
+export function newElementHash(game: string, design?: string, set?: string): string {
+  const query = [design ? `design=${enc(design)}` : '', set ? `set=${enc(set)}` : ''].filter(Boolean).join('&');
+  return `#/game/${enc(game)}/new-element${query ? `?${query}` : ''}`;
 }
 
 /** Polish names of the element kinds (`kind` of a type in game.yaml, src/schema.ts). */
