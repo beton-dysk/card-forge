@@ -11,18 +11,23 @@
  * | icons    | icon names separated by commas + icon picker            |
  * | art      | path, the deck's pictures, upload                       |
  * | choice   | buttons with the values' colours (radio group)          |
+ * | amounts  | number inputs per dictionary value, „+ dodaj”           |
+ * | effects  | list editor: add by type, params, reorder, live text    |
  *
  * Every change calls `onChange(field, value)`; `undefined` means "no value".
  */
 import type { LoadedTemplate } from '../../src/loader.ts';
-import type { GameType } from '../../src/schema.ts';
+import type { GameDef, GameType } from '../../src/schema.ts';
 import { listToText, textToList } from './deck-doc.ts';
 import { h } from './dom.ts';
 import { iconPicker } from './field-form.ts';
 import { kindLabel } from './game-model.ts';
+import { amountsEditor, effectsEditor } from './structured-form.ts';
 
 export interface TypeFormOptions {
   type: GameType;
+  /** Dictionaries and effect types of the game (amounts and effects fields). */
+  game: Pick<GameDef, 'variables' | 'effects'>;
   /** Values of each choice field: key -> label, colour. */
   choices: Record<string, { key: string; label: string; color?: string }[]>;
   values: Record<string, unknown>;
@@ -132,6 +137,16 @@ export function buildTypeForm(opts: TypeFormOptions): TypeForm {
             })
           : null;
         row(f.id, f.label, `${hint} (oddzielaj przecinkami)`, h('div', { class: 'markup' }, input, picker), f.required, input, f.help);
+        break;
+      }
+      case 'amounts': {
+        const editor = amountsEditor({ variable: opts.game.variables[f.variable!], value, icons: opts.template?.icons, label: f.label, onChange: set });
+        row(f.id, f.label, hint, editor, f.required, null, f.help);
+        break;
+      }
+      case 'effects': {
+        const editor = effectsEditor({ game: opts.game, value, icons: opts.template?.icons, label: f.label, onChange: set });
+        row(f.id, f.label, hint, editor, f.required, null, f.help);
         break;
       }
       case 'art': {

@@ -7,40 +7,57 @@
  *   with its counts; „Przenieś do gry” / „Przenieś do dodatku …” / „Do pracowni” move an
  *   element, „Nowy dodatek” adds an expansion; „Nowy element” (it starts in the workshop unless
  *   it is added from a set's section), „Opisz grę asystentowi” and „Publikuj”,
- * - Ustawienia (`#/game/<game>/settings`): name, private, description, the game's variables
- *   (values with colour pickers), the raw game.yaml and „Usuń grę”.
+ * - Ustawienia (`#/game/<game>/settings`): name, private, description, „Słowniki” (the game's
+ *   `variables`: values with a label, colour, icon and free attributes such as `kind: raw`),
+ *   „Efekty” (effect types of „lista efektów” fields: parameters and a text template with
+ *   `{param}` placeholders and an icon picker, previewed live), the raw game.yaml and „Usuń grę”.
  *
  * Saves game.yaml through the games API (comments of unchanged parts stay).
  */
 import { parse } from 'yaml';
+import { parseGame } from '../../src/schema.ts';
+import { effectMarkup } from '../../src/structured.ts';
+import { variableIcons } from '../server/game-compile.ts';
 import { api, ApiError, type GameView } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { presetAssistant } from './assistant-panel.ts';
 import type { TypeStatus } from './api.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
 import {
+  addEffectType,
   addExpansion,
   asciiId,
+  attributesFromText,
+  attributesToText,
   deleteExpansion,
   gameSets,
   moveActions,
+  moveItem,
+  newEffectParam,
+  normalizeParam,
+  PARAM_KIND_OPTIONS,
+  paramNeedsVariable,
   rawGame,
   setCounts,
   setTypeSet,
   uniqueId,
+  valueAttributes,
   valueColor,
   valueLabel,
   valuesFromList,
+  type RawEffect,
+  type RawEffectParam,
   type RawGame,
   type RawValue,
   type RawVariable,
   type SetInfo,
 } from './game-model.ts';
-import { cardPlaceholder, typePreview } from './game-render.ts';
+import { cardPlaceholder, gameIcons, typePreview } from './game-render.ts';
 import { missingDesign, shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
 import { gameHead } from './nav.ts';
 import { elementHash, elementKindLabel, newElementHash } from './routes.ts';
+import { iconGlyph, markupPreview, type IconSet } from './structured-form.ts';
 import type { ViewContext } from './view.ts';
 
 const HEX6 = /^#[0-9a-f]{6}$/i;
@@ -73,23 +90,71 @@ export async function gameView(gameId: string, ctx: ViewContext, tab: GameViewTa
       h('details', { open: true }, h('summary', {}, `games/${gameId}/game.yaml`), h('pre', { class: 'yaml' }, view.text)),
     );
   }
-  return page(gameId, view, raw, lib, ctx, tab);
+  // Icon pickers of the settings: the icons of the game's built elements in the style shown.
+  const icons =
+    tab === 'settings'
+      ? await gameIcons(
+          lib,
+          gameId,
+          view.types.map((t) => t.id),
+          shownStyle(gameId, view.game.styles).id,
+        )
+      : new Map<string, { svg: string }>();
+  return page(gameId, view, raw, lib, ctx, tab, icons);
 }
 
-function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnType<typeof loadStudioLibrary>>, ctx: ViewContext, tab: GameViewTab): HTMLElement {
+/** Sample values of an effect parameter for the preview of an effect type's text. */
+function sampleParam(p: RawEffectParam, keys: string[]): unknown {
+  if (p.default !== undefined && p.default !== null && p.default !== '') return p.default;
+  switch (p.kind) {
+    case 'number':
+      return 2;
+    case 'text':
+      return p.label;
+    case 'flag':
+      return true;
+    case 'choice':
+      return keys[0];
+    case 'choices':
+      return keys.slice(0, 2);
+    case 'amounts':
+      return Object.fromEntries(keys.slice(0, 2).map((k, i) => [k, i + 1]));
+    case 'options':
+      return keys.slice(0, 2).map((k) => ({ [k]: 1 }));
+  }
+}
+
+function page(
+  gameId: string,
+  view: GameView,
+  raw: RawGame,
+  lib: Awaited<ReturnType<typeof loadStudioLibrary>>,
+  ctx: ViewContext,
+  tab: GameViewTab,
+  icons: IconSet,
+): HTMLElement {
   const game = view.game!;
   raw.variables ??= {};
   let saved = JSON.stringify(raw);
   const dirty = () => JSON.stringify(raw) !== saved;
   ctx.setDirty(dirty);
   const variables = raw.variables as Record<string, RawVariable>;
-  const used = (vid: string) => (raw.types ?? []).some((t) => t.fields.some((f) => f.variable === vid) || Object.values(t.colorBy ?? {}).includes(vid));
+  const used = (vid: string) =>
+    (raw.types ?? []).some((t) => t.fields.some((f) => f.variable === vid) || Object.values(t.colorBy ?? {}).includes(vid)) ||
+    Object.values(raw.effects ?? {}).some((e) => (e.params ?? []).some((p) => p.variable === vid));
+  const iconNames = [...(icons?.keys() ?? [])].sort();
+  const iconList = h('datalist', { id: `cf-game-icons-${gameId}` }, ...iconNames.map((n) => h('option', { value: n })));
 
   const saveState = h('span', { class: 'muted' });
   const saveButton = button('Zapisz grę', () => save(), { class: 'primary' });
+  /** Problems of the dictionaries and effects as the server will report them (Polish). */
+  const liveProblems = h('div', { class: 'live-problems' });
   const touched = () => {
     saveButton.disabled = !dirty();
     saveState.textContent = dirty() ? 'Niezapisane zmiany.' : '';
+    const r = parseGame(raw);
+    const mine = r.ok ? [] : r.problems.filter((p) => p.startsWith('variables.') || p.startsWith('effects.'));
+    liveProblems.replaceChildren(...(mine.length ? [h('ul', { class: 'error small' }, ...mine.map((p) => h('li', {}, p)))] : []));
   };
 
   async function save(): Promise<void> {
@@ -130,6 +195,7 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
   /* ------------------------------------------------------------ variables */
 
   const varsBox = h('div', { class: 'variables' });
+  let effectsReady = false;
   const renderVariables = () => {
     varsBox.replaceChildren(
       ...Object.entries(variables).map(([vid, variable]) => {
@@ -145,16 +211,30 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
           const color = h('input', { type: 'color', value: hex6(valueColor(v)), ariaLabel: `Kolor: ${valueLabel(key, v)}` });
           const hex = h('input', { type: 'text', value: valueColor(v) ?? '', placeholder: '#rrggbb', size: 8, spellcheck: false, ariaLabel: `Kod koloru: ${valueLabel(key, v)}` });
           const vlabel = h('input', { type: 'text', value: obj.label ?? '', placeholder: key, ariaLabel: `Nazwa wartości ${key}` });
+          const icon = h('input', { type: 'text', value: typeof obj.icon === 'string' ? obj.icon : '', placeholder: `ikona: ${key}`, size: 10, spellcheck: false, autocapitalize: 'off', ariaLabel: `Ikona: ${valueLabel(key, v)}` });
+          icon.setAttribute('list', iconList.id);
+          const glyph = h('span', { class: 'value-icon' }, iconGlyph(icon.value.trim() || key, icons));
+          const attrs = h('input', { type: 'text', value: attributesToText(v), placeholder: 'atrybuty, np. kind: raw', spellcheck: false, ariaLabel: `Atrybuty: ${valueLabel(key, v)}` });
+          let attributes = Object.fromEntries(valueAttributes(v));
           const write = () => {
-            const next = { ...obj };
+            const next: Exclude<RawValue, string> = {};
             if (vlabel.value.trim()) next.label = vlabel.value;
-            else delete next.label;
             if (hex.value.trim()) next.color = hex.value.trim();
-            else delete next.color;
+            if (icon.value.trim()) next.icon = icon.value.trim();
+            Object.assign(next, attributes);
             variable.values[key] = next;
-            Object.assign(obj, next);
             touched();
           };
+          icon.addEventListener('input', () => {
+            glyph.replaceChildren(iconGlyph(icon.value.trim() || key, icons));
+            write();
+          });
+          attrs.addEventListener('change', () => {
+            const r = attributesFromText(attrs.value);
+            if (r.problems.length) ctx.status(r.problems.join('\n'), 'error');
+            attributes = r.value;
+            write();
+          });
           color.addEventListener('input', () => {
             hex.value = color.value;
             write();
@@ -166,14 +246,14 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
           vlabel.addEventListener('input', write);
           const remove = button('×', () => {
             if (Object.keys(variable.values).length <= 1) {
-              ctx.status('Zmienna potrzebuje co najmniej jednej wartości.', 'error');
+              ctx.status('Słownik potrzebuje co najmniej jednej wartości.', 'error');
               return;
             }
             delete variable.values[key];
             renderVariables();
             touched();
           }, { class: 'small', title: `Usuń wartość ${key}` });
-          const li = h('li', {}, color, vlabel, hex, h('code', { class: 'muted small' }, key), remove);
+          const li = h('li', {}, color, vlabel, hex, glyph, icon, attrs, h('code', { class: 'muted small' }, key), remove);
           li.dataset.value = key;
           values.append(li);
         }
@@ -189,17 +269,17 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
         newValue.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') addValue.click();
         });
-        const removeVar = button('Usuń zmienną', () => {
-          if (!confirm(`Usunąć zmienną „${variable.label ?? vid}”?`)) return;
+        const removeVar = button('Usuń słownik', () => {
+          if (!confirm(`Usunąć słownik „${variable.label ?? vid}”?`)) return;
           delete variables[vid];
           renderVariables();
           touched();
-        }, { class: 'small', title: used(vid) ? 'Zmienna jest używana przez element gry' : '' });
+        }, { class: 'small', title: used(vid) ? 'Słownik jest używany przez element albo efekt gry' : '' });
         removeVar.disabled = used(vid);
         const box = h(
           'section',
           { class: 'variable' },
-          h('div', { class: 'row' }, h('label', {}, 'Zmienna ', label), h('code', { class: 'muted' }, vid), removeVar),
+          h('div', { class: 'row' }, h('label', {}, 'Słownik ', label), h('code', { class: 'muted' }, vid), removeVar),
           values,
           h('div', { class: 'row' }, newValue, addValue),
         );
@@ -207,16 +287,20 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
         return box;
       }),
     );
-    if (!Object.keys(variables).length) varsBox.append(h('p', { class: 'muted' }, 'Gra nie ma jeszcze zmiennych. Zmienna to np. kolor z wartościami niebieski, żółty, czerwony; karta wybiera jedną, a jej kolor barwi strefę karty.'));
+    if (!Object.keys(variables).length) {
+      varsBox.append(h('p', { class: 'muted' }, 'Gra nie ma jeszcze słowników. Słownik to np. kolor (niebieski, żółty, czerwony: karta wybiera jeden, a jego kolor barwi strefę karty) albo surowce (drewno, kamień: koszt karty liczy ich ilości).'));
+    }
+    // Effect parameters pick dictionaries: their selects follow (once the section exists).
+    if (effectsReady) renderEffects();
   };
   renderVariables();
-  const newVar = h('input', { type: 'text', placeholder: 'np. Kolor', ariaLabel: 'Nowa zmienna' });
-  const newValues = h('input', { type: 'text', placeholder: 'np. Niebieski, Żółty, Czerwony', ariaLabel: 'Wartości nowej zmiennej' });
-  const addVar = button('Dodaj zmienną', () => {
+  const newVar = h('input', { type: 'text', placeholder: 'np. Surowce', ariaLabel: 'Nowy słownik' });
+  const newValues = h('input', { type: 'text', placeholder: 'np. Drewno, Kamień, Ruda', ariaLabel: 'Wartości nowego słownika' });
+  const addVar = button('Dodaj słownik', () => {
     const text = newVar.value.trim();
     const values = valuesFromList(newValues.value);
     if (!text || !Object.keys(values).length) {
-      ctx.status('Podaj nazwę zmiennej i jej wartości oddzielone przecinkami.', 'error');
+      ctx.status('Podaj nazwę słownika i jego wartości oddzielone przecinkami.', 'error');
       return;
     }
     const id = uniqueId(asciiId(text, 'zmienna'), Object.keys(variables));
@@ -229,6 +313,174 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
   newValues.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') addVar.click();
   });
+
+  /* ------------------------------------------------------------ effects */
+
+  const effectsBox = h('div', { class: 'effect-types' });
+  /** Rendered after the dictionaries (a parameter picks one of them). */
+  function renderEffects(): void {
+    const effects = raw.effects ?? {};
+    effectsBox.replaceChildren(
+      ...Object.entries(effects).map(([eid, effect]) => effectEditor(eid, effect)),
+      ...(Object.keys(effects).length ? [] : [h('p', { class: 'muted' }, 'Gra nie ma jeszcze efektów. Efekt to np. „Produkcja” z parametrem „warianty ilości” i tekstem „Produkuje {options}”; karta z polem „lista efektów” wybiera efekty i ich wartości.')]),
+    );
+  }
+
+  const effectEditor = (eid: string, effect: RawEffect): HTMLElement => {
+    const params = effect.params ?? [];
+    const changed = (structural = false) => {
+      if (!params.length) delete effect.params;
+      else effect.params = params;
+      touched();
+      if (structural) renderEffects();
+      else preview();
+    };
+    const label = h('input', { type: 'text', value: effect.label ?? '', placeholder: eid, ariaLabel: `Nazwa efektu ${eid}` });
+    label.addEventListener('input', () => {
+      effect.label = label.value;
+      changed();
+    });
+
+    const paramRow = (p: RawEffectParam, i: number): HTMLElement => {
+      const plabel = h('input', { type: 'text', value: p.label, ariaLabel: `${eid}: nazwa parametru ${p.id}` });
+      plabel.addEventListener('input', () => {
+        p.label = plabel.value;
+        changed();
+      });
+      const kind = h('select', { ariaLabel: `${eid}: rodzaj parametru ${p.id}` });
+      for (const k of PARAM_KIND_OPTIONS) kind.append(h('option', { value: k.kind, textContent: k.label }));
+      kind.value = p.kind;
+      kind.addEventListener('change', () => {
+        params[i] = normalizeParam({ ...p, kind: kind.value as RawEffectParam['kind'] }, variables, true);
+        changed(true);
+      });
+      const parts: HTMLElement[] = [plabel, h('code', { class: 'muted small', title: 'w tekście jako' }, `{${p.id}}`), kind];
+      if (paramNeedsVariable(p.kind)) {
+        const variable = h('select', { ariaLabel: `${eid}: słownik parametru ${p.id}` });
+        for (const [vid, v] of Object.entries(variables)) variable.append(h('option', { value: vid, textContent: v.label ?? vid }));
+        if (!Object.keys(variables).length) variable.append(h('option', { value: '', textContent: '(gra nie ma słowników)' }));
+        variable.value = p.variable ?? '';
+        variable.addEventListener('change', () => {
+          params[i] = normalizeParam({ ...p, variable: variable.value || undefined }, variables, true);
+          changed(true);
+        });
+        parts.push(variable);
+      }
+      if (p.kind === 'number' || p.kind === 'text') {
+        const def = h('input', { type: p.kind === 'number' ? 'number' : 'text', value: p.default === undefined ? '' : String(p.default), placeholder: 'domyślnie', size: 6, ariaLabel: `${eid}: wartość domyślna ${p.id}` });
+        def.addEventListener('input', () => {
+          const v = def.value.trim();
+          if (v === '') delete p.default;
+          else p.default = p.kind === 'number' && Number.isFinite(Number(v)) ? Number(v) : def.value;
+          changed();
+        });
+        parts.push(def);
+      } else if (p.default !== undefined) {
+        parts.push(h('span', { class: 'muted small', title: 'Zmień w game.yaml' }, `domyślnie: ${JSON.stringify(p.default)}`));
+      }
+      const up = button('↑', () => {
+        moveItem(params, i, i - 1);
+        changed(true);
+      }, { class: 'small', title: 'Przesuń wyżej' });
+      const remove = button('×', () => {
+        params.splice(i, 1);
+        changed(true);
+      }, { class: 'small', title: `Usuń parametr ${p.id}` });
+      const li = h('li', { class: 'row effect-param' }, ...parts, up, remove);
+      li.dataset.param = p.id;
+      return li;
+    };
+
+    const newLabel = h('input', { type: 'text', placeholder: 'np. Surowce', ariaLabel: `${eid}: nowy parametr` });
+    const newKind = h('select', { ariaLabel: `${eid}: rodzaj nowego parametru` });
+    for (const k of PARAM_KIND_OPTIONS) newKind.append(h('option', { value: k.kind, textContent: k.label }));
+    const addParam = button('Dodaj parametr', () => {
+      if (!newLabel.value.trim()) return ctx.status('Podaj nazwę parametru.', 'error');
+      params.push(newEffectParam({ ...effect, params }, newLabel.value, newKind.value as RawEffectParam['kind'], variables));
+      changed(true);
+    }, { class: 'small' });
+
+    const text = h('textarea', { rows: 2, value: effect.text ?? '', placeholder: [effect.label, ...params.map((p) => `{${p.id}}`)].join(' '), ariaLabel: `${eid}: tekst efektu` });
+    text.addEventListener('input', () => {
+      if (text.value.trim()) effect.text = text.value;
+      else delete effect.text;
+      changed();
+    });
+    const insert = (snippet: string) => {
+      const start = text.selectionStart ?? text.value.length;
+      text.setRangeText(snippet, start, text.selectionEnd ?? start, 'end');
+      text.focus();
+      text.dispatchEvent(new Event('input'));
+    };
+    const placeholders = h('div', { class: 'row placeholders' }, ...params.map((p) => button(`{${p.id}}`, () => insert(`{${p.id}}`), { class: 'small', title: `Wstaw: ${p.label}` })));
+    const picker = h('div', { class: 'icon-picker', role: 'group', ariaLabel: `${eid}: wstaw ikonę` });
+    for (const name of iconNames) {
+      const b = h('button', { type: 'button', class: 'icon-btn', title: `:${name}:` }, iconGlyph(name, icons), h('span', {}, name));
+      b.addEventListener('click', () => insert(`:${name}:`));
+      picker.append(b);
+    }
+
+    const previewBox = h('div', { class: 'effect-text' });
+    function preview(): void {
+      const spec = {
+        label: effect.label,
+        text: effect.text ?? [effect.label, ...params.map((p) => `{${p.id}}`)].join(' '),
+        params: Object.fromEntries(
+          params.map((p) => {
+            const variable = p.variable === undefined ? undefined : variables[p.variable];
+            const valueIcons = variableIcons(variable as Parameters<typeof variableIcons>[0]);
+            return [p.id, { kind: p.kind, label: p.label, icons: valueIcons, ...(p.default !== undefined && p.default !== null ? { default: p.default } : {}) }];
+          }),
+        ),
+      };
+      const sample = Object.fromEntries(params.map((p) => [p.id, sampleParam(p, Object.keys(p.variable === undefined ? {} : (variables[p.variable]?.values ?? {})))]));
+      previewBox.replaceChildren(h('span', { class: 'muted small' }, 'Przykład: '), markupPreview(effectMarkup(spec, sample), icons));
+    }
+    preview();
+
+    const removeEffect = button('Usuń efekt', () => {
+      if (!confirm(`Usunąć efekt „${effect.label || eid}”? Karty, które go używają, pokażą błąd.`)) return;
+      const { [eid]: _gone, ...rest } = raw.effects ?? {};
+      if (Object.keys(rest).length) raw.effects = rest;
+      else delete raw.effects;
+      touched();
+      renderEffects();
+    }, { class: 'small' });
+
+    const box = h(
+      'section',
+      { class: 'effect-type' },
+      h('div', { class: 'row' }, h('label', {}, 'Efekt ', label), h('code', { class: 'muted' }, eid), removeEffect),
+      h('h4', {}, 'Parametry'),
+      params.length ? h('ol', { class: 'params' }, ...params.map(paramRow)) : h('p', { class: 'muted small' }, 'Bez parametrów.'),
+      h('div', { class: 'row new-param' }, newLabel, newKind, addParam),
+      h('h4', {}, 'Tekst na karcie'),
+      h('p', { class: 'muted small' }, '{parametr} wstawia wartość parametru (słowniki jako ikony, warianty ilości rozdzielone „ / ”); :ikona: wstawia ikonę, **pogrubienie**. Pusty tekst: nazwa efektu i wszystkie parametry.'),
+      text,
+      placeholders,
+      iconNames.length ? picker : null,
+      previewBox,
+    );
+    box.dataset.effect = eid;
+    return box;
+  };
+
+  const newEffect = h('input', { type: 'text', placeholder: 'np. Produkcja', ariaLabel: 'Nowy efekt' });
+  const addEffect = button('Dodaj efekt', () => {
+    try {
+      addEffectType(raw, newEffect.value);
+      newEffect.value = '';
+      touched();
+      renderEffects();
+    } catch (err) {
+      ctx.status(errorText(err), 'error');
+    }
+  });
+  newEffect.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') addEffect.click();
+  });
+  effectsReady = true;
+  renderEffects();
 
   /* ------------------------------------------------------------ elements */
 
@@ -408,10 +660,20 @@ function page(gameId: string, view: GameView, raw: RawGame, lib: Awaited<ReturnT
       ? [
           h('h2', {}, 'Gra'),
           h('div', { class: 'game-form' }, h('label', {}, 'Nazwa ', name), h('label', { class: 'check' }, priv, ' Cudza gra (prywatna: nigdy nie jest publikowana)'), h('label', {}, 'Opis ', description)),
-          h('h2', {}, 'Zmienne gry'),
-          h('p', { class: 'muted small' }, 'Wartości zmiennych wybiera się na kartach; kolor wartości barwi strefę wyglądu (ustawiasz to w zakładce „Wygląd” elementu).'),
+          h('h2', {}, 'Słowniki'),
+          h(
+            'p',
+            { class: 'muted small' },
+            'Słownik to lista wartości gry (np. kolory, surowce). Pole „wybór ze słownika” wybiera jedną wartość, a jej kolor barwi strefę wyglądu (zakładka „Wygląd” elementu); pole „koszt / ilości” liczy wartości (np. drewno: 2) i pokazuje ich ikony. Atrybuty (np. kind: raw) to dodatkowe dane wartości albo zmienne CSS wyglądu.',
+          ),
           varsBox,
           h('div', { class: 'row new-variable' }, newVar, newValues, addVar),
+          h('h2', {}, 'Efekty'),
+          h('p', { class: 'muted small' }, 'Rodzaje efektów dla pól „lista efektów”: parametry i tekst, który karta pokazuje (jeden akapit na efekt).'),
+          effectsBox,
+          h('div', { class: 'row new-effect' }, newEffect, addEffect),
+          liveProblems,
+          iconList,
           h('div', { class: 'controls sticky-save' }, saveButton, saveState),
           h('details', { class: 'advanced' }, h('summary', {}, 'Zaawansowane'), h('p', { class: 'muted small' }, `Plik: games/${gameId}/game.yaml`), h('pre', { class: 'yaml' }, view.text), deleteGame),
         ]

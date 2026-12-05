@@ -19,7 +19,7 @@
  * Every card of a type has the same elements: an optional field only hides its element.
  */
 import { parse } from 'yaml';
-import { DRAFT_SET, isGameSet, parseGame, typeAssetId, typeStyleAssetId, type GameDef, type GameType } from '../../src/schema.ts';
+import { DRAFT_SET, isGameSet, parseGame, typeAssetId, typeStyleAssetId, VARIABLE_FIELD_KINDS, type GameDef, type GameType } from '../../src/schema.ts';
 import type { CfCardElement } from '../../src/element.ts';
 import { checkTypeAgainstDesign, type DesignSlot } from '../server/game-compile.ts';
 import { api, ApiError, type DesignInfo, type GameView } from './api.ts';
@@ -149,6 +149,14 @@ function wizard(
       else if (f.kind === 'choice') next[f.id] = choices[f.id]?.[0]?.key;
       else if (f.kind === 'number') next[f.id] = f.range?.[0] ?? 1;
       else if (f.kind === 'text' || f.kind === 'richtext' || f.kind === 'value') next[f.id] = f.label;
+      else if (f.kind === 'amounts') {
+        // The first two values of the dictionary: 1 and 2 (a bare icon and a count).
+        const keys = Object.keys(variables[f.variable ?? '']?.values ?? {}).slice(0, 2);
+        if (keys.length) next[f.id] = Object.fromEntries(keys.map((k, i) => [k, i + 1]));
+      } else if (f.kind === 'effects') {
+        const first = Object.keys(game.effects)[0];
+        if (first) next[f.id] = [{ type: first }];
+      }
     }
     sample = next;
   };
@@ -355,17 +363,17 @@ function wizard(
       h('label', {}, 'Etykieta ', label),
       h('label', {}, 'Rodzaj ', kind),
     ];
-    if (field.kind === 'choice') {
+    if (VARIABLE_FIELD_KINDS.includes(field.kind)) {
       const variable = h('select', {});
       for (const [vid, v] of Object.entries(variables)) variable.append(h('option', { value: vid, textContent: v.label ?? vid }));
-      if (!Object.keys(variables).length) variable.append(h('option', { value: '', textContent: '(gra nie ma zmiennych)' }));
+      if (!Object.keys(variables).length) variable.append(h('option', { value: '', textContent: '(gra nie ma słowników)' }));
       variable.value = field.variable ?? '';
       variable.addEventListener('change', () => {
         field.variable = variable.value || undefined;
         delete sample[field.id];
         changed(true);
       });
-      rows.push(h('label', {}, 'Zmienna gry ', variable));
+      rows.push(h('label', {}, 'Słownik gry ', variable));
     }
     const required = h('input', { type: 'checkbox', checked: field.required === true });
     required.addEventListener('change', () => {
@@ -585,6 +593,7 @@ function wizard(
     }
     const form = buildTypeForm({
       type,
+      game,
       choices: choicesOf(),
       values: sample,
       template: typeCard?.template ?? null,

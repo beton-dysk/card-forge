@@ -639,6 +639,13 @@ export function sampleTypeCard(game: GameDef, type: GameType, id: string): Recor
       if (first !== undefined) card[f.id] = first;
     } else if (f.kind === 'number') card[f.id] = f.range?.[0] ?? 1;
     else if ((f.kind === 'text' || f.kind === 'richtext' || f.kind === 'value') && f.required) card[f.id] = f.label;
+    else if (f.kind === 'amounts' && f.required) {
+      const first = Object.keys(game.variables[f.variable!]?.values ?? {})[0];
+      if (first !== undefined) card[f.id] = { [first]: 1 };
+    } else if (f.kind === 'effects' && f.required) {
+      const first = Object.keys(game.effects)[0];
+      if (first !== undefined) card[f.id] = [{ type: first }];
+    }
   }
   return card;
 }

@@ -22,6 +22,7 @@ millimetres, font sizes in points.
 | `styles` | named text styles | `{}` |
 | `vars` | CSS custom properties with defaults (`accent: "#c4572a"` → `--accent`), overridable per card | `{}` |
 | `varsBy` | var presets chosen by a card field value: `{<field>: {<value>: {<var>: <value>}}}` (see below) | `{}` |
+| `structured` | card fields with structured values (amount maps, effect lists) and how they render (see below) | `{}` |
 | `layers` | drawn back to front | required |
 | `reference` | picture of the source card for the debug overlay: `src` or `{src, box, opacity}` | none |
 
@@ -173,7 +174,30 @@ layer is not drawn (empty field, `when`), the follower keeps its designed box. R
 
 **Fields.** The fields a template uses are derived from its layers (and its `varsBy`). A field
 is required when a layer uses it without `when` and without `optional`. Missing means absent, `null`, `""`,
-`false` or an empty list; `0` is present.
+`false`, an empty list or an empty map; `0` is present.
+
+**Structured values.** `structured` names card fields whose values are data, not display
+text (the studio compiles it from game.yaml; see docs/studio.md, „Słowniki, koszty i efekty”).
+Before a card is checked or rendered (`src/structured.ts`, `flattenCard`) they become what the
+field's layer shows:
+
+```yaml
+structured:
+  cost: { kind: amounts, icons: { ore: ore-icon } }        # key -> icon name (default: the key)
+  effects:
+    kind: effects
+    types:
+      produce:
+        text: "Produkuje {options}."
+        params: { options: { kind: options, icons: {} } }  # number, text, flag, choice, choices, amounts, options
+```
+
+A card's `cost: {coin: 1, wood: 2}` becomes the row items `coin`, `wood|2` in a row layer and
+the markup `:coin: :wood|2:` in any other layer (a count of 1 is the bare icon). `effects:
+[{type: produce, options: [{stone: 1}, {wood: 1}]}]` becomes rich text, one paragraph per
+effect, from the type's `text` (`Produkuje :stone: / :wood:.`). An amount map without a
+`structured` entry still renders, every key being its own icon. Deck files accept amount maps
+(`name: number`) and lists of `{type, ...}` as field values.
 
 ## 2. Icons
 
