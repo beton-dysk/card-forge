@@ -151,17 +151,20 @@ async function prepare(ctx: StageContext): Promise<Prepared> {
   } catch {
     // A card type without cards yet: its first cards create the deck.
     if (!gameType) throw new StageError(`Talia „${deck}” nie istnieje w studiu.`);
-    if (!gameType.type.design) throw new StageError(`Typ „${gameType.type.name}” nie ma jeszcze wyglądu; wybierz wygląd, zanim dodasz karty.`);
+    if (!Object.keys(gameType.type.designs).length) throw new StageError(`Typ „${gameType.type.name}” nie ma jeszcze wyglądu; wybierz wygląd, zanim dodasz karty.`);
     text = typeDeckYaml(gameType.gameId, gameType.game, gameType.type, []);
   }
   const doc = parseDeck(text);
   if (doc.errors.length) throw new StageError(`Plik talii „${deck}” nie jest poprawnym YAML-em; popraw go najpierw.`, doc.errors.map((e) => e.message));
   const def = (doc.toJS() ?? {}) as { template?: string; styles?: Record<string, { template?: string }>; lang?: string; defaults?: unknown };
-  const templateId = def.template ?? Object.values(def.styles ?? {}).find((s) => s?.template)?.template;
+  // With styles the cards are shared: the fields of the first style whose template exists describe them.
+  const lib = await ctx.library();
+  const styleTemplates = Object.values(def.styles ?? {}).flatMap((s) => (s?.template ? [s.template] : []));
+  const templateId = def.template ?? styleTemplates.find((t) => lib.has(`templates/${t}/template.yaml`)) ?? styleTemplates[0];
   if (!templateId) throw new StageError(`Talia „${deck}” nie ma szablonu.`);
   let template: LoadedTemplate;
   try {
-    template = await loadTemplate(await ctx.library(), templateId);
+    template = await loadTemplate(lib, templateId);
   } catch (err) {
     throw new StageError(`Nie udało się wczytać szablonu „${templateId}”.`, [err instanceof Error ? err.message : String(err)]);
   }

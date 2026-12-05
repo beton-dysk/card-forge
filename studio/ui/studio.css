@@ -244,6 +244,21 @@ pre.yaml { background: #fbfaf8; border: 1px solid var(--line); border-radius: 0.
 .thumb-card { width: 100%; }
 .thumb-card cf-card { filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.25)); }
 
+/* Game styles: the switcher next to the title, an element without a look in the shown style */
+.page-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; }
+.page-title h1 { margin-right: auto; }
+.style-switcher { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.style-switcher label { display: inline-flex; align-items: center; gap: 0.35rem; font-weight: 600; }
+.style-dialog { border: none; border-radius: 0.6rem; padding: 1rem; max-width: min(92vw, 26rem); background: var(--panel); }
+.style-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+.style-dialog label { display: flex; flex-direction: column; gap: 0.25rem; margin: 0.5rem 0; }
+.missing-style {
+  display: flex; flex-direction: column; justify-content: center; gap: 0.5rem; box-sizing: border-box; padding: 0.75rem;
+  border: 2px dashed var(--line); border-radius: 0.5rem; color: var(--muted); background: #f2f1ed;
+}
+.thumb-card .missing-style { aspect-ratio: 63 / 88; width: 100%; font-size: 0.85rem; text-align: center; }
+.missing-style p { margin: 0; }
+
 /* Home */
 .home-section { margin-bottom: 2rem; }
 .game-list, .design-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.9rem; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); }

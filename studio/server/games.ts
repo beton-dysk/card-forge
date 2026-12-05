@@ -1,16 +1,19 @@
 /**
  * Games and card types in the studio workspace (docs/studio.md, "Gry i typy kart"):
  *
- *   games/<game>/game.yaml              the game: variables and card types (edited by the user)
- *   templates/<game>-<type>/            derived template of a type (generated, never edited)
- *   decks/<game>-<type>/deck.yaml       the type's cards (edited per card)
- *   decks/<game>-<type>/_removed.yaml   values of removed fields, kept when the user confirms
+ *   games/<game>/game.yaml                 the game: styles, variables and card types (edited by the user)
+ *   templates/<game>-<type>-<style>/       derived template of a type in a style (generated, never edited)
+ *   decks/<game>-<type>/deck.yaml          the type's cards, shared by every style (edited per card);
+ *                                          its `styles` block names the derived template of each style
+ *   decks/<game>-<type>/_removed.yaml      values of removed fields, kept when the user confirms
  *
- * A derived template carries a hash of its sources (design files, the type, the game's
- * variables). It is rebuilt whenever that hash changes: on every save of the game, after a
- * file of the design changes through the file API or undo, and lazily before the game or its
+ * A derived template carries a hash of its sources (design files, the type, the style, the
+ * game's variables). It is rebuilt whenever that hash changes: on every save of the game, after
+ * a file of a design changes through the file API or undo, and lazily before the game or its
  * cards are read. Derived templates are written without history snapshots (they come from
- * their sources), so „Cofnij” undoes the user's own changes, not a rebuild.
+ * their sources), so „Cofnij” undoes the user's own changes, not a rebuild. Derived templates
+ * of a style the game no longer has (or the type has no design in), and the pre-style
+ * `templates/<game>-<type>/`, are removed when the game compiles.
  *
  * Every mutation runs under one lock (read, change, write of a deck is not interleaved).
  */
@@ -23,8 +26,18 @@ import { Document, isMap, isScalar, isSeq, parse, parseDocument, type Node as Ya
 import { CardForgeError } from '../../src/errors.ts';
 import { checkCard } from '../../src/fields.ts';
 import type { Library } from '../../src/library.ts';
-import { loadDeck, loadTemplate, validateDeck, type LoadedTemplate } from '../../src/loader.ts';
-import { GameIdSchema, parseGame, TemplateSchema, typeAssetId, type GameDef, type GameType, type GameTypeKind } from '../../src/schema.ts';
+import { loadDeck, loadStyleTemplates, loadTemplate, validateDeck, withStyle, type LoadedTemplate } from '../../src/loader.ts';
+import {
+  GameIdSchema,
+  migrateGameRaw,
+  parseGame,
+  TemplateSchema,
+  typeAssetId,
+  typeStyleAssetId,
+  type GameDef,
+  type GameType,
+  type GameTypeKind,
+} from '../../src/schema.ts';
 import {
   addCard as appendCard,
   cardIds,
@@ -58,7 +71,7 @@ import type { Workspace } from './workspace.ts';
 const ID_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 
 export const gameFile = (game: string) => `games/${game}/game.yaml`;
-export const typeTemplateFile = (game: string, type: string) => `templates/${typeAssetId(game, type)}/template.yaml`;
+export const typeTemplateFile = (game: string, type: string, style: string) => `templates/${typeStyleAssetId(game, type, style)}/template.yaml`;
 export const typeDeckFile = (game: string, type: string) => `decks/${typeAssetId(game, type)}/deck.yaml`;
 export const removedFile = (game: string, type: string) => `decks/${typeAssetId(game, type)}/_removed.yaml`;
 
@@ -69,24 +82,41 @@ export interface GamesOptions {
   now?: () => number;
 }
 
+/** A type in one style. */
+export interface StyleStatus {
+  style: string;
+  label: string;
+  /** The design of the type in this style, or null (the element has no look in it yet). */
+  design: string | null;
+  /** Derived template id: `<game>-<type>-<style>`. */
+  template: string;
+  /** The derived template is up to date with its design and the type. */
+  compiled: boolean;
+  /** Why the type cannot be compiled in this style (Polish). */
+  problems: string[];
+  warnings: string[];
+  /** Design layers the type leaves out (no field for them). */
+  dropped: string[];
+}
+
 export interface TypeStatus {
   id: string;
   name: string;
   /** Element kind (display only). */
   kind: GameTypeKind;
-  design: string | null;
-  /** Derived template and deck id: `<game>-<type>`. */
-  template: string;
+  /** Style -> design (styles without a design are left out). */
+  designs: Record<string, string>;
+  /** Deck id: `<game>-<type>`. */
   deck: string;
   /** Cards in the type's deck (0 when the deck does not exist yet). */
   cards: number;
-  /** The derived template is up to date with its design and the type. */
+  /** Every game style, in order. */
+  styles: StyleStatus[];
+  /** Every style with a design is built and up to date. */
   compiled: boolean;
-  /** Why the type cannot be compiled (Polish). */
+  /** Problems of every style (prefixed `[<style label>] ` when the game has several styles) (Polish). */
   problems: string[];
   warnings: string[];
-  /** Design layers the type leaves out (no field for them). */
-  dropped: string[];
 }
 
 export interface GameSummary {
@@ -94,7 +124,9 @@ export interface GameSummary {
   name: string;
   description?: string;
   private: boolean;
-  types: { id: string; name: string; kind: GameTypeKind; design: string | null; deck: string; cards: number }[];
+  /** Style id -> label, the first is the default (empty while game.yaml is invalid). */
+  styles: Record<string, string>;
+  types: { id: string; name: string; kind: GameTypeKind; designs: Record<string, string>; deck: string; cards: number }[];
   problems: string[];
 }
 
@@ -156,7 +188,10 @@ export interface CardView {
 export interface CardsView {
   game: string;
   type: GameType;
+  /** Derived template of the first style with a design (the deck's default style). */
   template: string;
+  /** Style -> derived template, for the styles the type has a design in. */
+  templates: Record<string, string>;
   /** Deck id, or null while the type has no cards. */
   deck: string | null;
   cards: CardView[];
@@ -204,10 +239,17 @@ export function syncNode(doc: Document, node: unknown, value: unknown): YamlNode
       const key = isScalar(pair.key) ? pair.key.value : pair.key;
       if (typeof key !== 'string' || !Object.hasOwn(value, key)) node.delete(pair.key);
     }
-    for (const [k, v] of Object.entries(value)) {
+    const keys = Object.keys(value);
+    keys.forEach((k, i) => {
+      const v = value[k];
       const child = node.get(k, true);
-      node.set(k, child === undefined ? doc.createNode(v) : syncNode(doc, child, v));
-    }
+      if (child !== undefined) {
+        node.set(k, syncNode(doc, child, v));
+        return;
+      }
+      // A new key goes after the key that precedes it in `value` (e.g. `designs` where `design` was).
+      insertPair(doc, node, k, v, keys.slice(0, i).reverse());
+    });
     return node;
   }
   if (isSeq(node) && Array.isArray(value)) {
@@ -226,6 +268,30 @@ export function syncNode(doc: Document, node: unknown, value: unknown): YamlNode
   return doc.createNode(value) as YamlNode;
 }
 
+const pairKey = (pair: { key: unknown }) => (isScalar(pair.key) ? pair.key.value : pair.key);
+
+/** Inserts `key: value` into a map right after the first of `after` it has (at the start when none). */
+function insertPair(doc: Document, map: { items: { key: unknown }[] }, key: string, value: unknown, after: readonly string[]): void {
+  let at = 0;
+  for (const a of after) {
+    const i = map.items.findIndex((p) => pairKey(p) === a);
+    if (i >= 0) {
+      at = i + 1;
+      break;
+    }
+  }
+  map.items.splice(at, 0, doc.createPair(key, value) as (typeof map.items)[number]);
+}
+
+/** Sets a top-level key of a YAML document in place (comments kept), or inserts it after the first of `after` it has. */
+function setTopKey(doc: Document, key: string, value: unknown, after: readonly string[]): void {
+  const map = doc.contents;
+  if (!isMap(map)) return;
+  const node = map.get(key, true);
+  if (node !== undefined) map.set(key, syncNode(doc, node, value));
+  else insertPair(doc, map, key, value, after);
+}
+
 /** game.yaml text for a game object, keeping what it can of `previous` (comments, order, styles). */
 export function gameYaml(value: unknown, previous?: string): string {
   const doc = previous ? parseDocument(previous) : new Document();
@@ -238,25 +304,47 @@ export function gameYaml(value: unknown, previous?: string): string {
   return doc.toString();
 }
 
-/** deck.yaml text of a card type's deck. */
-export function typeDeckYaml(gameId: string, game: GameDef, type: GameType, cards: Record<string, unknown>[]): string {
-  const def: Record<string, unknown> = { name: `${game.name}: ${type.name}`, template: typeAssetId(gameId, type.id), lang: 'pl' };
+/** The styles of a type that have a design, in the game's order. */
+export const typeStyles = (game: GameDef, type: GameType): string[] => Object.keys(game.styles).filter((s) => type.designs[s] !== undefined);
+
+/** The engine's deck `styles` block of a type: each style's derived template and label. */
+export function deckStylesBlock(gameId: string, game: GameDef, type: GameType, styles: readonly string[]): Record<string, { template: string; label: string }> {
+  return Object.fromEntries(styles.map((s) => [s, { template: typeStyleAssetId(gameId, type.id, s), label: game.styles[s]?.label ?? s }]));
+}
+
+/**
+ * deck.yaml text of a card type's deck: the cards are shared, the `styles` block names the
+ * derived template of each style (default: the styles the type has a design in).
+ */
+export function typeDeckYaml(gameId: string, game: GameDef, type: GameType, cards: Record<string, unknown>[], styles: readonly string[] = typeStyles(game, type)): string {
+  if (!styles.length) throw new StudioError(409, `Typ „${type.name}” nie ma jeszcze wyglądu w żadnym stylu.`);
+  const def: Record<string, unknown> = { name: `${game.name}: ${type.name}`, styles: deckStylesBlock(gameId, game, type, styles), defaultStyle: styles[0], lang: 'pl' };
   if (type.back !== undefined) def.back = type.back;
   def.cards = cards;
   const doc = new Document(def);
-  doc.commentBefore = ` Karty typu „${type.name}” gry „${game.name}” (games/${gameId}/game.yaml). Edytuj je w studiu.`;
+  doc.commentBefore = ` Karty typu „${type.name}” gry „${game.name}” (games/${gameId}/game.yaml), wspólne dla wszystkich stylów. Edytuj je w studiu.`;
   return doc.toString();
 }
 
 /** The header of a derived template. */
-function generatedHeader(game: string, type: GameType, hash: string): string {
+function generatedHeader(game: string, type: GameType, style: string, design: string, hash: string): string {
   return [
     GENERATED_MARK,
-    `# Zbudowany z games/${game}/game.yaml (typ „${type.id}”) i wyglądu templates/${type.design}/.`,
+    `# Zbudowany z games/${game}/game.yaml (typ „${type.id}”, styl „${style}”) i wyglądu templates/${design}/.`,
     '# Nie edytuj tego pliku: zmień wygląd albo typ karty, a studio zbuduje go od nowa.',
+    `# derived: ${game}/${type.id}/${style}`,
     `# source: ${hash}`,
     '',
   ].join('\n');
+}
+
+/** Which game, type and style a derived template was built from (style null: built before styles). */
+export function derivedOf(text: string): { game: string; type: string; style: string | null } | null {
+  if (!text.startsWith(GENERATED_MARK)) return null;
+  const m = /^# derived: ([^/\s]+)\/([^/\s]+)\/([^/\s]+)$/m.exec(text);
+  if (m) return { game: m[1]!, type: m[2]!, style: m[3]! };
+  const old = /^# Zbudowany z games\/([^/]+)\/game\.yaml \(typ „([^”]+)”\)/m.exec(text);
+  return old ? { game: old[1]!, type: old[2]!, style: null } : null;
 }
 
 export class Games {
@@ -318,10 +406,11 @@ export class Games {
       const r = await this.read(id);
       const types = [];
       for (const t of r.game?.types ?? []) {
-        types.push({ id: t.id, name: t.name, kind: t.kind, design: t.design ?? null, deck: typeAssetId(id, t.id), cards: await this.cardCount(id, t.id) });
+        types.push({ id: t.id, name: t.name, kind: t.kind, designs: t.designs, deck: typeAssetId(id, t.id), cards: await this.cardCount(id, t.id) });
       }
       const name = r.game?.name ?? (isPlain(r.raw) && typeof r.raw.name === 'string' ? r.raw.name : id);
-      out.push({ id, name, description: r.game?.description, private: r.game?.private ?? false, types, problems: r.problems });
+      const styles = Object.fromEntries(Object.entries(r.game?.styles ?? {}).map(([s, v]) => [s, v.label]));
+      out.push({ id, name, description: r.game?.description, private: r.game?.private ?? false, styles, types, problems: r.problems });
     }
     return out;
   }
@@ -394,13 +483,15 @@ export class Games {
   /** Problems of a game against the library: designs exist, slots fit, backs exist (Polish). */
   private async checkDesigns(lib: Library, game: GameDef): Promise<string[]> {
     const problems: string[] = [];
+    const multi = Object.keys(game.styles).length > 1;
     for (const [i, type] of game.types.entries()) {
-      if (type.design !== undefined) {
+      for (const [style, designId] of Object.entries(type.designs)) {
+        const where = `types[${i}] (${type.id})${multi ? ` [${game.styles[style]?.label ?? style}]` : ''}`;
         try {
-          const design = await this.design(lib, type.design);
-          for (const p of checkTypeAgainstDesign(type, design)) problems.push(`types[${i}] (${type.id}): ${p}`);
+          const design = await this.design(lib, designId);
+          for (const p of checkTypeAgainstDesign(type, design)) problems.push(`${where}: ${p}`);
         } catch (err) {
-          problems.push(`types[${i}] (${type.id}).design: ${problemsOf(err).join('; ')}`);
+          problems.push(`${where}.designs.${style}: ${problemsOf(err).join('; ')}`);
         }
       }
       // An image back lives in the type's deck directory (checked when the deck loads); a template back must exist.
@@ -414,13 +505,13 @@ export class Games {
   /* ---------------------------------------------------------------- compile */
 
   /** Hash of everything a derived template is built from. */
-  private async sourceHash(lib: Library, game: GameDef, type: GameType, design: { id: string; text: string }): Promise<string> {
+  private async sourceHash(lib: Library, game: GameDef, type: GameType, style: { id: string; label: string }, design: { id: string; text: string }): Promise<string> {
     const icons: string[] = [];
     for (const path of lib.paths(`templates/${design.id}/icons/`)) icons.push(`${path}:${sha256(await this.fileBytes(lib, path))}`);
     const variables = Object.fromEntries(type.fields.filter((f) => f.variable).map((f) => [f.variable, game.variables[f.variable!]]));
-    // `kind` is display only: changing it never rebuilds the template.
-    const { kind: _kind, ...built } = type;
-    return sha256(JSON.stringify({ v: COMPILER_VERSION, name: game.name, type: built, variables, design: design.text, icons }));
+    // `kind` is display only, and the designs of other styles do not change this one.
+    const { kind: _kind, designs: _designs, ...built } = type;
+    return sha256(JSON.stringify({ v: COMPILER_VERSION, name: game.name, style, type: built, variables, design: { id: design.id, text: design.text }, icons }));
   }
 
   private async fileBytes(lib: Library, path: string): Promise<Buffer> {
@@ -436,31 +527,55 @@ export class Games {
       if (opts.only && !opts.only.includes(type.id)) continue;
       out.push(await this.compileOne(lib, gameId, game, type, opts));
     }
+    if (opts.write) await this.removeStale(gameId, game, opts.only);
     return out;
   }
 
   private async compileOne(lib: Library, gameId: string, game: GameDef, type: GameType, opts: { createDecks: boolean; write: boolean }): Promise<TypeStatus> {
-    const assetId = typeAssetId(gameId, type.id);
     const status: TypeStatus = {
       id: type.id,
       name: type.name,
       kind: type.kind,
-      design: type.design ?? null,
-      template: assetId,
-      deck: assetId,
+      designs: { ...type.designs },
+      deck: typeAssetId(gameId, type.id),
       cards: await this.cardCount(gameId, type.id),
+      styles: [],
       compiled: false,
       problems: [],
       warnings: [],
-      dropped: [],
     };
-    if (type.design === undefined) {
-      status.problems.push('typ nie ma jeszcze wyglądu (design)');
-      return status;
+    const multi = Object.keys(game.styles).length > 1;
+    for (const [style, { label }] of Object.entries(game.styles)) {
+      const s = await this.compileStyle(lib, gameId, game, type, { id: style, label }, opts);
+      status.styles.push(s);
+      const tag = multi ? `[${label}] ` : '';
+      status.problems.push(...s.problems.map((p) => tag + p));
+      status.warnings.push(...s.warnings.map((p) => tag + p));
     }
+    const withDesign = status.styles.filter((s) => s.design !== null);
+    if (!withDesign.length) status.problems.push('typ nie ma jeszcze wyglądu (design)');
+    status.compiled = withDesign.length > 0 && withDesign.every((s) => s.compiled);
+    // The deck names every style whose derived template exists (a style with problems keeps its last one).
+    const deckStyles: string[] = [];
+    for (const s of withDesign) if (s.compiled || (await this.workspace.has(typeTemplateFile(gameId, type.id, s.style)))) deckStyles.push(s.style);
+    if (opts.write && deckStyles.length) {
+      if (opts.createDecks && !(await this.workspace.has(typeDeckFile(gameId, type.id)))) {
+        await this.workspace.write(typeDeckFile(gameId, type.id), typeDeckYaml(gameId, game, type, [sampleTypeCard(game, type, `${type.id}-1`)], deckStyles));
+        status.cards = 1;
+      } else await this.syncDeckHeader(gameId, game, type, deckStyles);
+    }
+    return status;
+  }
+
+  /** Builds the derived template of a type in one style (when it has a design there). */
+  private async compileStyle(lib: Library, gameId: string, game: GameDef, type: GameType, style: { id: string; label: string }, opts: { write: boolean }): Promise<StyleStatus> {
+    const template = typeStyleAssetId(gameId, type.id, style.id);
+    const designId = type.designs[style.id] ?? null;
+    const status: StyleStatus = { style: style.id, label: style.label, design: designId, template, compiled: false, problems: [], warnings: [], dropped: [] };
+    if (designId === null) return status;
     let design;
     try {
-      design = await this.design(lib, type.design);
+      design = await this.design(lib, designId);
     } catch (err) {
       status.problems.push(...problemsOf(err));
       return status;
@@ -470,17 +585,22 @@ export class Games {
       status.problems.push(...problems);
       return status;
     }
-    const file = typeTemplateFile(gameId, type.id);
+    const file = typeTemplateFile(gameId, type.id, style.id);
     const existing = (await this.workspace.has(file)) ? await this.workspace.readText(file) : null;
     if (existing !== null && !existing.startsWith(GENERATED_MARK)) {
-      status.problems.push(`templates/${assetId}/ już istnieje i nie jest zbudowany z typu karty; zmień identyfikator typu albo gry`);
+      status.problems.push(`templates/${template}/ już istnieje i nie jest zbudowany z typu karty; zmień identyfikator typu, stylu albo gry`);
+      return status;
+    }
+    const from = existing === null ? null : derivedOf(existing);
+    if (from && (from.game !== gameId || from.type !== type.id || from.style !== style.id)) {
+      status.problems.push(`szablon „${template}” jest zbudowany z innego typu (${from.game}/${from.type}/${from.style ?? '—'}); zmień identyfikator typu albo stylu`);
       return status;
     }
     if (lib.origin(file) === 'public') {
-      status.problems.push(`szablon „${assetId}” jest w repozytorium; zmień identyfikator typu albo gry`);
+      status.problems.push(`szablon „${template}” jest w repozytorium; zmień identyfikator typu, stylu albo gry`);
       return status;
     }
-    const compiled = compileType(gameId, game, type, design);
+    const compiled = compileType(gameId, game, type, design, style);
     status.warnings = compiled.warnings;
     status.dropped = compiled.dropped;
     const valid = TemplateSchema.safeParse(compiled.template);
@@ -489,21 +609,42 @@ export class Games {
       return status;
     }
     // The whole text is compared (not only the hash), so a hand edit of the derived template is undone too.
-    const hash = await this.sourceHash(lib, game, type, design);
-    const next = generatedHeader(gameId, type, hash) + new Document(compiled.template).toString({ lineWidth: 0 });
+    const hash = await this.sourceHash(lib, game, type, style, design);
+    const next = generatedHeader(gameId, type, style.id, design.id, hash) + new Document(compiled.template).toString({ lineWidth: 0 });
     if (existing === next) status.compiled = true;
     else if (opts.write) {
       await this.workspace.write(file, next, { history: false });
-      await this.copyIcons(lib, design.id, assetId);
+      await this.copyIcons(lib, design.id, template);
       status.compiled = true;
     }
-    if (opts.createDecks && opts.write && !(await this.workspace.has(typeDeckFile(gameId, type.id)))) {
-      await this.workspace.write(typeDeckFile(gameId, type.id), typeDeckYaml(gameId, game, type, [sampleTypeCard(game, type, `${type.id}-1`)]));
-      status.cards = 1;
-    } else if (opts.write) {
-      await this.syncDeckHeader(gameId, game, type);
-    }
     return status;
+  }
+
+  /**
+   * Removes derived templates of the game's types that nothing uses any more: a style the game
+   * no longer has (or the type has no design in), and the pre-style `templates/<game>-<type>/`.
+   * Types removed from the game keep theirs (like their decks).
+   */
+  private async removeStale(gameId: string, game: GameDef, only?: string[]): Promise<void> {
+    const types = new Map(game.types.filter((t) => !only || only.includes(t.id)).map((t) => [t.id, t]));
+    const files = await this.workspace.list(['templates']);
+    const stale = new Set<string>();
+    for (const f of files) {
+      const id = /^templates\/([^/]+)\/template\.yaml$/.exec(f.path)?.[1];
+      if (!id?.startsWith(`${gameId}-`)) continue;
+      const from = derivedOf(await this.workspace.readText(f.path));
+      const type = from?.game === gameId ? types.get(from.type) : undefined;
+      if (!from || !type) continue;
+      if (from.style === null) {
+        if (id === typeAssetId(gameId, type.id)) stale.add(id);
+      } else if (id === typeStyleAssetId(gameId, type.id, from.style) && (!Object.hasOwn(game.styles, from.style) || type.designs[from.style] === undefined)) {
+        stale.add(id);
+      }
+    }
+    for (const f of files) {
+      const id = /^templates\/([^/]+)\//.exec(f.path)?.[1];
+      if (id !== undefined && stale.has(id)) await this.workspace.remove(f.path, { history: false });
+    }
   }
 
   /** Copies the design's own icons into the derived template (the engine loads them from there). */
@@ -523,15 +664,17 @@ export class Games {
     }
   }
 
-  /** Keeps the deck's `template` and `back` in line with the type. */
-  private async syncDeckHeader(gameId: string, _game: GameDef, type: GameType): Promise<void> {
+  /** Keeps the deck's `styles` (a derived template per style), `defaultStyle` and `back` in line with the type. */
+  private async syncDeckHeader(gameId: string, game: GameDef, type: GameType, styles: readonly string[]): Promise<void> {
     const file = typeDeckFile(gameId, type.id);
     if (!(await this.workspace.has(file))) return;
     const text = await this.workspace.readText(file);
     const doc = parseDeck(text);
-    if (doc.errors.length) return;
-    const template = typeAssetId(gameId, type.id);
-    if (doc.get('template') !== template) doc.set('template', template);
+    if (doc.errors.length || !isMap(doc.contents)) return;
+    setTopKey(doc, 'styles', deckStylesBlock(gameId, game, type, styles), ['template', 'name']);
+    setTopKey(doc, 'defaultStyle', styles[0], ['styles']);
+    // Before styles the deck named one derived template; every style now has its own.
+    if (doc.has('template')) doc.delete('template');
     if (type.back === undefined) {
       if (doc.has('back')) doc.delete('back');
     } else if (doc.get('back') !== type.back) doc.set('back', type.back);
@@ -558,7 +701,7 @@ export class Games {
       for (const id of await this.ids()) {
         const r = await this.read(id).catch(() => null);
         if (!r?.game) continue;
-        const affected = m[1] === 'games' ? (m[2] === id ? r.game.types.map((t) => t.id) : []) : r.game.types.filter((t) => t.design === m[2]).map((t) => t.id);
+        const affected = m[1] === 'games' ? (m[2] === id ? r.game.types.map((t) => t.id) : []) : r.game.types.filter((t) => Object.values(t.designs).includes(m[2]!)).map((t) => t.id);
         if (affected.length) await this.compileAll(id, r.game, { createDecks: false, write: true, only: affected }).catch(() => undefined);
       }
     });
@@ -566,17 +709,21 @@ export class Games {
 
   /* ---------------------------------------------------------------- saving */
 
-  /** Validates a game input: the schema, then the designs. Returns the game and the YAML to write. */
+  /**
+   * Validates a game input: the schema, then the designs. Returns the game and the YAML to
+   * write; a game in the old format (`design` per type, no `styles`) is written in the new one.
+   */
   private async prepare(input: SaveInput, previousText?: string): Promise<{ game: GameDef; text: string }> {
     let raw: unknown;
     let text: string;
     if (typeof input.text === 'string') {
       const doc = parseDocument(input.text, { uniqueKeys: true });
       if (doc.errors.length) throw new StudioError(422, 'game.yaml nie jest poprawnym YAML-em.', doc.errors.map((e) => e.message));
-      raw = doc.toJS();
-      text = input.text;
+      const migrated = migrateGameRaw(doc.toJS());
+      raw = migrated.raw;
+      text = migrated.changed ? gameYaml(raw, input.text) : input.text;
     } else if (isPlain(input.game)) {
-      raw = clean(input.game);
+      raw = clean(migrateGameRaw(input.game).raw);
       text = gameYaml(raw, previousText);
     } else throw new StudioError(400, 'Podaj grę (game) albo tekst game.yaml (text).');
     const r = parseGame(raw);
@@ -671,12 +818,14 @@ export class Games {
       if (!(await this.workspace.has(gameFile(id)))) throw new StudioError(404, `Nie ma gry „${id}”.`);
       const r = await this.read(id);
       const typeIds = (r.game?.types ?? []).map((t) => t.id);
+      const styles = Object.keys(r.game?.styles ?? {});
       const removed: string[] = [];
       for (const t of typeIds) {
-        for (const f of await this.workspace.list([`templates/${typeAssetId(id, t)}`])) {
-          const text = f.path.endsWith('/template.yaml') ? await this.workspace.readText(f.path) : null;
-          if (text !== null && !text.startsWith(GENERATED_MARK)) continue;
-          await this.workspace.remove(f.path, { history: false });
+        // Derived templates of every style, and the one from before styles.
+        for (const tid of [typeAssetId(id, t), ...styles.map((s) => typeStyleAssetId(id, t, s))]) {
+          const own = `templates/${tid}/template.yaml`;
+          if ((await this.workspace.has(own)) && derivedOf(await this.workspace.readText(own))?.game !== id) continue;
+          for (const f of await this.workspace.list([`templates/${tid}`])) await this.workspace.remove(f.path, { history: false });
         }
         for (const f of await this.workspace.list([`decks/${typeAssetId(id, t)}`])) {
           await this.workspace.remove(f.path);
@@ -704,13 +853,14 @@ export class Games {
       const { game } = await this.readValid(gameId);
       const type = this.typeOf(game, gameId, typeId);
       const [status] = await this.compileAll(gameId, game, { createDecks: false, write: true, only: [type.id] });
-      return this.cardsView(gameId, game, type, !status!.problems.length);
+      return this.cardsView(gameId, game, type, status!.styles.some((s) => s.compiled));
     });
   }
 
   private async cardsView(gameId: string, game: GameDef, type: GameType, checkDeck = true): Promise<CardsView> {
     const doc = await this.deckDoc(gameId, type);
     const assetId = typeAssetId(gameId, type.id);
+    const templates = Object.fromEntries(typeStyles(game, type).map((s) => [s, typeStyleAssetId(gameId, type.id, s)]));
     const cards: CardView[] = [];
     if (doc) {
       for (let i = 0; i < cardIds(doc).length; i++) {
@@ -720,15 +870,20 @@ export class Games {
       }
     }
     const deckProblems: string[] = [];
-    if (doc && checkDeck && (await this.workspace.has(typeTemplateFile(gameId, type.id)))) {
+    if (doc && checkDeck) {
       try {
+        // Every style of the deck: the cards are shared, each style has its template and art.
         const { lib } = await this.library();
         const deck = await loadDeck(lib, assetId);
-        const template = await loadTemplate(lib, assetId);
-        for (const p of validateDeck(lib, deck, template)) deckProblems.push(`${p.path}: ${p.message}`);
-        for (const card of deck.cards) {
-          for (const icon of checkCard(template.layers, card, { varsBy: template.def.varsBy }).iconsUsed) {
-            if (!template.icons.has(icon) && !deckProblems.some((p) => p.includes(`"${icon}"`))) deckProblems.push(`${card.id}: nieznana ikona „${icon}”`);
+        const byStyle = deck.styles.length ? await loadStyleTemplates(lib, deck) : new Map([['', await loadTemplate(lib, deck.template)]]);
+        for (const p of validateDeck(lib, deck, deck.styles.length ? byStyle : byStyle.get('')!)) deckProblems.push(`${p.path}: ${p.message}`);
+        for (const [style, template] of byStyle) {
+          const tag = deck.styles.length > 1 ? `[${style}] ` : '';
+          for (const card of (style ? withStyle(lib, deck, style) : deck).cards) {
+            for (const icon of checkCard(template.layers, card, { varsBy: template.def.varsBy }).iconsUsed) {
+              const note = `${tag}${card.id}: nieznana ikona „${icon}”`;
+              if (!template.icons.has(icon) && !deckProblems.some((p) => p.includes(`"${icon}"`) || p === note)) deckProblems.push(note);
+            }
           }
         }
       } catch (err) {
@@ -740,7 +895,8 @@ export class Games {
       if (f.kind !== 'choice') continue;
       choices[f.id] = Object.entries(game.variables[f.variable!]?.values ?? {}).map(([key, v]) => ({ key, label: v.label ?? key, ...(v.color ? { color: v.color } : {}) }));
     }
-    return { game: gameId, type, template: assetId, deck: doc ? assetId : null, cards, deckProblems, choices };
+    const first = Object.values(templates)[0] ?? typeStyleAssetId(gameId, type.id, Object.keys(game.styles)[0]!);
+    return { game: gameId, type, template: first, templates, deck: doc ? assetId : null, cards, deckProblems, choices };
   }
 
   /** Values of a request body as card values (`null` removes a value on update). */
@@ -760,10 +916,12 @@ export class Games {
       let doc = await this.deckDoc(gameId, type);
       if (!doc) {
         const [status] = await this.compileAll(gameId, game, { createDecks: false, write: true, only: [type.id] });
-        if (status!.problems.length && !(await this.workspace.has(typeTemplateFile(gameId, type.id)))) {
+        const built: string[] = [];
+        for (const s of status!.styles) if (s.design !== null && (await this.workspace.has(typeTemplateFile(gameId, type.id, s.style)))) built.push(s.style);
+        if (!built.length) {
           throw new StudioError(409, `Typ „${type.name}” nie ma jeszcze zbudowanego wyglądu; wybierz wygląd i miejsca pól, potem dodaj karty.`, status!.problems);
         }
-        doc = parseDeck(typeDeckYaml(gameId, game, type, []));
+        doc = parseDeck(typeDeckYaml(gameId, game, type, [], built));
       }
       const id = input.id !== undefined ? checkCardId(String(input.id)) : uniqueCardId(doc, cardIdBase(type, check.card));
       if (cardIds(doc).includes(id)) throw new StudioError(409, `Karta „${id}” już jest w talii.`);
@@ -857,21 +1015,23 @@ export class Games {
     const deck = typeAssetId(gameId, type.id);
     const exists = await this.workspace.has(typeDeckFile(gameId, type.id));
     const published = this.opts.publishedDir !== null && existsSync(join(this.opts.publishedDir, 'decks', deck, 'deck.yaml'));
+    const styles = typeStyles(game, type).map((s) => ({ id: s, label: game.styles[s]!.label, template: typeStyleAssetId(gameId, type.id, s) }));
     return {
       deck,
       exists,
+      styles,
       studio: `/studio/#/game/${encodeURIComponent(gameId)}/element/${encodeURIComponent(type.id)}`,
       gallery: `/studio/#/game/${encodeURIComponent(gameId)}/gallery`,
       export: `/studio/#/game/${encodeURIComponent(gameId)}/export`,
-      snap: { method: 'POST', url: '/studio/api/render/snap', body: { deck } },
+      snap: { method: 'POST', url: '/studio/api/render/snap', body: { deck, ...(styles[0] ? { style: styles[0].id } : {}) } },
       published,
-      note: 'Eksport PNG, arkuszy TTS i PDF: zakładka „Eksport” gry w studiu (działa bez publikowania).',
+      note: 'Eksport PNG, arkuszy TTS i PDF: zakładka „Eksport” gry w studiu (działa bez publikowania), w wybranym stylu; render/snap przyjmuje style.',
     };
   }
 
   /* ---------------------------------------------------------------- publish */
 
-  /** Publishes every type's deck with its derived template and design, and game.yaml. */
+  /** Publishes every type's deck with the derived template and design of every style, and game.yaml. */
   publish(id: string): Promise<{ game: string; decks: string[]; templates: string[]; files: string[] }> {
     return this.lock(async () => {
       if (!this.opts.publishedDir) throw new StudioError(503, 'Publikowanie jest wyłączone: nie ustawiono CF_PUBLISHED_DIR.');

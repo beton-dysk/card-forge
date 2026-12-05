@@ -60,6 +60,7 @@ setDirtyProbe(isDirty);
 
 const ctx: ViewContext = {
   setDirty: (check) => (dirtyCheck = check),
+  isDirty,
   rerender: () => void render(),
   status,
 };
@@ -256,7 +257,7 @@ function routeView(route: Route): Promise<HTMLElement> {
     case 'home':
       return homeView(ctx, route.design);
     case 'designs':
-      return designsView(ctx, route.generate);
+      return designsView(ctx, route.generate, route.style);
     case 'game':
       if (route.tab === 'gallery') return gameGalleryView(route.game, ctx);
       if (route.tab === 'export') return exportView(route.game, ctx);

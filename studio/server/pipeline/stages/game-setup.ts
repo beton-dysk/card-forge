@@ -16,7 +16,7 @@ import { parse } from 'yaml';
 import { z } from 'zod';
 import type { Library } from '../../../../src/library.ts';
 import { loadTemplate } from '../../../../src/loader.ts';
-import { GAME_FIELD_KINDS, parseGame, type GameDef } from '../../../../src/schema.ts';
+import { GAME_FIELD_KINDS, migrateGameRaw, parseGame, type GameDef } from '../../../../src/schema.ts';
 import { checkTypeAgainstDesign, designSlots, designZones, GENERATED_MARK, slug } from '../../game-compile.ts';
 import { gameFile, gameYaml } from '../../games.ts';
 import { jsonBlocks, registerFakeAnswer } from '../providers/fake.ts';
@@ -276,6 +276,39 @@ export function answerToGame(a: Answer['game']): Record<string, unknown> {
   };
 }
 
+const isPlain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * A drafted game in the current game.yaml format: the existing game's styles (or the default
+ * style), each type's design in the default style, and the designs an existing type has in
+ * other styles kept.
+ */
+export function withGameStyles(value: Record<string, unknown>, existingText?: string): Record<string, unknown> {
+  let prev: Record<string, unknown> | null = null;
+  try {
+    const raw = existingText ? migrateGameRaw(parse(existingText)).raw : null;
+    prev = isPlain(raw) ? raw : null;
+  } catch {
+    prev = null;
+  }
+  const styles = prev && isPlain(prev.styles) && Object.keys(prev.styles).length ? prev.styles : undefined;
+  const ordered: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (k === 'variables' && styles) ordered.styles = styles;
+    ordered[k] = v;
+  }
+  const out = migrateGameRaw(ordered).raw as Record<string, unknown>;
+  const prevTypes = Array.isArray(prev?.types) ? prev.types.filter(isPlain) : [];
+  if (Array.isArray(out.types)) {
+    out.types = out.types.map((t: unknown) => {
+      const old = isPlain(t) ? prevTypes.find((x) => x.id === t.id) : undefined;
+      if (!isPlain(t) || !old || !isPlain(old.designs)) return t;
+      return { ...t, designs: { ...old.designs, ...(isPlain(t.designs) ? t.designs : {}) } };
+    });
+  }
+  return out;
+}
+
 export interface DraftedGame {
   id: string;
   value: Record<string, unknown>;
@@ -358,7 +391,7 @@ export const gameSetupStage: Stage = {
     const d = await draftGame(answer.data, lib, { existingId: existing?.id, takenIds: lib.gameIds() });
     const file = join(ctx.filesDir, gameFile(d.id));
     await mkdir(dirname(file), { recursive: true });
-    await writeFile(file, gameYaml(d.value, existing?.text));
+    await writeFile(file, gameYaml(withGameStyles(d.value, existing?.text), existing?.text));
     const types = d.game.types.map((t) => `${t.name} (${t.fields.map((f) => f.label).join(', ')})`);
     const variables = Object.entries(d.game.variables).map(([id, v]) => `${v.label ?? id}: ${Object.entries(v.values).map(([k, x]) => x.label ?? k).join(', ')}`);
     return {

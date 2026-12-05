@@ -74,7 +74,7 @@ Hash routes live in `routes.ts` (pure, unit-tested). In the UI a card type is ca
 | Hash | View |
 |---|---|
 | `#/` | home: Gry, then Wygląd kart and Zaawansowane |
-| `#/designs` | Wygląd kart alone; `?generate=photo` or `?generate=description` opens the design generator |
+| `#/designs` | Wygląd kart alone; `?generate=photo` or `?generate=description` opens the design generator; `&style=<label>` puts the style's name into the prompt |
 | `#/game/<game>` | game, tab Elementy |
 | `#/game/<game>/gallery`, `/export`, `/settings` | game, tabs Galeria, Eksport, Ustawienia |
 | `#/game/<game>/new-element` | new element (`?design=<id>` picks the design) |
@@ -87,7 +87,11 @@ Hashes of the earlier studio still work and are rewritten in place (`history.rep
 `element/<t>/fields`, `#/game/<g>/type/<t>/cards` → `element/<t>`.
 
 Game and element pages start with breadcrumbs (Gry › <gra> › <element>) and their tabs
-(`nav.ts`).
+(`nav.ts`). Next to their title is the **style switcher** (`game-style.ts`, see
+[Style gry](#style-gry)): the game's styles, „Nowy styl”, „Zmień nazwę”, „Usuń styl”. The
+style shown is remembered per game in `localStorage` (`cf-studio:style:<game>`); the
+Elementy previews, Galeria, the card editor's preview, the element's tab Wygląd and Eksport
+use it.
 
 Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
 
@@ -101,8 +105,10 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   and kind each („Dane”, „Pola”, „Wygląd”, „Usuń element”), „Nowy element”, „Publikuj”
   (refused for a private game) and „Opisz grę asystentowi” (prompt for `game-setup`).
 - **Game, tab Galeria** (`#/game/<game>/gallery`, `game-gallery.ts`): every card of every
-  element rendered in a grid, grouped by element; tapping a card enlarges it in a dialog with
-  „← Poprzednia” / „Następna →” (arrow keys too).
+  element rendered in a grid in the shown style, grouped by element; tapping a card enlarges
+  it in a dialog with „← Poprzednia” / „Następna →” (arrow keys too). An element without a
+  design in the shown style shows „Brak wyglądu w stylu „X”” with „Wybierz wygląd” (its tab
+  Wygląd) and „Generator wyglądu” (`#/designs?generate=description&style=X`).
 - **Game, tab Ustawienia** (`#/game/<game>/settings`, `game-view.ts`): the name, the private
   flag, the description, the variables (values with a colour picker and a hex field; a new
   variable takes its values as a list, and colour names such as „Żółty” get a matching
@@ -237,7 +243,7 @@ ${CF_STUDIO_DIR}/
   decks/<id>/style/           style reference (reference.png, style.yaml); never published
   icons/<name>.svg            shared icons
   games/<game>/game.yaml      a game: variables and card types (see „Gry i typy kart”)
-  templates/<game>-<type>/    derived template of a card type (generated; never edit it)
+  templates/<game>-<type>-<style>/  derived template of a card type in a style (generated; never edit it)
   decks/<game>-<type>/        the cards of a card type (deck.yaml, _removed.yaml)
   uploads/                    reference pictures; always private, never published or indexed
   .history/<stamp>/           snapshots for undo (change.json + previous content)
@@ -1001,9 +1007,10 @@ nginx's `/published/index.json` refreshes every 30 s; the studio's view of the p
 folder (`/studio/published/index.json`) is immediate.
 
 A game is published with `POST /studio/api/games/<game>/publish`: every type's deck goes
-through the steps above together with its derived template, the design it draws from
-(`templates/<design>/`, without the reference picture) and `games/<game>/game.yaml`, in one
-publication. A private game (`private: true`) and a traced design are refused (409).
+through the steps above together with its derived templates (one per style: the deck's
+`styles` block names them), the designs they draw from (`templates/<design>/`, without the
+reference picture) and `games/<game>/game.yaml`, in one publication. Every style is
+published. A private game (`private: true`) and a traced design are refused (409).
 
 ## Gry i typy kart
 
@@ -1016,7 +1023,9 @@ The studio separates the look of a card from the game it belongs to:
   (`zones/<zone>.png`, colour `var(--<zone>)`), so a type maps fields to them by meaning.
 - **Gra** (game): `games/<game>/game.yaml`: a name, variables (e.g. `kolor` with its values
   and colours) and card types.
-- **Typ karty** (card type; **element** in the UI): one design plus a fixed set of fields,
+- **Styl** (style): a look of the whole game (e.g. „Podstawowy”, „Anime”). The data (fields,
+  cards) is shared; each type has one design per style. See [Style gry](#style-gry).
+- **Typ karty** (card type; **element** in the UI): one design per style plus a fixed set of fields,
   each mapped to a slot of the design. Every card of a type has the same elements in the
   same places; a field may be empty on a card (its element hides), but the layout never
   changes otherwise. `kind` (`cards` by default, `tokens`, `board`, `other`; „Karty”,
@@ -1030,6 +1039,9 @@ The studio separates the look of a card from the game it belongs to:
 ```yaml
 name: Bomb Busters
 private: true                  # someone else's game: never published
+styles:                        # the looks of the game; the first one is the default
+  podstawowy: { label: Podstawowy }
+  anime: { label: Anime }
 variables:
   kolor:
     label: Kolor
@@ -1041,14 +1053,16 @@ types:
   - id: kabel
     name: Kabel
     kind: cards                # element kind: cards (default), tokens, board, other; display only
-    design: bb-frame           # a template id (the design)
+    designs:                   # style -> template id (the design in that style)
+      podstawowy: bb-frame
+      anime: bb-anime
     fields:
       - { id: numer, label: Numer, kind: number, slot: title, required: true, range: [1, 12], grow: x }
       - { id: kolor, label: Kolor, kind: choice, variable: kolor, required: true }
     colorBy: { band: kolor }   # zone (mask file name) or var of the design -> variable
   - id: wyposazenie
     name: Wyposażenie
-    design: bb-frame
+    designs: { podstawowy: bb-frame }   # no look in „Anime” yet
     fields:
       - { id: nazwa, label: Nazwa, kind: text, slot: title, required: true, grow: x }
       - { id: numer, label: Numer, kind: number, slot: value, required: true }
@@ -1060,8 +1074,10 @@ types:
 | `name`, `description` | the game |
 | `private` | a third-party game: it and its designs are never published (default `false`) |
 | `variables.<id>.values.<key>` | `{label, color, ...}`: `color` (`#rrggbb`) paints the zones of `colorBy`; any other key sets the design var of that name (when the design declares it). Keys are lowercase ASCII (`zolty`), labels Polish |
-| `types[].id`, `name` | lowercase ASCII id (the template and deck are `<game>-<type>`); a type id is permanent, its name can change |
-| `types[].design` | the design's template id; a type without a design is a draft (fields only) |
+| `styles.<id>.label` | the game's styles in order; the first is the default. Ids are lowercase ASCII and permanent (they name the derived templates and `{style}` art folders); the label can change. Omitted: one style `podstawowy` („Podstawowy”) |
+| `types[].id`, `name` | lowercase ASCII id (the deck is `<game>-<type>`, its templates `<game>-<type>-<style>`); a type id is permanent, its name can change |
+| `types[].designs` | `{<style>: <template id>}`: the type's design in each style; a style may be missing (the element has no look there yet); a type without any design is a draft (fields only) |
+| `types[].design` | old format: one design. Still read, as the design of the first style; saving writes it as `designs` (and adds `styles` when missing), keeping comments |
 | `types[].fields[]` | `id` (the card key), `label`, `kind`, `variable` (choice), `slot`, `required`, `grow`, `max`, `plate`, `range` (number), `help` (a hint in the form) |
 | `types[].colorBy` | `{<zone or var of the design>: <variable>}`: the zone takes the colour of the card's value |
 | `types[].back` | a template id or an image in the type's deck directory |
@@ -1084,18 +1100,53 @@ slot. `grow: x|y|both` makes a text element grow with its content up to `max` mm
 up to the safe area), `none` keeps it fixed, omitted keeps the design's behaviour. Messages of
 the schema are Polish (the studio shows them).
 
+### Style gry
+
+A game has one or more styles (`styles` in game.yaml). Fields, variables and cards belong to
+the game and are the same in every style; only the look changes. Each type has one design
+per style (`designs`), and the slots and colour targets of its fields must exist in every
+design it uses (otherwise the save is refused, naming the style).
+
+- **Switcher** (game and element pages): picks the style shown; it is remembered per game.
+- **„Nowy styl”**: a name (the id follows it: „Neo Tokyo” → `neo-tokyo`) and what to start
+  from: copy the designs of another style (the shown one by default) or nothing. Then every
+  element shows „Brak wyglądu w stylu „X”” with buttons to pick a design or to open the
+  design generator with the style's name in the prompt.
+- **„Zmień nazwę”** changes the label; the id stays.
+- **„Usuń styl”** removes the style and the types' designs in it; the cards stay. The last
+  style cannot be removed.
+
+These save game.yaml through `PUT /studio/api/games/<game>`. The compiler then builds the new
+style's templates, deletes the removed style's templates and rewrites each deck's `styles`
+block.
+
+Each type's deck uses the engine's styles block (`docs/design.md`, styles):
+
+```yaml
+name: "Bomb Busters: Kabel"
+styles:
+  podstawowy: { template: bomb-busters-kabel-podstawowy, label: Podstawowy }
+  anime: { template: bomb-busters-kabel-anime, label: Anime }
+defaultStyle: podstawowy
+cards: [...]
+```
+
+It lists the styles in which the type has a built template. Art paths may use `{style}`
+(`art/{style}/smok.png`) to give each style its own pictures.
+
 ### Compiling a type
 
-Saving a game compiles each type with a design into `templates/<game>-<type>/template.yaml`
-(`studio/server/game-compile.ts`). The file starts with `# card-forge: generated card type`
-and says it must not be edited: edit the design or the type and it is rebuilt. What the
-compiler does:
+Saving a game compiles each type into one derived template per style with a design:
+`templates/<game>-<type>-<style>/template.yaml` (`studio/server/game-compile.ts`). The file
+starts with `# card-forge: generated card type`, names its source
+(`# derived: <game>/<type>/<style>`) and says it must not be edited: edit the design or the
+type and it is rebuilt. What the compiler does:
 
 1. **Fields**: each slot layer is bound to its type field (`field`, a badge's `iconField`, an
    image `{placeholder}`); `when` and other layers that use the same design field follow.
 2. **Missing elements**: a design layer whose field the type does not have is left out,
    together with its plate and the layers that follow it (`GET /studio/api/games/<game>`
-   lists them per type as `dropped`).
+   lists them per type and style as `styles[].dropped`).
 3. **Optional fields**: an optional field's layer gets `when: <field>`, so an empty value hides
    it; its plate and the decoration that follows it hide with it. A required field's layer
    loses `when` and `optional`.
@@ -1108,15 +1159,19 @@ compiler does:
    sets it.
 6. **Assets are referenced, not copied**: image sources, zone masks, local fonts and the
    reference picture become `/templates/<design>/...`, so new artwork in the design shows on
-   every card. Only the design's own icons are copied into `templates/<game>-<type>/icons/`,
+   every card. Only the design's own icons are copied into `templates/<game>-<type>-<style>/icons/`,
    because the engine loads a template's icons from its own directory.
 
-The header also carries `# source: <sha256>` of the design files, the type and the
-variables. A type is rebuilt when that hash changes: when the game is saved, after a design
+The header also carries `# source: <sha256>` of the design files, the type, the style and
+the variables, so a change of one style's design rebuilds only that style. A template is
+rebuilt when that hash changes: when the game is saved, after a design
 or game file changes through the file API or „Cofnij”, and before the game or its cards are
 read. Rebuilds are written without history snapshots, so „Cofnij” undoes the user's own
 changes. A type with problems (a slot that disappeared from the design, a missing design)
-keeps its last derived template and reports the problems.
+keeps its last derived template and reports the problems. Templates of a style the game no
+longer has (or in which the type lost its design) are deleted. So is the single
+`templates/<game>-<type>/` the studio built before styles; a deck that still names it with
+`template:` gets the `styles` block instead (its cards and comments stay).
 
 A new type gets a deck with one sample card (the first value of each choice, the start of
 each number range), so it has a preview at once.
@@ -1141,17 +1196,17 @@ each number range), so it has a preview at once.
 |---|---|
 | `GET /studio/api/games` | games with their types and card counts |
 | `POST /studio/api/games` | `{id?, game \| text}`: creates the game (validated: schema, designs exist, slots exist and fit, variables exist), compiles its types |
-| `GET /studio/api/games/<game>` | `{game, text, problems, types: [{id, design, template, deck, cards, compiled, problems, warnings, dropped}]}` |
+| `GET /studio/api/games/<game>` | `{game, text, problems, types: [{id, name, kind, designs, deck, cards, compiled, problems, warnings, styles: [{style, label, design, template, compiled, problems, warnings, dropped}]}]}`; `compiled` is true when every style with a design is built |
 | `PUT /studio/api/games/<game>` | `{game \| text, renames?, confirmRemove?}`: validates, migrates cards, saves (comments of unchanged parts kept), compiles |
 | `DELETE /studio/api/games/<game>` | deletes `game.yaml`, the type decks (snapshotted: „Cofnij” brings them back) and the derived templates |
 | `POST /studio/api/games/<game>/compile` | `{types?}`: rebuilds, creates missing decks |
 | `POST /studio/api/games/<game>/publish` | publishes the game (see „Publish flow”) |
-| `GET /studio/api/games/<game>/types/<type>/cards` | `{type, template, deck, cards: [{id, count, values, problems, missing}], deckProblems, choices}` |
+| `GET /studio/api/games/<game>/types/<type>/cards` | `{type, template, templates, deck, cards: [{id, count, values, problems, missing}], deckProblems, choices}`; `templates` maps style → derived template, `template` is the default style's |
 | `POST /studio/api/games/<game>/types/<type>/cards` | `{values, id?, count?, after?}`: adds a card; the id comes from the first text („Nożyce” → `nozyce`) or the numbers and choices (`kabel-5-czerwony`) |
 | `PUT /studio/api/games/<game>/types/<type>/cards/<card>` | `{values, id?, count?}`: `null` removes a value; `id` renames the card |
 | `DELETE /studio/api/games/<game>/types/<type>/cards/<card>` | deletes a card; the last card takes the deck file with it |
 | `POST /studio/api/games/<game>/types/<type>/cards/<card>/duplicate` | copies a card after it |
-| `GET /studio/api/games/<game>/types/<type>/export` | the deck id and where to see and export it (the element page, the game's Galeria and Eksport tabs, `render/snap`, whether it is published) |
+| `GET /studio/api/games/<game>/types/<type>/export` | the deck id, its `styles` (`[{id, label, template}]`) and where to see and export it (the element page, the game's Galeria and Eksport tabs, `render/snap` with `style`, whether it is published) |
 | `GET /studio/api/designs` | designs (templates that are not derived) with `slots`, `zones`, `vars`, `traced` |
 
 Card values are checked against the type (numbers and their range, choice values, icon names;
@@ -1205,6 +1260,10 @@ stays private):
 9. Tab „Galeria”: every card of both elements; tap one to enlarge it.
 10. Tab „Eksport”: PNG of every card, TTS sheets, or the print view for a PDF. „Publikuj” is
     refused for a private game; your own game goes to the published library with it.
+11. Styles: next to the title, „Nowy styl” → „Anime”, starting from „Podstawowy”. The Galeria
+    switches to the new style. Give an element its own look on its tab Wygląd, or with the
+    design generator („Zaprojektuj ramkę karty w stylu „Anime”: …”). The switcher goes back
+    and forth; Eksport renders the shown style; „Zmień nazwę” and „Usuń styl” sit next to it.
 
 ## Security
 

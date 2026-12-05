@@ -1,6 +1,6 @@
 /**
  * Galeria of a game (`#/game/<game>/gallery`): every card of every element rendered in a grid,
- * grouped by element. Tap a card to enlarge it (a dialog with the previous/next card; arrow
+ * grouped by element, in the style shown (the switcher re-renders it in another style). Tap a card to enlarge it (a dialog with the previous/next card; arrow
  * keys work too). Read only: the cards are edited in the element's tab Dane.
  */
 import type { LoadedDeck, LoadedTemplate } from '../../src/loader.ts';
@@ -9,6 +9,7 @@ import { api } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { button, cardsLabel, h } from './dom.ts';
 import { cardElement, loadTypeAssets } from './game-render.ts';
+import { missingDesign, shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
 import { gameHead } from './nav.ts';
 import { elementHash, elementKindLabel } from './routes.ts';
@@ -23,7 +24,8 @@ interface Shown {
 
 export async function gameGalleryView(gameId: string, ctx: ViewContext): Promise<HTMLElement> {
   const [view, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
-  const head = gameHead({ id: gameId, name: view.game?.name ?? gameId, private: view.game?.private }, 'gallery');
+  const head = gameHead({ id: gameId, name: view.game?.name ?? gameId, private: view.game?.private }, 'gallery', styleSwitcher(gameId, view, ctx));
+  const style = shownStyle(gameId, view.game?.styles ?? {});
   const all: Shown[] = [];
   const sections: HTMLElement[] = [];
 
@@ -64,12 +66,17 @@ export async function gameGalleryView(gameId: string, ctx: ViewContext): Promise
   /* ------------------------------------------------------------ grid */
 
   for (const t of view.types) {
-    const { template, deck } = await loadTypeAssets(lib, gameId, t.id);
     const title = h('h2', {}, h('a', { href: elementHash(gameId, t.id) }, t.name), h('span', { class: 'badge kind' }, elementKindLabel(t.kind)));
     const section = h('section', { class: 'gallery-element' }, title);
     section.dataset.element = t.id;
+    if (!t.designs[style.id]) {
+      section.append(missingDesign(gameId, t.id, style));
+      sections.push(section);
+      continue;
+    }
+    const { template, deck } = await loadTypeAssets(lib, gameId, t.id, style.id);
     if (!template || !deck?.cards.length) {
-      section.append(h('p', { class: 'muted' }, template ? 'Brak kart.' : 'Element nie ma jeszcze wyglądu.'));
+      section.append(h('p', { class: 'muted' }, template ? 'Brak kart.' : 'Element nie ma jeszcze zbudowanego wyglądu w tym stylu.'));
       sections.push(section);
       continue;
     }
