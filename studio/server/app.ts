@@ -337,7 +337,8 @@ export function createStudioApp(options: StudioAppOptions): Hono {
   api.get('/history', async () => json(200, { changes: await workspace.history() }));
   api.post('/undo', async () => {
     const undone = await workspace.undo();
-    if (undone) await refreshGames(undone.path);
+    // A group (e.g. a game import) restored several files: refresh the games of each.
+    if (undone) for (const path of new Set(undone.paths)) await refreshGames(path);
     return undone ? json(200, { undone }) : json(409, { error: 'Nie ma nic do cofnięcia.' });
   });
 

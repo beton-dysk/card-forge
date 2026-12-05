@@ -1,7 +1,7 @@
 /**
  * Studio home (`#/`): „Gry” (each game with a preview card and its elements and cards, plus
- * „Nowa gra”), then two secondary sections: „Wygląd kart” (design thumbnails; „Nowy wygląd ze
- * zdjęcia / z opisu” opens the assistant ready for that request, the design generator) and
+ * „Nowa gra” and „Importuj grę”, a game bundle), then two secondary sections: „Wygląd kart”
+ * (design thumbnails; „Nowy wygląd ze zdjęcia / z opisu” opens the assistant ready for that request, the design generator) and
  * „Zaawansowane” (the raw deck and template views). `#/designs` shows „Wygląd kart” alone.
  */
 import { api, ApiError, type DesignInfo, type GameSummary } from './api.ts';
@@ -9,6 +9,7 @@ import { assistantPanel } from './assistant.ts';
 import { presetAssistant } from './assistant-panel.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
 import { cardPlaceholder, designCard, loadDesign, typePreview } from './game-render.ts';
+import { importGameSection } from './game-import.ts';
 import { currentStyle } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
 import { gameHash, newElementHash, type Generate } from './routes.ts';
@@ -78,6 +79,7 @@ export async function homeView(ctx: ViewContext, design?: string): Promise<HTMLE
       h('p', { class: 'lead' }, 'Gra ma elementy: karty, żetony, planszę. Element to wygląd ze stałymi polami; jego karty tworzysz w formularzu z podglądem.'),
       h('section', { class: 'home-section' }, games.length ? gameList : h('p', { class: 'muted' }, 'Brak gier. Utwórz pierwszą poniżej.'),
         h('form', { class: 'new-item', onsubmit: (e: Event) => e.preventDefault() }, h('h2', {}, 'Nowa gra'), h('label', {}, 'Nazwa ', name), h('label', { class: 'check' }, priv, ' Cudza gra (prywatna)'), create, message),
+        importGameSection(),
       ),
       designsSection(designs, lib, 'h2'),
       h(

@@ -6,7 +6,12 @@
  * `.history/<stamp>/` (`change.json` plus the old content as `previous`), so the last
  * change can be undone (repeatedly, newest first). Writes are atomic (temporary file +
  * rename) and serialised.
+ *
+ * Changes made inside `group(fn)` (e.g. a game import) share a group id: one undo undoes
+ * all of them.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
@@ -42,6 +47,13 @@ export interface HistoryEntry {
   action: ChangeAction;
   /** ISO time of the change. */
   at: string;
+  /** Changes of one operation (e.g. a game import) share a group: undo undoes them together. */
+  group?: string;
+}
+
+/** An undone change; a group lists every path it restored (`paths`, newest first). */
+export interface UndoneEntry extends HistoryEntry {
+  paths: string[];
 }
 
 export interface WriteOptions {
@@ -61,6 +73,9 @@ export const HISTORY_DIR = '.history';
 const formatSize = (n: number) => (n >= 1024 * 1024 ? `${Math.round(n / 1024 / 1024)} MB` : `${Math.ceil(n / 1024)} KB`);
 
 let stampCounter = 0;
+
+/** The group of the changes being made (set by Workspace.group). */
+const currentGroup = new AsyncLocalStorage<string>();
 
 /** Sortable snapshot id: UTC time with milliseconds plus a counter. */
 function stamp(now: Date): string {
@@ -90,6 +105,15 @@ export class Workspace {
     const run = this.queue.then(fn, fn);
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * Runs `fn` with every snapshot it causes in one group, so one undo undoes all of them.
+   * A nested call joins the outer group.
+   */
+  group<T>(fn: () => Promise<T>): Promise<T> {
+    if (currentGroup.getStore() !== undefined) return fn();
+    return currentGroup.run(randomUUID(), fn);
   }
 
   /** Regular files under the given top-level directories; hidden names and symlinks are skipped. */
@@ -184,7 +208,8 @@ export class Workspace {
     const dir = join(this.root, HISTORY_DIR, stamp(now));
     await mkdir(dir, { recursive: true });
     if (previousFile) await writeFile(join(dir, 'previous'), await readFile(previousFile));
-    const entry: Omit<HistoryEntry, 'id'> = { path, action, at: now.toISOString() };
+    const group = currentGroup.getStore();
+    const entry: Omit<HistoryEntry, 'id'> = { path, action, at: now.toISOString(), ...(group !== undefined ? { group } : {}) };
     await writeFile(join(dir, 'change.json'), `${JSON.stringify(entry)}\n`);
     await this.prune();
   }
@@ -214,9 +239,9 @@ export class Workspace {
 
   private async readEntry(id: string): Promise<HistoryEntry | null> {
     try {
-      const raw = JSON.parse(await readFile(join(this.root, HISTORY_DIR, id, 'change.json'), 'utf8')) as Omit<HistoryEntry, 'id'>;
+      const raw = JSON.parse(await readFile(join(this.root, HISTORY_DIR, id, 'change.json'), 'utf8')) as Omit<HistoryEntry, 'id'> & { group?: unknown };
       if (typeof raw.path !== 'string' || !['create', 'update', 'delete'].includes(raw.action)) return null;
-      return { id, path: raw.path, action: raw.action, at: String(raw.at) };
+      return { id, path: raw.path, action: raw.action, at: String(raw.at), ...(typeof raw.group === 'string' ? { group: raw.group } : {}) };
     } catch {
       return null;
     }
@@ -224,32 +249,46 @@ export class Workspace {
 
   /**
    * Undoes the newest change: restores the previous content (update, delete) or removes the
-   * created file (create), then drops the snapshot. Returns the undone change, or null.
+   * created file (create), then drops the snapshot. A change of a group undoes every newer
+   * change of that group with it. Returns the undone change (the newest), or null.
    */
-  undo(): Promise<HistoryEntry | null> {
+  undo(): Promise<UndoneEntry | null> {
     return this.serial(async () => {
       const ids = await this.snapshotIds();
-      const id = ids.at(-1);
-      if (!id) return null;
-      const dir = join(this.root, HISTORY_DIR, id);
-      const entry = await this.readEntry(id);
-      if (!entry) {
-        await rm(dir, { recursive: true, force: true });
-        throw new StudioError(500, 'Uszkodzony wpis historii; usunięto go.');
+      const first = ids.at(-1);
+      if (!first) return null;
+      const head = await this.undoOne(first);
+      const paths = [head.path];
+      if (head.group !== undefined) {
+        for (const id of ids.slice(0, -1).reverse()) {
+          const entry = await this.readEntry(id);
+          if (entry?.group !== head.group) break;
+          paths.push((await this.undoOne(id)).path);
+        }
       }
-      const checked = checkPath(entry.path);
-      const { abs, exists } = await resolvePath(this.root, checked, { allowMissing: true });
-      if (entry.action === 'create') {
-        if (exists) await rm(abs);
-      } else {
-        await mkdir(dirname(abs), { recursive: true });
-        await resolvePath(this.root, checked, { allowMissing: true });
-        const tmp = join(dirname(abs), `.${checked.segments.at(-1)}.undo-${process.pid}-${Date.now()}`);
-        await writeFile(tmp, await readFile(join(dir, 'previous')));
-        await rename(tmp, abs);
-      }
-      await rm(dir, { recursive: true, force: true });
-      return entry;
+      return { ...head, paths };
     });
+  }
+
+  private async undoOne(id: string): Promise<HistoryEntry> {
+    const dir = join(this.root, HISTORY_DIR, id);
+    const entry = await this.readEntry(id);
+    if (!entry) {
+      await rm(dir, { recursive: true, force: true });
+      throw new StudioError(500, 'Uszkodzony wpis historii; usunięto go.');
+    }
+    const checked = checkPath(entry.path);
+    const { abs, exists } = await resolvePath(this.root, checked, { allowMissing: true });
+    if (entry.action === 'create') {
+      if (exists) await rm(abs);
+    } else {
+      await mkdir(dirname(abs), { recursive: true });
+      await resolvePath(this.root, checked, { allowMissing: true });
+      const tmp = join(dirname(abs), `.${checked.segments.at(-1)}.undo-${process.pid}-${Date.now()}`);
+      await writeFile(tmp, await readFile(join(dir, 'previous')));
+      await rename(tmp, abs);
+    }
+    await rm(dir, { recursive: true, force: true });
+    return entry;
   }
 }

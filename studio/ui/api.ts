@@ -1,10 +1,12 @@
 /** Calls to the studio server (studio/server/app.ts). Errors carry the server's Polish message. */
 import type { CardsView, CardView, DesignInfo, GameSummary, GameView, SaveResult } from '../server/games.ts';
+import type { ImportSummary } from '../server/game-bundle.ts';
 import type { JobInfo, Plan } from '../server/pipeline/assistant.ts';
 
 export type { FileChange, JobEvent, JobInfo, JobResult, JobStatus, Plan, PlannedStage } from '../server/pipeline/assistant.ts';
 export type { Confirmation, DesignSummary, QualityVerdict } from '../server/pipeline/types.ts';
 export type { CardsView, CardView, DesignInfo, GameSummary, GameView, SaveResult, StyleStatus, TypeStatus } from '../server/games.ts';
+export type { ImportSummary } from '../server/game-bundle.ts';
 
 export const BASE = '/studio';
 
@@ -70,6 +72,13 @@ export interface HistoryEntry {
   path: string;
   action: 'create' | 'update' | 'delete';
   at: string;
+  /** Changes of one operation (e.g. a game import) share a group. */
+  group?: string;
+}
+
+/** An undone change; `paths`: every file it restored (several for a group). */
+export interface UndoneEntry extends HistoryEntry {
+  paths: string[];
 }
 
 export interface Spend {
@@ -133,7 +142,7 @@ export const api = {
     return ((await (await request('POST', '/api/upload', form)).json()) as { path: string }).path;
   },
   history: async (): Promise<HistoryEntry[]> => ((await (await request('GET', '/api/history')).json()) as { changes: HistoryEntry[] }).changes,
-  undo: async (): Promise<HistoryEntry> => ((await (await request('POST', '/api/undo')).json()) as { undone: HistoryEntry }).undone,
+  undo: async (): Promise<UndoneEntry> => ((await (await request('POST', '/api/undo')).json()) as { undone: UndoneEntry }).undone,
   publish: async (deck: string): Promise<{ deck: string; templates: string[]; files: string[] }> =>
     (await request('POST', '/api/publish', ...jsonBody({ deck }))).json(),
   games: async (): Promise<GameSummary[]> => ((await (await request('GET', '/api/games')).json()) as { games: GameSummary[] }).games,
@@ -143,6 +152,13 @@ export const api = {
   deleteGame: async (id: string): Promise<{ removed: string[] }> => (await request('DELETE', `/api/games/${encodeURIComponent(id)}`)).json(),
   publishGame: async (id: string): Promise<{ game: string; decks: string[]; templates: string[]; files: string[]; drafts: { types: string[]; cards: number } }> =>
     (await request('POST', `/api/games/${encodeURIComponent(id)}/publish`)).json(),
+  /** The game bundle (JSON text) of the given sets (none: every set). */
+  gameBundle: async (id: string, sets?: string[]): Promise<string> => (await request('GET', `/api/games/${encodeURIComponent(id)}/bundle${setsQuery(sets)}`)).text(),
+  /** The JSON Schema (text) of the game's bundle. */
+  gameSchema: async (id: string, sets?: string[]): Promise<string> => (await request('GET', `/api/games/${encodeURIComponent(id)}/schema${setsQuery(sets)}`)).text(),
+  /** Checks a game bundle and returns what it changes; `apply` writes it. */
+  importGame: async (body: { bundle: unknown; apply?: boolean; id?: string }): Promise<{ summary: ImportSummary; applied: boolean; view?: GameView }> =>
+    (await request('POST', '/api/games/import', ...jsonBody(body))).json(),
   designs: async (): Promise<DesignInfo[]> => ((await (await request('GET', '/api/designs')).json()) as { designs: DesignInfo[] }).designs,
   cards: async (game: string, type: string): Promise<CardsView> => (await request('GET', typePath(game, type, '/cards'))).json(),
   addCard: async (game: string, type: string, body: CardInput): Promise<{ card: CardView; view: CardsView }> =>
@@ -169,6 +185,8 @@ export const api = {
     await request('POST', `/api/assistant/jobs/${encodeURIComponent(id)}/reject`);
   },
 };
+
+const setsQuery = (sets?: string[]) => (sets?.length ? `?sets=${encodeURIComponent(sets.join(','))}` : '');
 
 const typePath = (game: string, type: string, rest: string) => `/api/games/${encodeURIComponent(game)}/types/${encodeURIComponent(type)}${rest}`;
 

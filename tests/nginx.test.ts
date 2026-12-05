@@ -45,4 +45,13 @@ describe('nginx', () => {
     expect(published).toContain(CORS);
     expect(published).toContain('add_header Content-Security-Policy "sandbox" always;');
   });
+
+  it('serves published game bundles and schemas to engines without a password, always revalidated', () => {
+    const json = location(String.raw`~* \.json$`);
+    expect(location('/published/')).toContain(String.raw`location ~* \.json$ {`);
+    expect(json).toContain(CORS);
+    expect(json).toContain(NO_CACHE);
+    expect(json).toContain('add_header Content-Security-Policy "sandbox" always;');
+    expect(json).not.toContain('default_type');
+  });
 });
