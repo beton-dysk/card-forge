@@ -116,3 +116,14 @@ export async function typePreview(lib: StudioLibrary, gameId: string, typeId: st
   if (!deck?.cards.length) return cardPlaceholder('Brak kart');
   return cardElement(template, deck.cards[0]!, 'trim', deck.resolveAsset);
 }
+
+/**
+ * Icons of a game's elements in a style (the icons of their built templates, the first one
+ * with a name wins): the icon pickers of the game page (dictionaries, effect texts).
+ */
+export async function gameIcons(lib: StudioLibrary, gameId: string, typeIds: readonly string[], style?: string): Promise<Map<string, { svg: string }>> {
+  const out = new Map<string, { svg: string }>();
+  const loaded = await Promise.all(typeIds.map((id) => loadTypeAssets(lib, gameId, id, style).catch(() => ({ template: null }))));
+  for (const { template } of loaded) for (const [name, icon] of template?.icons ?? []) if (!out.has(name)) out.set(name, icon);
+  return out;
+}

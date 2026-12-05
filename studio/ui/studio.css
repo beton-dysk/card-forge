@@ -413,3 +413,34 @@ details.more summary, details.sample summary, details.paste summary { cursor: po
   .type-card { grid-template-columns: 5.5rem minmax(0, 1fr); }
   .game-list, .design-list, .design-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Structured card values: amounts, effect lists (structured-form.ts) and their game settings. */
+.glyph { display: inline-block; width: 1.2em; height: 1.2em; vertical-align: -0.2em; color: #22252a; }
+.glyph svg { width: 100%; height: 100%; display: block; }
+code.glyph.missing { width: auto; height: auto; font-size: 0.8em; color: var(--muted, #666); }
+.icon-badge { display: inline-flex; align-items: center; gap: 0.1em; }
+.icon-badge .count { font-weight: 600; }
+.markup-preview p { margin: 0.15rem 0; }
+.amounts-editor { display: grid; gap: 0.35rem; }
+.amounts { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem 0.8rem; }
+.amounts li { display: flex; align-items: center; gap: 0.3rem; }
+.amounts li.invalid { outline: 1px solid #c62828; border-radius: 0.3rem; }
+.amounts input[type="number"] { width: 4.2rem; }
+.effects-editor { display: grid; gap: 0.5rem; }
+.effects { margin: 0; padding: 0; list-style: none; display: grid; gap: 0.5rem; }
+.effect { padding: 0.5rem 0.6rem; border: 1px solid var(--line); border-radius: 0.45rem; background: var(--panel); display: grid; gap: 0.4rem; }
+.effect-head { display: flex; align-items: center; gap: 0.35rem; }
+.effect-head strong { flex: 1; }
+.effect-param { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.effect-param > .label { min-width: 6rem; font-size: 0.9em; }
+.effect-text { padding: 0.3rem 0.5rem; border-left: 3px solid var(--line); background: #fff; }
+.options-editor { display: grid; gap: 0.3rem; }
+.options-editor .option { display: flex; align-items: flex-start; gap: 0.4rem; flex-wrap: wrap; }
+.choices { display: flex; flex-wrap: wrap; gap: 0.3rem 0.8rem; }
+.effects-cell { display: grid; gap: 0.2rem; min-width: 12rem; font-size: 0.9em; }
+.effect-types { display: grid; gap: 0.75rem; }
+.effect-type { padding: 0.75rem; background: var(--panel); border: 1px solid var(--line); border-radius: 0.5rem; display: grid; gap: 0.45rem; }
+.effect-type h4 { margin: 0.3rem 0 0; }
+.effect-type .params { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.35rem; }
+.effect-type textarea { width: 100%; }
+.value-icon { display: inline-flex; min-width: 1.4em; justify-content: center; }

@@ -417,7 +417,7 @@ function cardProblems(
 ): { field: string; message: string }[] {
   const out: { field: string; message: string }[] = [];
   const push = (field: string, message: string) => out.push({ field, message: back ? `${message} (back template ${template.id})` : message });
-  const check = checkCard(template.layers, card, { varsBy: template.def.varsBy, ignoreUnknown: back });
+  const check = checkCard(template.layers, card, { varsBy: template.def.varsBy, ignoreUnknown: back, structured: template.def.structured });
   for (const f of check.missingFields) push(f, 'missing required field');
   for (const f of check.unknownFields) push(f, `unknown field (template ${template.id} does not use it)`);
   for (const f of check.invalidFields) push(f.field, f.message);

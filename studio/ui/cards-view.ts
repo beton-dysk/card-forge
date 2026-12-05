@@ -8,8 +8,8 @@
  * - a form generated from the type's fields; every keystroke updates the live <cf-card>
  *   preview in the style shown (a longer name widens its plate), and the card saves itself
  *   shortly after (card data is shared by every style),
- * - „Tabela”: rows = cards, columns = fields, inline editing, pasting many rows from a
- *   spreadsheet,
+ * - „Tabela”: rows = cards, columns = fields, inline editing (amounts as „wood:2, ore:1”;
+ *   effect lists read-only, edited in the form), pasting many rows from a spreadsheet,
  * - the assistant panel works on this type's cards („dodaj 3 karty wyposażenia”).
  *
  * Cards go through the games API (studio/server/games.ts), which checks values against the
@@ -24,11 +24,12 @@ import { refreshAssistantContext } from './assistant-panel.ts';
 import { cardIds, moveCard, parseDeck } from './deck-doc.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
 import { cardData, cardElement, cardPlaceholder, loadTypeAssets } from './game-render.ts';
-import { gameSets, kindLabel, moveActions, parsePastedRows, setLabel } from './game-model.ts';
+import { amountsToText, gameSets, kindLabel, moveActions, parsePastedRows, setLabel, textToAmounts } from './game-model.ts';
 import { missingDesign, shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
 import { breadcrumbs, elementHead } from './nav.ts';
 import { elementHash, gameHash } from './routes.ts';
+import { effectsPreview } from './structured-form.ts';
 import { buildTypeForm, errorsByField } from './type-form.ts';
 import type { ViewContext } from './view.ts';
 import type { CfCardElement } from '../../src/element.ts';
@@ -313,6 +314,7 @@ async function editor(
     }
     const form = buildTypeForm({
       type,
+      game,
       choices,
       values: local,
       template,
@@ -414,6 +416,24 @@ async function editor(
           sel.value = v === undefined ? '' : String(v);
           sel.addEventListener('change', () => void cellSave(c, { values: { [f.id]: sel.value || null } }));
           control = sel;
+        } else if (f.kind === 'effects') {
+          const edit = h('button', { type: 'button', class: 'link small', textContent: 'Edytuj w formularzu', title: 'Listę efektów edytuje formularz karty' });
+          edit.addEventListener('click', () => {
+            layout = 'form';
+            void select(i);
+          });
+          control = h('div', { class: 'effects-cell' }, effectsPreview(game, v, template?.icons), edit);
+        } else if (f.kind === 'amounts') {
+          const input = h('input', { type: 'text', value: amountsToText(v), placeholder: 'np. drewno:2, ruda:1', spellcheck: false, ariaLabel: label });
+          input.addEventListener('change', () => {
+            const r = textToAmounts(input.value);
+            if (!r.value) {
+              ctx.status(`${label}: ${r.problems.join('; ')}`, 'error');
+              return;
+            }
+            void cellSave(c, { values: { [f.id]: Object.keys(r.value).length ? r.value : null } });
+          });
+          control = input;
         } else {
           const text = Array.isArray(v) ? v.join(', ') : v === undefined ? '' : String(v);
           const input = f.kind === 'richtext' ? h('textarea', { rows: 2, value: text, ariaLabel: label }) : h('input', { type: f.kind === 'number' ? 'number' : 'text', value: text, ariaLabel: label });

@@ -188,7 +188,7 @@ function editor(id: string, file: string, doc: DeckDocument, deck: LoadedDeck, t
     preview.card = card;
     const errors = new Map<string, string[]>();
     const add = (field: string, message: string) => errors.set(field, [...(errors.get(field) ?? []), message]);
-    const check = checkCard(template.layers, card, { varsBy: template.def.varsBy });
+    const check = checkCard(template.layers, card, { varsBy: template.def.varsBy, structured: template.def.structured });
     for (const f of check.missingFields) add(f, 'Wymagane pole jest puste.');
     for (const f of check.invalidFields) add(f.field, f.message);
     for (const name of check.iconsUsed) if (!template.icons.has(name)) add('', `Nieznana ikona „${name}”.`);

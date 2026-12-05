@@ -53,10 +53,10 @@ cards:
   });
 
   it('rejects duplicate card ids and bad field values', async () => {
-    const err = await loadDeck(lib('template: t\ncards:\n  - { id: a, text: { x: 1 } }\n  - { id: a, text: y }\n'), 'd').catch((e: unknown) => e);
+    const err = await loadDeck(lib('template: t\ncards:\n  - { id: a, text: { x: [1] } }\n  - { id: a, text: y }\n'), 'd').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(CardForgeError);
     expect((err as CardForgeError).problems).toEqual([
-      { path: 'cards[0].text', message: 'field values must be text, numbers, booleans or lists' },
+      { path: 'cards[0].text', message: 'field values must be text, numbers, booleans, lists or amounts (name: number)' },
       { path: 'cards[1].id', message: 'duplicate card id "a" (also cards[0])' },
     ]);
   });

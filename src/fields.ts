@@ -2,6 +2,8 @@
 import type { Box, CardData, Layer, RowLayer } from './schema.ts';
 import { RESERVED_CARD_KEYS, SRC_PLACEHOLDER_RE, srcPlaceholders } from './schema.ts';
 import { markupIcons } from './markup.ts';
+import { flattenCard } from './structured.ts';
+import type { StructuredField } from './schema.ts';
 
 /**
  * How a layer uses a field. `path`: a `{field}` placeholder in an image `src`; `preset`: a
@@ -102,10 +104,11 @@ export function presetVars(varsBy: VarsBy, card: CardData): { vars: Record<strin
   return { vars, warnings };
 }
 
-/** Missing means: absent, null, empty string, false or an empty list. 0 counts as present. */
+/** Missing means: absent, null, empty string, false, an empty list or an empty map. 0 counts as present. */
 export function isPresent(value: unknown): boolean {
   if (value === undefined || value === null || value === false || value === '') return false;
   if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
   return true;
 }
 
@@ -171,9 +174,12 @@ export interface CheckCardOptions {
   varsBy?: VarsBy;
   /** Do not report fields the template does not use (a back template sees the whole card). */
   ignoreUnknown?: boolean;
+  /** The template's `structured` block: amount maps and effect lists are checked as they render. */
+  structured?: Readonly<Record<string, StructuredField>>;
 }
 
-export function checkCard(layers: readonly Layer[], card: CardData, opts: CheckCardOptions = {}): CardCheck {
+export function checkCard(layers: readonly Layer[], given: CardData, opts: CheckCardOptions = {}): CardCheck {
+  const card = flattenCard(layers, opts.structured ?? {}, given).card;
   const fields = templateFields(layers, opts.varsBy);
   const missingFields: string[] = [];
   const unknownFields: string[] = [];
@@ -229,7 +235,7 @@ export function checkCard(layers: readonly Layer[], card: CardData, opts: CheckC
     }
   }
 
-  for (const key of opts.ignoreUnknown ? [] : Object.keys(card)) {
+  for (const key of opts.ignoreUnknown ? [] : Object.keys(given)) {
     if ((RESERVED_CARD_KEYS as readonly string[]).includes(key)) continue;
     if (!fields.has(key)) unknownFields.push(key);
   }

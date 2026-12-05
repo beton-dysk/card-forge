@@ -7,11 +7,24 @@
  * `rawGame`), not the validated GameDef, so a save does not write every default
  * (`required: false`, `colorBy: {}`) back into the file.
  */
-import { BASE_SET, DEFAULT_STYLE, DRAFT_SET, expansionSet, migrateGameRaw, setExpansion, type GameFieldKind, type GameSet } from '../../src/schema.ts';
+import {
+  BASE_SET,
+  DEFAULT_STYLE,
+  DRAFT_SET,
+  EFFECT_PARAM_KINDS,
+  expansionSet,
+  migrateGameRaw,
+  setExpansion,
+  VARIABLE_FIELD_KINDS,
+  VARIABLE_PARAM_KINDS,
+  type EffectParamKind,
+  type GameFieldKind,
+  type GameSet,
+} from '../../src/schema.ts';
 import type { DesignSlot } from '../server/game-compile.ts';
 
-/** A value of a game variable as written: a colour shorthand or an object. */
-export type RawValue = string | { label?: string; color?: string; [cssVar: string]: unknown };
+/** A value of a game variable (a „słownik” value) as written: a colour shorthand or an object (label, color, icon, other attributes). */
+export type RawValue = string | { label?: string; color?: string; icon?: string; [attribute: string]: unknown };
 
 export interface RawVariable {
   label?: string;
@@ -51,6 +64,22 @@ export interface RawStyle {
   label?: string;
 }
 
+/** A parameter of an effect type as written (game.yaml `effects.<type>.params`). */
+export interface RawEffectParam {
+  id: string;
+  label: string;
+  kind: EffectParamKind;
+  variable?: string;
+  default?: unknown;
+}
+
+/** An effect type as written (game.yaml `effects.<type>`). */
+export interface RawEffect {
+  label: string;
+  params?: RawEffectParam[];
+  text?: string;
+}
+
 export interface RawGame {
   name: string;
   description?: string;
@@ -60,6 +89,8 @@ export interface RawGame {
   /** Expansions: id -> label. */
   expansions?: Record<string, { label?: string }>;
   variables?: Record<string, RawVariable>;
+  /** Effect types of `effects` fields: id -> label, params, text. */
+  effects?: Record<string, RawEffect>;
   types?: RawType[];
   [key: string]: unknown;
 }
@@ -72,13 +103,15 @@ export const KIND_OPTIONS: { kind: GameFieldKind; label: string }[] = [
   { kind: 'value', label: 'koszt / wartość' },
   { kind: 'icons', label: 'ikony' },
   { kind: 'art', label: 'ilustracja' },
-  { kind: 'choice', label: 'wybór ze zmiennej' },
+  { kind: 'choice', label: 'wybór ze słownika' },
+  { kind: 'amounts', label: 'koszt / ilości' },
+  { kind: 'effects', label: 'lista efektów' },
 ];
 
 export const kindLabel = (kind: GameFieldKind): string => KIND_OPTIONS.find((k) => k.kind === kind)?.label ?? kind;
 
 /** Field kinds that can make their element grow with the content. */
-export const GROWING_KINDS: readonly GameFieldKind[] = ['text', 'richtext', 'number', 'value', 'choice'];
+export const GROWING_KINDS: readonly GameFieldKind[] = ['text', 'richtext', 'number', 'value', 'choice', 'amounts', 'effects'];
 
 export const GROW_OPTIONS: { grow: RawField['grow'] | undefined; label: string }[] = [
   { grow: undefined, label: 'jak w wyglądzie' },
@@ -147,7 +180,7 @@ export function newSlotField(slot: DesignSlot, type: Pick<RawType, 'fields'>): R
 /** Cleans a field after its kind changed: drops keys the kind does not allow. */
 export function normalizeField(field: RawField, variables: Record<string, RawVariable>): RawField {
   const f = { ...field };
-  if (f.kind === 'choice') f.variable ??= Object.keys(variables)[0];
+  if (VARIABLE_FIELD_KINDS.includes(f.kind)) f.variable ??= Object.keys(variables)[0];
   else delete f.variable;
   if (f.kind !== 'number') delete f.range;
   if (!GROWING_KINDS.includes(f.kind)) {
@@ -407,7 +440,11 @@ export function parsePastedRows(text: string, fields: readonly PasteField[], cho
         const hit = options.find((o) => o.key === cell || fold(o.label) === fold(cell) || o.key === fold(cell));
         row[col] = hit ? hit.key : cell;
       } else if (field.kind === 'icons') row[col] = cell.split(/[,\s]+/).filter(Boolean);
-      else row[col] = cell;
+      else if (field.kind === 'amounts') {
+        const r = textToAmounts(cell);
+        r.problems.forEach((p) => problems.push(`Wiersz ${n + 1}, ${field.label}: ${p}`));
+        if (r.value) row[col] = r.value;
+      } else row[col] = cell;
     });
     if (cells.length > columns.length) problems.push(`Wiersz ${n + 1}: więcej komórek niż kolumn (${columns.length}); nadmiar pominięty.`);
     rows.push(row);
@@ -502,3 +539,139 @@ export function setTypeSet(type: RawType, set: string): void {
   if (set === BASE_SET) delete type.set;
   else placeKey(type as unknown as Record<string, unknown>, 'set', set, ['kind', 'name', 'id']);
 }
+
+/* ------------------------------------------------------------------ amounts and effects */
+
+/** Amounts as one line for the table: `{wood: 2, ore: 1}` -> „wood:2, ore:1”. */
+export function amountsToText(value: unknown): string {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return '';
+  return Object.entries(value as Record<string, unknown>)
+    .filter(([, n]) => typeof n === 'number' && n > 0)
+    .map(([key, n]) => `${key}:${String(n)}`)
+    .join(', ');
+}
+
+/**
+ * Amounts from one line: „wood:2, ore:1” (also `wood 2`, `wood=2`; a key alone counts 1).
+ * Repeated keys add up. Problems in Polish; the server checks the keys against the dictionary.
+ */
+export function textToAmounts(text: string): { value?: Record<string, number>; problems: string[] } {
+  const out: Record<string, number> = {};
+  const problems: string[] = [];
+  for (const part of text.split(/[,;]/).map((s) => s.trim()).filter(Boolean)) {
+    const m = /^([a-z][a-z0-9_-]*)\s*(?:[:=\s]\s*(\d+))?$/.exec(part);
+    if (!m) {
+      problems.push(`„${part}”: zapisz ilość jako wartość:liczba (np. drewno:2)`);
+      continue;
+    }
+    const n = m[2] === undefined ? 1 : Number(m[2]);
+    if (n > 0) out[m[1]!] = (out[m[1]!] ?? 0) + n;
+  }
+  return problems.length ? { problems } : { value: out, problems };
+}
+
+/** Effect parameter kinds as the user sees them (in the order the game page offers them). */
+export const PARAM_KIND_OPTIONS: { kind: EffectParamKind; label: string }[] = [
+  { kind: 'number', label: 'liczba' },
+  { kind: 'text', label: 'tekst' },
+  { kind: 'flag', label: 'przełącznik' },
+  { kind: 'choice', label: 'wybór ze słownika' },
+  { kind: 'choices', label: 'kilka wyborów ze słownika' },
+  { kind: 'amounts', label: 'ilości (koszt)' },
+  { kind: 'options', label: 'warianty ilości (jedno z …)' },
+];
+export const paramKindLabel = (kind: EffectParamKind): string => PARAM_KIND_OPTIONS.find((k) => k.kind === kind)?.label ?? kind;
+
+/** Whether a parameter kind names a dictionary (`variable`). */
+export const paramNeedsVariable = (kind: EffectParamKind): boolean => VARIABLE_PARAM_KINDS.includes(kind);
+
+export const isParamKind = (kind: string): kind is EffectParamKind => (EFFECT_PARAM_KINDS as readonly string[]).includes(kind);
+
+/** Adds an effect type named `label` (with an empty text); returns its id. */
+export function addEffectType(raw: RawGame, label: string): string {
+  const name = label.trim();
+  if (!name) throw new Error('Podaj nazwę efektu.');
+  const effects = { ...(raw.effects ?? {}) };
+  const id = uniqueId(asciiId(name, 'efekt', 40), Object.keys(effects));
+  effects[id] = { label: name, params: [], text: name };
+  placeKey(raw as Record<string, unknown>, 'effects', effects, ['variables', 'expansions', 'styles', 'private', 'description', 'name']);
+  return id;
+}
+
+/** A new parameter of an effect type (id from the label, unique in the effect). */
+export function newEffectParam(effect: RawEffect, label: string, kind: EffectParamKind, variables: Record<string, RawVariable>): RawEffectParam {
+  let base = asciiId(label, 'param', 30);
+  if (base === 'type') base = 'type-param';
+  const param: RawEffectParam = { id: uniqueId(base, (effect.params ?? []).map((p) => p.id)), label: label.trim() || base, kind };
+  if (paramNeedsVariable(kind)) param.variable = Object.keys(variables)[0];
+  return param;
+}
+
+/** Cleans a parameter after its kind changed: a dictionary only for the kinds that use one; the default is dropped. */
+export function normalizeParam(param: RawEffectParam, variables: Record<string, RawVariable>, kindChanged = false): RawEffectParam {
+  const p = { ...param };
+  if (paramNeedsVariable(p.kind)) p.variable ??= Object.keys(variables)[0];
+  else delete p.variable;
+  if (kindChanged || p.default === '' || p.default === null) delete p.default;
+  return p;
+}
+
+/** A fresh effect of a type for a card: `{type}` plus the parameters' defaults. */
+export function newEffect(type: string, effect: { params: readonly { id: string; default?: unknown }[] } | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = { type };
+  for (const p of effect?.params ?? []) if (p.default !== undefined && p.default !== null) out[p.id] = structuredClone(p.default);
+  return out;
+}
+
+/**
+ * An effect list as a card stores it: `type` first, blank parameters (empty text, empty lists,
+ * empty amount maps, false flags) left out, zero amounts dropped.
+ */
+export function cleanEffects(list: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  const isMap = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const amounts = (v: Record<string, unknown>) => Object.fromEntries(Object.entries(v).filter(([, n]) => typeof n === 'number' && n > 0));
+  return list.map((item) => {
+    const out: Record<string, unknown> = { type: item.type };
+    for (const [key, raw] of Object.entries(item)) {
+      if (key === 'type') continue;
+      let v = raw;
+      if (isMap(v)) v = amounts(v);
+      if (Array.isArray(v)) v = v.map((x) => (isMap(x) ? amounts(x) : x)).filter((x) => !(isMap(x) && !Object.keys(x).length));
+      if (v === undefined || v === null || v === '' || v === false || (Array.isArray(v) && !v.length) || (isMap(v) && !Object.keys(v).length)) continue;
+      out[key] = v;
+    }
+    return out;
+  });
+}
+
+/** Moves item `from` of a list to `to` (in place; out-of-range moves do nothing). */
+export function moveItem<T>(list: T[], from: number, to: number): void {
+  if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return;
+  const [item] = list.splice(from, 1);
+  list.splice(to, 0, item!);
+}
+
+/** Attributes of a dictionary value besides label, color and icon (CSS vars of the design or plain data). */
+export function valueAttributes(v: RawValue | undefined): [string, string][] {
+  if (typeof v !== 'object' || v === null) return [];
+  return Object.entries(v)
+    .filter(([k, x]) => k !== 'label' && k !== 'color' && k !== 'icon' && x !== undefined)
+    .map(([k, x]) => [k, String(x)]);
+}
+
+/** „kind: raw, tekst: #fff” -> {kind: 'raw', tekst: '#fff'}; problems for parts that are not `name: value`. */
+export function attributesFromText(text: string): { value: Record<string, string>; problems: string[] } {
+  const value: Record<string, string> = {};
+  const problems: string[] = [];
+  for (const part of text.split(/[,;\n]/).map((s) => s.trim()).filter(Boolean)) {
+    const m = /^([A-Za-z][A-Za-z0-9_-]*)\s*[:=]\s*(.+)$/.exec(part);
+    if (!m || ['label', 'color', 'icon'].includes(m[1]!)) problems.push(`„${part}”: zapisz atrybut jako nazwa: wartość (np. kind: raw)`);
+    else value[m[1]!] = m[2]!.trim();
+  }
+  return { value, problems };
+}
+
+export const attributesToText = (v: RawValue | undefined): string =>
+  valueAttributes(v)
+    .map(([k, x]) => `${k}: ${x}`)
+    .join(', ');

@@ -221,7 +221,7 @@ export async function collectDeck(
   const linked = new Set<string>();
   for (const [tid, t] of templates) {
     for (const v of variants) {
-      for (const card of v.cards) checkCard(t.layers, card, { varsBy: t.def.varsBy }).iconsUsed.forEach((n) => iconsUsed.add(n));
+      for (const card of v.cards) checkCard(t.layers, card, { varsBy: t.def.varsBy, structured: t.def.structured }).iconsUsed.forEach((n) => iconsUsed.add(n));
     }
     const file = `templates/${tid}/template.yaml`;
     if (lib.origin(file) === 'public' || !studio.has(file)) continue;

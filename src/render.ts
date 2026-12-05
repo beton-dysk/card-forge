@@ -6,6 +6,7 @@ import { growAnchors, growBox, layoutBoxes, sameBox } from './grow.ts';
 import { ensureFonts } from './fonts.ts';
 import type { Icon, LoadedTemplate, ResolvedLayer } from './loader.ts';
 import { parseFlow, type FlowItem, type Piece } from './markup.ts';
+import { flattenCard } from './structured.ts';
 import { srcPlaceholders, type Box, type CardData, type ImageLayer, type RowLayer, type Zone } from './schema.ts';
 import { preserveAspectRatioFor, prefixSvgIds, setSvgRootAttributes } from './svg.ts';
 import { mm, modeGeometry, round, type RenderMode } from './units.ts';
@@ -397,8 +398,11 @@ function debugLayoutBox(root: HTMLElement, layer: ResolvedLayer, box: Box, grown
  * Renders a card. The element can be inserted anywhere and scales with its width;
  * `ready` resolves after fonts, images and text fitting with a render report.
  */
-export function renderCard(template: LoadedTemplate, card: CardData, opts: RenderOptions = {}): RenderedCard {
+export function renderCard(template: LoadedTemplate, given: CardData, opts: RenderOptions = {}): RenderedCard {
   const doc = document;
+  // Amount maps and effect lists become row items or markup first (template `structured`).
+  const flat = flattenCard(template.layers, template.def.structured, given);
+  const card = flat.card;
   const mode = opts.mode ?? 'trim';
   const lang = opts.lang ?? 'pl';
   injectStyle('cf-base', BASE_CSS, doc);
@@ -413,7 +417,7 @@ export function renderCard(template: LoadedTemplate, card: CardData, opts: Rende
     missingFields: check.missingFields,
     unknownFields: check.unknownFields,
     missingIcons: [],
-    warnings: [...template.warnings, ...check.invalidFields.map((f) => `field ${f.field}: ${f.message}`), ...presets.warnings],
+    warnings: [...template.warnings, ...flat.warnings, ...check.invalidFields.map((f) => `field ${f.field}: ${f.message}`), ...presets.warnings],
   };
   // Precedence: template vars (template CSS) < varsBy presets < card vars (inline on the root).
   const vars: Record<string, string> = { ...presets.vars, ...(opts.back ? {} : (card.vars ?? {})) };

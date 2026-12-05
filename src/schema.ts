@@ -266,6 +266,48 @@ export const ReferenceSchema = z.union([
 const varValue = z.union([z.string(), z.number()]).transform(String);
 const varName = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/, 'must be a CSS custom property name without --');
 
+/*
+ * Structured card values (src/structured.ts): a template's `structured` block says how a card
+ * field that holds a map or a list of effects becomes something its layer can show.
+ *
+ *   amounts  {coin: 1, wood: 2}             -> row items `coin`, `wood|2` (row layers) or
+ *                                              markup `:coin: :wood|2:` (other layers)
+ *   effects  [{type: produce, options: …}]  -> rich text, one paragraph per effect, from the
+ *                                              effect type's `text` with `{param}` placeholders
+ *
+ * `icons` maps a value key to its icon name (a key without one is its own icon name).
+ */
+
+/** Kinds of an effect parameter (game.yaml `effects`, and the compiled `structured` block). */
+export const EFFECT_PARAM_KINDS = ['number', 'text', 'flag', 'choice', 'choices', 'amounts', 'options'] as const;
+export type EffectParamKind = (typeof EFFECT_PARAM_KINDS)[number];
+
+const structuredIcons = z.record(z.string(), iconName).default({});
+
+export const StructuredParamSchema = z.strictObject({
+  kind: z.enum(EFFECT_PARAM_KINDS),
+  label: z.string().optional(),
+  /** Used when an effect leaves the parameter out. */
+  default: z.unknown().optional(),
+  icons: structuredIcons,
+});
+
+export const StructuredEffectSchema = z.strictObject({
+  label: z.string().optional(),
+  /** Rich text with `{param}` placeholders. */
+  text: z.string(),
+  params: z.record(z.string(), StructuredParamSchema).default({}),
+});
+
+export const StructuredFieldSchema = z.discriminatedUnion(
+  'kind',
+  [
+    z.strictObject({ kind: z.literal('amounts'), icons: structuredIcons }),
+    z.strictObject({ kind: z.literal('effects'), types: z.record(z.string(), StructuredEffectSchema).default({}) }),
+  ],
+  { error: () => 'unknown structured kind; expected amounts or effects' },
+);
+
 export const TemplateSchema = z
   .strictObject({
     name: z.string().optional(),
@@ -281,6 +323,8 @@ export const TemplateSchema = z
     vars: z.record(varName, varValue).default({}),
     /** Var presets chosen by a card field value: field -> value -> vars. */
     varsBy: z.record(fieldName, z.record(z.string(), z.record(varName, varValue))).default({}),
+    /** Card fields with structured values (amount maps, effect lists): how they render. */
+    structured: z.record(fieldName, StructuredFieldSchema).default({}),
     layers: z.array(LayerSchema).min(1, 'a template needs at least one layer'),
     reference: ReferenceSchema.optional(),
   })
@@ -390,7 +434,13 @@ export const RowItemSchema = z.union([
   z.strictObject({ icon: iconName.optional(), value: z.union([z.string(), z.number()]).optional() }),
 ]);
 
-export const FieldValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(RowItemSchema)]);
+/** Amounts: value key -> count, e.g. `{coin: 1, wood: 2}` (see `structured`). */
+export const AmountsValueSchema = z.record(z.string(), z.number());
+
+/** One effect of an effect list: its type and parameters (see `structured`). */
+export const EffectItemSchema = z.looseObject({ type: z.string().min(1) });
+
+export const FieldValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(RowItemSchema), AmountsValueSchema, z.array(EffectItemSchema)]);
 
 export const CardSchema = z.looseObject({
   id: z.string().regex(ID_RE, 'must start with a letter (letters, digits, _ or -)'),
@@ -455,7 +505,7 @@ export const DeckSchema = z
       for (const [key, value] of Object.entries(c)) {
         if ((RESERVED_CARD_KEYS as readonly string[]).includes(key)) continue;
         const r = FieldValueSchema.safeParse(value);
-        if (!r.success) ctx.addIssue({ code: 'custom', path: ['cards', i, key], message: 'field values must be text, numbers, booleans or lists' });
+        if (!r.success) ctx.addIssue({ code: 'custom', path: ['cards', i, key], message: 'field values must be text, numbers, booleans, lists or amounts (name: number)' });
       }
     });
   });
@@ -464,6 +514,9 @@ export type CardDef = z.output<typeof CardSchema>;
 export type DeckDef = z.output<typeof DeckSchema>;
 export type FieldValue = z.output<typeof FieldValueSchema>;
 export type RowItem = z.output<typeof RowItemSchema>;
+export type StructuredField = z.output<typeof StructuredFieldSchema>;
+export type StructuredEffect = z.output<typeof StructuredEffectSchema>;
+export type StructuredParam = z.output<typeof StructuredParamSchema>;
 
 /** A card's field values plus its id and per-card CSS var overrides. */
 export interface CardData {
@@ -537,9 +590,13 @@ const gameFieldId = z
 const gameLabel = z.string({ error: 'musi być tekstem' }).trim().min(1, 'nie może być puste').max(80, 'najwyżej 80 znaków');
 const layerRef = z.string().regex(ID_RE, 'identyfikator warstwy wyglądu');
 
+const gameIconName = z.string({ error: 'musi być tekstem' }).regex(ICON_RE, 'nazwa ikony: małe litery bez polskich znaków, cyfry, _ lub -, na początku litera');
+
 /**
- * One value of a game variable: a label, an optional colour and any other CSS vars it sets
- * (e.g. `tekst: "#fff"`). A plain colour string is a shorthand: `czerwony: "#c62828"`.
+ * One value of a game variable (a „słownik” in the studio): a label, an optional colour, an
+ * optional icon (amounts and effects show it) and any other attributes: CSS vars of the design
+ * (e.g. `tekst: "#fff"`) or plain data (e.g. `kind: raw`). A plain colour string is a
+ * shorthand: `czerwony: "#c62828"`.
  */
 export const GameValueSchema = z.preprocess(
   (v) => (typeof v === 'string' ? { color: v } : v),
@@ -547,6 +604,7 @@ export const GameValueSchema = z.preprocess(
     .object({
       label: gameLabel.optional(),
       color: z.string({ error: 'musi być tekstem' }).regex(HEX_RE, 'kolor zapisz jako #rrggbb').optional(),
+      icon: gameIconName.optional(),
     })
     .catchall(z.union([z.string(), z.number()], { error: 'wartość zmiennej CSS musi być tekstem albo liczbą' }).transform(String)),
 );
@@ -558,12 +616,18 @@ export const GameVariableSchema = z.strictObject({
     .refine((v) => Object.keys(v).length > 0, 'zmienna potrzebuje co najmniej jednej wartości'),
 });
 
-/** What a field holds; `choice` picks one value of a game variable (`variable`). */
-export const GAME_FIELD_KINDS = ['text', 'richtext', 'number', 'value', 'icons', 'art', 'choice'] as const;
+/**
+ * What a field holds; `choice` picks one value of a game variable (`variable`), `amounts` holds
+ * counts of its values (`{coin: 1, wood: 2}`), `effects` a list of the game's effects.
+ */
+export const GAME_FIELD_KINDS = ['text', 'richtext', 'number', 'value', 'icons', 'art', 'choice', 'amounts', 'effects'] as const;
 export type GameFieldKind = (typeof GAME_FIELD_KINDS)[number];
 
+/** Field kinds that name a game variable (`variable`). */
+export const VARIABLE_FIELD_KINDS: readonly GameFieldKind[] = ['choice', 'amounts'];
+
 /** Field kinds whose content can grow its element. */
-export const GROWABLE_KINDS: readonly GameFieldKind[] = ['text', 'richtext', 'number', 'value', 'choice'];
+export const GROWABLE_KINDS: readonly GameFieldKind[] = ['text', 'richtext', 'number', 'value', 'choice', 'amounts', 'effects'];
 
 export const GameFieldSchema = z
   .strictObject({
@@ -592,7 +656,8 @@ export const GameFieldSchema = z
   })
   .superRefine((f, ctx) => {
     if (f.kind === 'choice' && f.variable === undefined) ctx.addIssue({ code: 'custom', path: ['variable'], message: 'pole wyboru (choice) potrzebuje zmiennej gry (variable)' });
-    if (f.kind !== 'choice' && f.variable !== undefined) ctx.addIssue({ code: 'custom', path: ['variable'], message: 'zmienną ma tylko pole wyboru (choice)' });
+    if (f.kind === 'amounts' && f.variable === undefined) ctx.addIssue({ code: 'custom', path: ['variable'], message: 'pole kosztu / ilości (amounts) potrzebuje słownika gry (variable)' });
+    if (!VARIABLE_FIELD_KINDS.includes(f.kind) && f.variable !== undefined) ctx.addIssue({ code: 'custom', path: ['variable'], message: 'zmienną (słownik) ma tylko pole wyboru (choice) i kosztu / ilości (amounts)' });
     if (f.range !== undefined && f.kind !== 'number') ctx.addIssue({ code: 'custom', path: ['range'], message: 'zakres (range) ma tylko pole liczbowe (number)' });
     if (f.range !== undefined && f.range[0] > f.range[1]) ctx.addIssue({ code: 'custom', path: ['range'], message: 'początek zakresu jest większy niż koniec' });
     if (f.grow !== undefined && f.grow !== 'none' && !GROWABLE_KINDS.includes(f.kind)) {
@@ -700,6 +765,61 @@ export const GameTypeSchema = z
     }
   });
 
+/** Effect parameter kinds that name a game variable (`variable`). */
+export const VARIABLE_PARAM_KINDS: readonly EffectParamKind[] = ['choice', 'choices', 'amounts', 'options'];
+
+/** `{param}` placeholders of an effect text. */
+export const EFFECT_PLACEHOLDER_RE = /\{([A-Za-z_][A-Za-z0-9_-]*)\}/g;
+
+const EFFECT_PARAM_LABELS: Record<EffectParamKind, string> = {
+  number: 'liczba',
+  text: 'tekst',
+  flag: 'przełącznik',
+  choice: 'wybór',
+  choices: 'kilka wyborów',
+  amounts: 'ilości',
+  options: 'warianty ilości',
+};
+export const effectParamKindLabel = (kind: EffectParamKind): string => EFFECT_PARAM_LABELS[kind];
+
+/**
+ * A parameter of an effect type: a number, text, flag, one value (`choice`) or several values
+ * (`choices`) of a game variable, amounts of its values (`amounts`), or alternatives of amounts
+ * (`options`, shown joined with „ / ”).
+ */
+export const GameEffectParamSchema = z
+  .strictObject({
+    id: gameFieldId.refine((s) => s !== 'type', { message: '„type” jest zarezerwowane (rodzaj efektu)' }),
+    label: gameLabel,
+    kind: z.enum(EFFECT_PARAM_KINDS, { error: `rodzaj parametru: jeden z ${EFFECT_PARAM_KINDS.join(', ')}` }),
+    variable: z.string().regex(GAME_ID_RE, 'identyfikator słownika: małe litery, cyfry, _ lub -').optional(),
+    /** Used when an effect leaves the parameter out. */
+    default: z.unknown().optional(),
+  })
+  .superRefine((p, ctx) => {
+    if (VARIABLE_PARAM_KINDS.includes(p.kind) && p.variable === undefined) ctx.addIssue({ code: 'custom', path: ['variable'], message: `parametr „${p.kind}” potrzebuje słownika gry (variable)` });
+    if (!VARIABLE_PARAM_KINDS.includes(p.kind) && p.variable !== undefined) ctx.addIssue({ code: 'custom', path: ['variable'], message: 'słownik (variable) mają tylko parametry choice, choices, amounts i options' });
+  });
+
+/** An effect type of a game: its parameters and its text (Polish, `{param}` placeholders, `:icon:` markup). */
+export const GameEffectSchema = z
+  .strictObject({
+    label: gameLabel,
+    params: z.array(GameEffectParamSchema).default([]),
+    /** Rich text with `{param}` placeholders (default: the label and every parameter). */
+    text: z.string({ error: 'musi być tekstem' }).max(500, 'najwyżej 500 znaków').optional(),
+  })
+  .superRefine((e, ctx) => {
+    const ids = new Map<string, number>();
+    e.params.forEach((p, i) => {
+      if (ids.has(p.id)) ctx.addIssue({ code: 'custom', path: ['params', i, 'id'], message: `parametr „${p.id}” występuje dwa razy (także params[${ids.get(p.id)}])` });
+      ids.set(p.id, i);
+    });
+    for (const m of (e.text ?? '').matchAll(EFFECT_PLACEHOLDER_RE)) {
+      if (!ids.has(m[1]!)) ctx.addIssue({ code: 'custom', path: ['text'], message: `tekst używa „{${m[1]}}”, a efekt nie ma takiego parametru (parametry: ${[...ids.keys()].join(', ') || 'brak'})` });
+    }
+  });
+
 export const GameSchema = z
   .strictObject({
     name: gameLabel,
@@ -711,6 +831,8 @@ export const GameSchema = z
     /** Expansions of the game: id -> label. Types and cards join one with `set: expansion:<id>`. */
     expansions: z.record(z.string().max(40, 'najwyżej 40 znaków').regex(GAME_ID_RE, 'identyfikator dodatku: małe litery bez polskich znaków, cyfry, _ lub -, na początku litera'), GameExpansionSchema).default({}),
     variables: z.record(z.string().regex(GAME_ID_RE, 'identyfikator zmiennej: małe litery bez polskich znaków, cyfry, _ lub -'), GameVariableSchema).default({}),
+    /** Effect types the `effects` fields of cards use: id -> label, params, text. */
+    effects: z.record(z.string().max(40, 'najwyżej 40 znaków').regex(GAME_ID_RE, 'identyfikator efektu: małe litery bez polskich znaków, cyfry, _ lub -, na początku litera'), GameEffectSchema).default({}),
     types: z.array(GameTypeSchema).default([]),
   })
   .superRefine((g, ctx) => {
@@ -739,11 +861,23 @@ export const GameSchema = z
     for (const [id, v] of Object.entries(g.variables)) {
       for (const [key, value] of Object.entries(v.values)) {
         for (const name of Object.keys(value)) {
-          if (name !== 'label' && name !== 'color' && !CSS_VAR_RE.test(name)) {
-            ctx.addIssue({ code: 'custom', path: ['variables', id, 'values', key, name], message: 'nazwa zmiennej CSS: litery, cyfry, _ lub - (bez --)' });
+          if (name !== 'label' && name !== 'color' && name !== 'icon' && !CSS_VAR_RE.test(name)) {
+            ctx.addIssue({ code: 'custom', path: ['variables', id, 'values', key, name], message: 'nazwa atrybutu (zmiennej CSS): litery, cyfry, _ lub - (bez --)' });
           }
         }
       }
+    }
+    for (const [eid, effect] of Object.entries(g.effects)) {
+      effect.params.forEach((p, j) => {
+        const at = ['effects', eid, 'params', j];
+        if (p.variable !== undefined && !Object.hasOwn(g.variables, p.variable)) {
+          ctx.addIssue({ code: 'custom', path: [...at, 'variable'], message: `nie ma słownika „${p.variable}” (słowniki: ${Object.keys(g.variables).join(', ') || 'brak'})` });
+          return;
+        }
+        if (p.default === undefined || p.default === null) return;
+        const r = effectParamValue(g.variables, p, p.default);
+        for (const problem of r.problems) ctx.addIssue({ code: 'custom', path: [...at, 'default'], message: problem });
+      });
     }
   })
   .transform((g): GameDef => {
@@ -751,7 +885,7 @@ export const GameSchema = z
     const first = Object.keys(styles)[0]!;
     const types = g.types.map(({ design, ...t }): GameType => ({ ...t, designs: design !== undefined && t.designs[first] === undefined ? { [first]: design, ...t.designs } : t.designs }));
     const expansions = Object.fromEntries(Object.entries(g.expansions).map(([id, e]) => [id, { label: e.label ?? id }]));
-    return { name: g.name, ...(g.description !== undefined ? { description: g.description } : {}), private: g.private, styles, expansions, variables: g.variables, types };
+    return { name: g.name, ...(g.description !== undefined ? { description: g.description } : {}), private: g.private, styles, expansions, variables: g.variables, effects: g.effects, types };
   });
 
 export type GameInput = z.input<typeof GameSchema>;
@@ -760,6 +894,8 @@ export type GameType = Omit<z.output<typeof GameTypeSchema>, 'design'>;
 export type GameField = z.output<typeof GameFieldSchema>;
 export type GameVariable = z.output<typeof GameVariableSchema>;
 export type GameValue = z.output<typeof GameValueSchema>;
+export type GameEffect = z.output<typeof GameEffectSchema>;
+export type GameEffectParam = z.output<typeof GameEffectParamSchema>;
 export interface GameStyle {
   label: string;
 }
@@ -772,7 +908,125 @@ export interface GameDef {
   /** Expansion id -> label (the type and card set `expansion:<id>`). */
   expansions: Record<string, { label: string }>;
   variables: Record<string, GameVariable>;
+  /** Effect types (empty when the game has none). */
+  effects: Record<string, GameEffect>;
   types: GameType[];
+}
+
+/* ------------------------------------------------------------------ structured card values */
+
+const isPlainValue = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isBlank = (v: unknown) => v === undefined || v === null || v === '';
+
+/** A count written as a number or numeric text; NaN otherwise. */
+function countOf(v: unknown): number {
+  if (typeof v === 'number') return v;
+  if (typeof v === 'string' && /^\s*\d+\s*$/.test(v)) return Number(v);
+  return NaN;
+}
+
+/**
+ * Amounts of a card (`{coin: 1, wood: 2}`) checked against a variable: known value keys,
+ * whole counts; zero counts are left out (the map is sparse). Problems in Polish.
+ */
+export function amountsValue(variable: GameVariable | undefined, value: unknown): { value?: Record<string, number>; problems: string[] } {
+  if (!isPlainValue(value)) return { problems: ['podaj ilości jako pary wartość: liczba (np. drewno: 2)'] };
+  const keys = Object.keys(variable?.values ?? {});
+  const out: Record<string, number> = {};
+  const problems: string[] = [];
+  for (const [key, raw] of Object.entries(value)) {
+    if (variable && !keys.includes(key)) {
+      problems.push(`nieznana wartość „${key}” (słownik: ${keys.join(', ')})`);
+      continue;
+    }
+    if (isBlank(raw)) continue;
+    const n = countOf(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 999) problems.push(`„${key}”: ilość musi być liczbą całkowitą od 0 do 999`);
+    else if (n > 0) out[key] = n;
+  }
+  return problems.length ? { problems } : { value: out, problems };
+}
+
+/** One effect parameter value, normalised (numeric text becomes a number, …). Problems in Polish. */
+export function effectParamValue(variables: Record<string, GameVariable>, param: Pick<GameEffectParam, 'kind' | 'variable'>, value: unknown): { value?: unknown; problems: string[] } {
+  const variable = param.variable === undefined ? undefined : variables[param.variable];
+  const keys = Object.keys(variable?.values ?? {});
+  const oneOf = (v: unknown) => typeof v === 'string' && keys.includes(v);
+  switch (param.kind) {
+    case 'number': {
+      const n = typeof value === 'number' ? value : typeof value === 'string' && /^\s*-?\d+(?:[.,]\d+)?\s*$/.test(value) ? Number(value.replace(',', '.')) : NaN;
+      return Number.isFinite(n) ? { value: n, problems: [] } : { problems: ['musi być liczbą'] };
+    }
+    case 'text':
+      return typeof value === 'string' || typeof value === 'number' ? { value: String(value), problems: [] } : { problems: ['musi być tekstem'] };
+    case 'flag':
+      return typeof value === 'boolean' ? { value, problems: [] } : { problems: ['musi być true albo false'] };
+    case 'choice':
+      return oneOf(value) ? { value, problems: [] } : { problems: [`wybierz jedną z wartości: ${keys.join(', ')}`] };
+    case 'choices': {
+      const list = Array.isArray(value) ? value : [value];
+      return list.every(oneOf) ? { value: list, problems: [] } : { problems: [`wybierz wartości spośród: ${keys.join(', ')}`] };
+    }
+    case 'amounts':
+      return amountsValue(variable, value);
+    case 'options': {
+      if (!Array.isArray(value)) return { problems: ['podaj listę wariantów ilości (np. [{kamien: 1}, {drewno: 1}])'] };
+      const out: Record<string, number>[] = [];
+      const problems: string[] = [];
+      value.forEach((option, i) => {
+        const r = amountsValue(variable, option);
+        problems.push(...r.problems.map((p) => `wariant ${i + 1}: ${p}`));
+        if (r.value && Object.keys(r.value).length) out.push(r.value);
+      });
+      return problems.length ? { problems } : { value: out, problems };
+    }
+  }
+}
+
+/**
+ * An effect list of a card (`[{type: produce, options: […]}, …]`) checked against the game's
+ * effect types: known types and parameters, values of the right kind. Each effect is written
+ * `type` first, then its parameters in the type's order; empty parameters are left out.
+ * `missing`: parameters without a value or a default (the card is kept).
+ */
+export function effectsValue(game: Pick<GameDef, 'variables' | 'effects'>, value: unknown): { value?: Record<string, unknown>[]; problems: string[]; missing: string[] } {
+  if (!Array.isArray(value)) return { problems: ['podaj listę efektów'], missing: [] };
+  const types = Object.keys(game.effects);
+  const out: Record<string, unknown>[] = [];
+  const problems: string[] = [];
+  const missing: string[] = [];
+  value.forEach((item, i) => {
+    const at = `efekt ${i + 1}`;
+    if (!isPlainValue(item) || typeof item.type !== 'string') {
+      problems.push(`${at}: brak rodzaju efektu (type)`);
+      return;
+    }
+    const def = game.effects[item.type];
+    if (!def) {
+      problems.push(`${at}: nieznany rodzaj efektu „${item.type}” (efekty gry: ${types.join(', ') || 'brak'})`);
+      return;
+    }
+    const where = `${at} (${def.label})`;
+    const ids = def.params.map((p) => p.id);
+    for (const key of Object.keys(item)) {
+      if (key !== 'type' && !ids.includes(key)) problems.push(`${where}: nieznany parametr „${key}” (parametry: ${ids.join(', ') || 'brak'})`);
+    }
+    const effect: Record<string, unknown> = { type: item.type };
+    for (const p of def.params) {
+      const raw = item[p.id];
+      if (isBlank(raw) || (Array.isArray(raw) && !raw.length)) {
+        if (p.default === undefined && p.kind !== 'flag') missing.push(`${where}: ${p.label}: brak wartości`);
+        continue;
+      }
+      const r = effectParamValue(game.variables, p, raw);
+      problems.push(...r.problems.map((m) => `${where}: ${p.label}: ${m}`));
+      const v = r.value;
+      if (v === undefined || (Array.isArray(v) && !v.length) || (isPlainValue(v) && !Object.keys(v).length)) continue;
+      effect[p.id] = v;
+    }
+    out.push(effect);
+  });
+  return problems.length ? { problems, missing } : { value: out, problems, missing };
 }
 
 /** The default style of a game (its first). */

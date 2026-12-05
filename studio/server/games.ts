@@ -67,6 +67,7 @@ import {
   GENERATED_MARK,
   sampleTypeCard,
   slug,
+  structuredSpec,
   type DesignLike,
   type DesignSlot,
   type DesignZone,
@@ -534,9 +535,11 @@ export class Games {
     const icons: string[] = [];
     for (const path of lib.paths(`templates/${design.id}/icons/`)) icons.push(`${path}:${sha256(await this.fileBytes(lib, path))}`);
     const variables = Object.fromEntries(type.fields.filter((f) => f.variable).map((f) => [f.variable, game.variables[f.variable!]]));
+    // Amounts and effects fields render with the game's dictionaries and effect types.
+    const structured = structuredSpec(game, type);
     // `kind` and `set` are display only, and the designs of other styles do not change this one.
     const { kind: _kind, set: _set, designs: _designs, ...built } = type;
-    return sha256(JSON.stringify({ v: COMPILER_VERSION, name: game.name, style, type: built, variables, design: { id: design.id, text: design.text }, icons }));
+    return sha256(JSON.stringify({ v: COMPILER_VERSION, name: game.name, style, type: built, variables, structured, design: { id: design.id, text: design.text }, icons }));
   }
 
   private async fileBytes(lib: Library, path: string): Promise<Buffer> {
@@ -907,7 +910,7 @@ export class Games {
         for (const [style, template] of byStyle) {
           const tag = deck.styles.length > 1 ? `[${style}] ` : '';
           for (const card of (style ? withStyle(lib, deck, style) : deck).cards) {
-            for (const icon of checkCard(template.layers, card, { varsBy: template.def.varsBy }).iconsUsed) {
+            for (const icon of checkCard(template.layers, card, { varsBy: template.def.varsBy, structured: template.def.structured }).iconsUsed) {
               const note = `${tag}${card.id}: nieznana ikona „${icon}”`;
               if (!template.icons.has(icon) && !deckProblems.some((p) => p.includes(`"${icon}"`) || p === note)) deckProblems.push(note);
             }

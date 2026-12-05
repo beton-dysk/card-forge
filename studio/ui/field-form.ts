@@ -116,6 +116,14 @@ export function buildCardForm(opts: CardFormOptions): CardForm {
     const hint = [...kinds].map((k) => KIND_LABEL[k]).join(', ');
     const set = (v: unknown) => opts.onChange(name, v);
 
+    // Amount maps and effect lists (template `structured`) are edited in the game's card editor.
+    const structured = template.def.structured[name];
+    if (structured) {
+      const shown = h('code', { class: 'structured-value' }, value === undefined ? '—' : JSON.stringify(value));
+      row(name, name, `${structured.kind === 'amounts' ? 'koszt / ilości' : 'lista efektów'} (edytuj w edytorze kart elementu gry)`, shown, usage.required);
+      return;
+    }
+
     if (kinds.has('preset')) {
       const select = h('select', {});
       select.append(h('option', { value: '', textContent: fallback === undefined ? '(brak)' : `(domyślnie: ${str(fallback)})` }));

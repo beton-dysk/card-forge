@@ -118,9 +118,14 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   design in the shown style shows „Brak wyglądu w stylu „X”” with „Wybierz wygląd” (its tab
   Wygląd) and „Generator wyglądu” (`#/designs?generate=description&style=X`).
 - **Game, tab Ustawienia** (`#/game/<game>/settings`, `game-view.ts`): the name, the private
-  flag, the description, the variables (values with a colour picker and a hex field; a new
-  variable takes its values as a list, and colour names such as „Żółty” get a matching
-  starting colour), the raw game.yaml and „Usuń grę”.
+  flag, the description, „Słowniki” (the game's `variables`: values with a colour picker and
+  a hex field, an icon with a preview and the names of the game's icons as suggestions, and
+  free attributes such as `kind: raw`; a new dictionary takes its values as a list, and
+  colour names such as „Żółty” get a matching starting colour), „Efekty” (the effect types of
+  „lista efektów” fields: parameters with their kind, dictionary and default, and the text
+  template with `{param}` buttons and an icon picker, previewed live with sample values; see
+  [Słowniki, koszty i efekty](#słowniki-koszty-i-efekty)), live Polish problems of both
+  sections, the raw game.yaml and „Usuń grę”.
 - **New element** (`#/game/<game>/new-element`, `type-wizard.ts`), every step of the wizard
   below; a saved element shows the steps on its tabs **Pola** (name, kind, steps 2 and 4) and
   **Wygląd** (design, colour zones, preview, and links to the design generator: `#/designs?generate=…`):
@@ -129,7 +134,9 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
      tutaj” opened the wizard, `?set=`) and pick a design (thumbnails);
   2. tap a slot on the design's debug preview (or in the list under it) to give it a field:
      label (the id follows it), kind („tekst”, „tekst z ikonami”, „liczba”, „koszt /
-     wartość”, „ikony”, „ilustracja”, „wybór ze zmiennej”; only the kinds the slot accepts),
+     wartość”, „ikony”, „ilustracja”, „wybór ze słownika”, „koszt / ilości”, „lista
+     efektów”; only the kinds the slot accepts; „wybór ze słownika” and „koszt / ilości” also
+     pick their dictionary),
      required, „Dłuższy tekst poszerza element” (as in the design, sideways, downwards, both,
      not), the number range and a hint. Fields without a slot (a colour choice) are listed
      separately;
@@ -145,14 +152,18 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   card thumbnails (tap to select; „Nowa karta” with the set it goes to, „Pracownia” unless
   another is picked, kept per game while the studio is open; „Duplikuj”, ↑/↓, „Usuń”; a card
   outside its element's set shows that set on its thumbnail), a form generated
-  from the type's fields (choices as colour buttons), the copies count, the card's set with
+  from the type's fields (choices as colour buttons; „koszt / ilości” as one number input per
+  dictionary value with a count, zeros hidden, „+ dodaj” for another value; „lista efektów”
+  as a list editor: „+ dodaj efekt” by type, the parameters by kind, ↑/↓, „Usuń”, and the
+  effect's rendered text under it, live), the copies count, the card's set with
   the moves to the other sets („Przenieś do gry”, „Przenieś do dodatku „…””, „Do pracowni”)
   and the card id; every
   keystroke updates the live preview and the card saves itself 0.6 s later through the games
   API, whose Polish messages show under the fields. „Tabela”: one row per card, one column per
-  field, edited in place; „Wklej wiele kart z arkusza” takes tab-, semicolon- or
+  field, edited in place (amounts as `wood:2, ore:1`; effect lists read-only as their rendered
+  text, with „Edytuj w formularzu”); „Wklej wiele kart z arkusza” takes tab-, semicolon- or
   comma-separated rows (an optional header row names the columns, „Kopie” included; choices
-  may be keys or labels; pasted cards go to the set picked for „Nowa karta”). Reordering edits `deck.yaml` through the file API. The assistant
+  may be keys or labels; amounts as `wood:2, ore:1`; pasted cards go to the set picked for „Nowa karta”). Reordering edits `deck.yaml` through the file API. The assistant
   panel carries the game and the type.
 - **Game, tab Eksport** (`#/game/<game>/export`, `export-view.ts`), without publishing, the
   cards of the ticked sets (the same „Zestawy” checkboxes as Galeria; the base game at
@@ -1045,8 +1056,9 @@ The studio separates the look of a card from the game it belongs to:
   does not know any game. The design generator names the slots by role (`title`, `subtitle`,
   `body`, `flavour`, `cost`, `value`, `icon`, `icons`, `art`) and the zones by their accent
   (`zones/<zone>.png`, colour `var(--<zone>)`), so a type maps fields to them by meaning.
-- **Gra** (game): `games/<game>/game.yaml`: a name, variables (e.g. `kolor` with its values
-  and colours) and card types.
+- **Gra** (game): `games/<game>/game.yaml`: a name, variables („Słowniki” in the UI, e.g.
+  `kolor` with its values and colours, `zasob` with resource icons), effect types and card
+  types.
 - **Styl** (style): a look of the whole game (e.g. „Podstawowy”, „Anime”). The data (fields,
   cards) is shared; each type has one design per style. See [Style gry](#style-gry).
 - **Typ karty** (card type; **element** in the UI): one design per style plus a fixed set of fields,
@@ -1103,14 +1115,15 @@ types:
 |---|---|
 | `name`, `description` | the game |
 | `private` | a third-party game: it and its designs are never published (default `false`) |
-| `variables.<id>.values.<key>` | `{label, color, ...}`: `color` (`#rrggbb`) paints the zones of `colorBy`; any other key sets the design var of that name (when the design declares it). Keys are lowercase ASCII (`zolty`), labels Polish |
+| `variables.<id>.values.<key>` | `{label, color, icon, ...}` (a „słownik” in the UI): `color` (`#rrggbb`) paints the zones of `colorBy`; `icon` is the icon amounts and effects show (default: the key); any other key is a free attribute: it sets the design var of that name when the design declares it, otherwise it is plain game data (e.g. `kind: raw`). Keys are lowercase ASCII (`zolty`), labels Polish |
+| `effects.<id>` | an effect type of `effects` fields: `label`, `params` (`[{id, label, kind, variable?, default?}]`) and `text` (Polish, `{param}` placeholders). See [Słowniki, koszty i efekty](#słowniki-koszty-i-efekty). Omitted: no effects |
 | `styles.<id>.label` | the game's styles in order; the first is the default. Ids are lowercase ASCII and permanent (they name the derived templates and `{style}` art folders); the label can change. Omitted: one style `podstawowy` („Podstawowy”) |
 | `expansions.<id>.label` | the game's expansions; ids are lowercase ASCII, the label is shown as „Dodatek: <label>” (default: the id). Omitted: no expansions |
 | `types[].set` | the type's set: `base` (default; the studio does not write it), `expansion:<id>` (an id of `expansions`) or `draft` (the workshop). Its cards follow it unless they have their own `set` |
 | `types[].id`, `name` | lowercase ASCII id (the deck is `<game>-<type>`, its templates `<game>-<type>-<style>`); a type id is permanent, its name can change |
 | `types[].designs` | `{<style>: <template id>}`: the type's design in each style; a style may be missing (the element has no look there yet); a type without any design is a draft (fields only) |
 | `types[].design` | old format: one design. Still read, as the design of the first style; saving writes it as `designs` (and adds `styles` when missing), keeping comments |
-| `types[].fields[]` | `id` (the card key), `label`, `kind`, `variable` (choice), `slot`, `required`, `grow`, `max`, `plate`, `range` (number), `help` (a hint in the form) |
+| `types[].fields[]` | `id` (the card key), `label`, `kind`, `variable` (choice, amounts), `slot`, `required`, `grow`, `max`, `plate`, `range` (number), `help` (a hint in the form) |
 | `types[].colorBy` | `{<zone or var of the design>: <variable>}`: the zone takes the colour of the card's value |
 | `types[].back` | a template id or an image in the type's deck directory |
 
@@ -1125,12 +1138,108 @@ Field kinds and the slots (layer types) they fit:
 | `icons` | icon names | icon, row, `<badge>:icon` |
 | `art` | an illustration | art |
 | `choice` | one value of a variable (`variable`) | none needed (colour only), or text, badge, icon, `<badge>:icon`, image |
+| `amounts` | „koszt / ilości”: counts of a dictionary's values (`variable`), `{coin: 1, wood: 2}` | row (icons), richtext (`:icon|n:` markup) |
+| `effects` | „lista efektów”: a list of the game's effects, `[{type: produce, options: […]}]` | richtext (one paragraph per effect) |
 
 A slot is a layer id of the design (`GET /studio/api/designs` lists them with what they
 accept); `<layer>:icon` is the icon of a badge whose icon comes from a field. One field per
 slot. `grow: x|y|both` makes a text element grow with its content up to `max` mm (default:
 up to the safe area), `none` keeps it fixed, omitted keeps the design's behaviour. Messages of
 the schema are Polish (the studio shows them).
+
+### Słowniki, koszty i efekty
+
+Card data can be structured the way rules engines keep it: costs as maps of resource counts,
+effects as typed records with parameters. The studio keeps that shape in `deck.yaml` and the
+compiled template turns it into what a slot shows.
+
+- **Słowniki** are the game's `variables` (the storage did not change, so old games load as
+  they are). A value may carry an `icon` and any free attributes besides `label` and `color`.
+- **Koszt / ilości** (`kind: amounts`, `variable: <dictionary>`): a card value is a sparse map
+  value key -> positive whole number (`cost: {coin: 1, wood: 2}`; zeros are left out). In a
+  row slot it becomes row items (`coin`, `wood|2`: a count of 1 is the bare icon); in a
+  richtext slot markup (`:coin: :wood|2:`). The icon of a key is its value's `icon`, else the
+  key.
+- **Efekty** (`effects:` in game.yaml) define effect types: a label, parameters and a text.
+  A parameter has a `kind`:
+
+  | `kind` | Value on a card | In the text |
+  |---|---|---|
+  | `number` | a number (`3`) | as written |
+  | `text` | text | as written |
+  | `flag` | `true` / absent | the parameter's label when true |
+  | `choice` | one dictionary value (`coin`) | its icon (`:coin:`) |
+  | `choices` | several values (`[coin, wood]`) | their icons |
+  | `amounts` | a map of counts (`{wood: 2}`) | icons with counts (`:wood|2:`) |
+  | `options` | alternatives: a list of amount maps (`[{stone: 1}, {wood: 1}]`) | each as amounts, joined with ` / ` |
+
+  `choice`, `choices`, `amounts` and `options` name their dictionary (`variable`). `default`
+  is used when a card leaves the parameter out. `text` is Polish rich text with `{param}`
+  placeholders and `:icon:` markup; without it the effect shows its label and every parameter.
+- **Lista efektów** (`kind: effects`): a card value is a list of `{type, ...params}`
+  (`type` first, then the parameters in the type's order; empty parameters are not written).
+  The compiled template renders it into rich text in its slot, one paragraph per effect.
+
+A full example (neutral content):
+
+```yaml
+name: Osada
+variables:
+  zasob:
+    label: Zasoby
+    values:
+      coin: { label: Moneta, color: "#e6b800" }        # icon: coin (the key)
+      wood: { label: Drewno, icon: wood, kind: raw }   # kind: a free attribute (game data)
+      stone: { label: Kamień, icon: stone, kind: raw }
+      ore: { label: Ruda, icon: ore-icon }
+effects:
+  produce:
+    label: Produkcja
+    params:
+      - { id: options, label: Warianty, kind: options, variable: zasob }
+    text: "Produkuje {options}."
+  points:
+    label: Punkty
+    params:
+      - { id: points, label: Punkty, kind: number, default: 1 }
+    text: "Zdobądź **{points}** pkt."
+  trade:
+    label: Wymiana
+    params:
+      - { id: give, label: Oddaj, kind: amounts, variable: zasob }
+      - { id: take, label: Weź, kind: choice, variable: zasob }
+      - { id: any, label: dowolnie, kind: flag }
+    text: "Oddaj {give}, weź {take} {any}"
+types:
+  - id: budynek
+    name: Budynek
+    designs: { podstawowy: osada-frame }
+    fields:
+      - { id: nazwa, label: Nazwa, kind: text, slot: title, required: true }
+      - { id: cost, label: Koszt, kind: amounts, variable: zasob, slot: cost }      # a row layer
+      - { id: effects, label: Efekty, kind: effects, slot: rules, grow: y }          # a richtext layer
+```
+
+A card of `budynek` in `decks/osada-budynek/deck.yaml`:
+
+```yaml
+- id: tartak
+  nazwa: Tartak
+  cost: { coin: 1, wood: 2 }
+  effects:
+    - type: produce
+      options: [{ stone: 1 }, { wood: 1 }]
+    - { type: points, points: 3 }
+```
+
+It shows the cost row `coin`, `wood|2` and the text „Produkuje :stone: / :wood:.” and
+„Zdobądź **3** pkt.” as two paragraphs. The icons must exist in the design (`icons/`).
+
+Problems are Polish, in game.yaml (an unknown dictionary of a parameter, a `{placeholder}`
+without a parameter, a wrong parameter kind, a default of the wrong kind, an amounts field
+without `variable`) and on cards (an unknown value key, a count that is not a whole number
+0–999, an unknown effect type or parameter, a parameter value of the wrong kind; a parameter
+without a value or default is reported as missing, the card is kept).
 
 ### Zestawy
 
@@ -1232,9 +1341,14 @@ type and it is rebuilt. What the compiler does:
    reference picture become `/templates/<design>/...`, so new artwork in the design shows on
    every card. Only the design's own icons are copied into `templates/<game>-<type>-<style>/icons/`,
    because the engine loads a template's icons from its own directory.
+7. **Structured fields**: `amounts` and `effects` fields get a `structured` block in the
+   template (`structured.<field>: {kind: amounts, icons}` or `{kind: effects, types}`: the
+   value-key icons and the effect types with their text and parameters). The engine
+   (`src/structured.ts`, `flattenCard`) turns the card's map or list into row items or
+   markup before it checks and renders the card, so `deck.yaml` keeps the data shape.
 
 The header also carries `# source: <sha256>` of the design files, the type, the style and
-the variables, so a change of one style's design rebuilds only that style. A template is
+the variables and the structured block (dictionary icons, effect types), so a change of one style's design rebuilds only that style. A template is
 rebuilt when that hash changes: when the game is saved, after a design
 or game file changes through the file API or „Cofnij”, and before the game or its cards are
 read. Rebuilds are written without history snapshots, so „Cofnij” undoes the user's own
@@ -1245,7 +1359,8 @@ longer has (or in which the type lost its design) are deleted. So is the single
 `template:` gets the `styles` block instead (its cards and comments stay).
 
 A new type gets a deck with one sample card (the first value of each choice, the start of
-each number range), so it has a preview at once.
+each number range; a required amounts field gets 1 of its first value, a required effects
+field the first effect type), so it has a preview at once.
 
 ### Changing fields
 
