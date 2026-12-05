@@ -17,6 +17,9 @@
  * | DELETE /games/:game/types/:type/cards/:card | deletes a card |
  * | POST   /games/:game/types/:type/cards/:card/duplicate | copies a card |
  * | GET    /games/:game/types/:type/export | where to see and export the type's cards |
+ * | GET    /games/:game/bundle?sets=base,expansion:x | the game bundle (`card-forge-game/1`; no `sets`: every set) |
+ * | GET    /games/:game/schema?sets=… | the JSON Schema (draft 2020-12) of the game's bundle |
+ * | POST   /games/import | {bundle, apply?, id?} -> checks a bundle and returns what it changes; `apply: true` writes it (one „Cofnij” undoes it) |
  * | GET    /designs | designs (templates that are not derived) with their slots, zones and vars |
  */
 import type { Context, Hono } from 'hono';
@@ -83,6 +86,28 @@ export function gameRoutes(api: Hono, games: Games): void {
   api.post('/games/:game/types/:type/cards/:card/duplicate', async (c) =>
     json(c, await games.duplicateCard(c.req.param('game'), c.req.param('type'), c.req.param('card')), 201),
   );
+
+  const bundleBody = bodyLimit({ maxSize: 8 * 1024 * 1024, onError: tooLarge });
+  const file = (c: Context, text: string, name: string) =>
+    c.body(text, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, ...noStore });
+
+  // Game bundles (docs/studio.md, „Pakiet gry”).
+  api.post('/games/import', bundleBody, async (c) => {
+    const b = await body(c);
+    if (b.bundle === undefined) throw new StudioError(400, 'Podaj pakiet gry (bundle).');
+    const id = typeof b.id === 'string' && b.id !== '' ? b.id : undefined;
+    return json(c, await games.importBundle(b.bundle, { apply: b.apply === true, id }));
+  });
+
+  api.get('/games/:game/bundle', async (c) => {
+    const game = c.req.param('game');
+    return file(c, (await games.bundle(game, c.req.query('sets'))).text, `${game}.bundle.json`);
+  });
+
+  api.get('/games/:game/schema', async (c) => {
+    const game = c.req.param('game');
+    return file(c, await games.schema(game, c.req.query('sets')), `${game}.schema.json`);
+  });
 
   api.get('/games/:game/types/:type/export', async (c) => json(c, await games.exportLinks(c.req.param('game'), c.req.param('type'))));
 }

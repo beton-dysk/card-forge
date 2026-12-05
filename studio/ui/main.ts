@@ -100,7 +100,8 @@ function header(route: Route): HTMLElement {
     try {
       const undone = await api.undo();
       const what = { create: 'utworzenie', update: 'zmianę', delete: 'usunięcie' }[undone.action];
-      status(`Cofnięto ${what}: ${undone.path}.`, 'ok');
+      const more = new Set(undone.paths).size;
+      status(more > 1 ? `Cofnięto ostatnią operację (${more} plików, np. ${undone.path}).` : `Cofnięto ${what}: ${undone.path}.`, 'ok');
       dirtyCheck = null;
       await render();
     } catch (err) {

@@ -9,7 +9,9 @@
  * - TTS: Tabletop Simulator sheets (10 x 7 slots, the last one for the back) composed in the
  *   browser from those PNGs (src/export/layout.ts, ttsSheets);
  * - PDF: a print view with cards at their real size and crop marks on A4 or Letter
- *   (printPages); „Drukuj / zapisz PDF” opens the browser's print dialog.
+ *   (printPages); „Drukuj / zapisz PDF” opens the browser's print dialog;
+ * - Dane dla silnika: the game bundle and its JSON Schema of the ticked sets (game-import.ts),
+ *   also while no element has a look or cards yet.
  */
 import { expandCounts, PAPER, printLayout, printPages, ttsSheets, type Paper } from '../../src/export/layout.ts';
 import type { LoadedDeck, LoadedTemplate } from '../../src/loader.ts';
@@ -17,6 +19,7 @@ import { cardSet, type GameSet } from '../../src/schema.ts';
 import { api } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
+import { engineDataSection } from './game-import.ts';
 import { cardElement, loadTypeAssets } from './game-render.ts';
 import { shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
@@ -68,12 +71,24 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
   /** File names carry the style when the game has several. */
   const fileBase = (t: TypeAssets) => (multi && t.deck.style ? `${t.deck.id}-${t.deck.style}` : t.deck.id);
   const head = gameHead({ id: gameId, name: view.game?.name ?? gameId, private: view.game?.private }, 'export', styleSwitcher(gameId, view, ctx));
+  /** Ticked sets (shared with the gallery). */
+  let sets = shownSets(gameId);
+  const engine = view.game ? engineDataSection(gameId, () => sets, view.game.private) : null;
+  const cardsPerSet = Object.fromEntries(Object.entries(setCounts(view.types)).map(([set, n]) => [set, n.cards]));
   if (!types.length) {
-    return h('main', { class: 'page' }, ...head, h('p', {}, 'Nie ma jeszcze kart do eksportu.'), skipped.length ? h('ul', { class: 'muted' }, ...skipped.map((s) => h('li', {}, s))) : null);
+    const onlyFilter = view.game ? setFilter(gameId, view.game.expansions, (next) => (sets = next), cardsPerSet) : null;
+    return h(
+      'main',
+      { class: 'page export-page' },
+      ...head,
+      h('p', {}, 'Nie ma jeszcze kart do eksportu PNG, TTS i PDF.'),
+      skipped.length ? h('ul', { class: 'muted' }, ...skipped.map((s) => h('li', {}, s))) : null,
+      onlyFilter,
+      engine,
+    );
   }
 
-  /** Ticked sets; the cards of an element in them. */
-  let sets = shownSets(gameId);
+  /** The cards of an element in the ticked sets. */
   const cardsOf = (t: TypeAssets) => t.deck.cards.filter((c) => sets.has(cardSet(t, c)));
   const picked = new Set(types.map((t) => t.id));
   const pickers = h('div', { class: 'controls' });
@@ -91,7 +106,6 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
     );
   };
   renderPickers();
-  const cardsPerSet = Object.fromEntries(Object.entries(setCounts(view.types)).map(([set, n]) => [set, n.cards]));
   const filter = setFilter(
     gameId,
     view.game?.expansions,
@@ -232,6 +246,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
     h('section', { class: 'export-section' }, h('h2', {}, 'PNG kart'), h('p', { class: 'muted small' }, `Każda karta osobno, ${SNAP_WIDTH} px szerokości, bez spadu.`), button('Renderuj PNG', renderPng, { class: 'primary' }), pngBox),
     h('section', { class: 'export-section' }, h('h2', {}, 'Tabletop Simulator'), h('p', { class: 'muted small' }, 'Arkusze do „Custom Deck”: karty według liczby kopii, ostatnie pole na rewers.'), button('Zrób arkusze TTS', renderTts), ttsBox),
     h('section', { class: 'export-section print-section' }, h('h2', {}, 'PDF do druku'), h('p', { class: 'muted small' }, 'Karty w prawdziwym rozmiarze z liniami cięcia.'), h('div', { class: 'controls' }, h('label', {}, 'Papier ', paper), button('Przygotuj strony', renderPrint), print), printArea),
+    engine,
     assistantPanel({ view: 'export', game: gameId, refresh: ctx.rerender }),
   );
 }

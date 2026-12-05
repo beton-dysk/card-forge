@@ -72,6 +72,21 @@ import {
   type DesignSlot,
   type DesignZone,
 } from './game-compile.ts';
+import {
+  BundleError,
+  bundleJson,
+  bundleSchema,
+  exportBundle,
+  parseSets,
+  planImport,
+  readBundle,
+  releasedSets,
+  type GameBundle,
+  type ImportPlan,
+  type ImportSummary,
+  type ImportTarget,
+  type PlannedCard,
+} from './game-bundle.ts';
 import { StudioError } from './paths.ts';
 import { collectDeck, emptyPublication, studioLibrary, writePublication } from './publish.ts';
 import type { Workspace } from './workspace.ts';
@@ -1067,11 +1082,130 @@ export class Games {
     };
   }
 
+  /* ---------------------------------------------------------------- bundle */
+
+  /** The cards of every type's deck as written, by type id (none: no deck yet). */
+  private async allCards(gameId: string, game: GameDef): Promise<Record<string, Record<string, unknown>[]>> {
+    const out: Record<string, Record<string, unknown>[]> = {};
+    for (const type of game.types) {
+      const doc = await this.deckDoc(gameId, type);
+      out[type.id] = doc ? cardIds(doc).map((_, i) => cardRaw(doc, i)) : [];
+    }
+    return out;
+  }
+
+  private async bundleOf(gameId: string, game: GameDef, sets: readonly GameSet[]): Promise<GameBundle> {
+    return exportBundle(gameId, game, await this.allCards(gameId, game), sets);
+  }
+
+  /**
+   * The game bundle (docs/studio.md, „Pakiet gry”) of the sets `sets` (`base,expansion:x`;
+   * empty: every set), as an object and as the file text.
+   */
+  bundle(id: string, sets?: string | null): Promise<{ bundle: GameBundle; text: string }> {
+    return this.lock(async () => {
+      const { game } = await this.readValid(id);
+      const bundle = await this.bundleOf(id, game, studioErrors(() => parseSets(game, sets), 400));
+      return { bundle, text: bundleJson(bundle) };
+    });
+  }
+
+  /** The JSON Schema of the game's bundle (sets as in `bundle`), as the file text. */
+  schema(id: string, sets?: string | null): Promise<string> {
+    return this.lock(async () => {
+      const { game } = await this.readValid(id);
+      return bundleJson(bundleSchema(id, game, studioErrors(() => parseSets(game, sets), 400)));
+    });
+  }
+
+  /**
+   * Imports a game bundle: checks it (Polish problems, 422), and returns what it changes. With
+   * `apply`, writes it too: game.yaml (comments of unchanged parts kept; designs, colour zones
+   * and backs of the elements kept), each changed deck, and removes elements the bundle drops
+   * (in its sets). Every write is snapshotted in one group, so one „Cofnij” undoes the import.
+   * `id`: import under another game id than the bundle's.
+   */
+  importBundle(input: unknown, opts: { apply?: boolean; id?: string } = {}): Promise<{ summary: ImportSummary; applied: boolean; view?: GameView }> {
+    return this.lock(() =>
+      this.workspace.group(async () => {
+        const bundle = studioErrors(() => readBundle(input), 422);
+        const id = checkId(opts.id ?? bundle.id, 'gry');
+        let target: ImportTarget | null = null;
+        let previous: string | undefined;
+        if (await this.workspace.has(gameFile(id))) {
+          const r = await this.read(id);
+          if (!r.game) throw new StudioError(422, `Plik games/${id}/game.yaml ma błędy; popraw go przed importem.`, r.problems);
+          previous = r.text;
+          target = { raw: isPlain(r.raw) ? r.raw : {}, game: r.game, cards: await this.allCards(id, r.game) };
+        }
+        const plan = studioErrors(() => planImport(id, bundle, target), 422);
+        const { lib } = await this.library();
+        const problems = await this.checkDesigns(lib, plan.game);
+        if (problems.length) throw new StudioError(422, 'Elementy z pakietu nie pasują do swoich wyglądów.', problems);
+        if (!opts.apply) return { summary: plan.summary, applied: false };
+        await this.applyImport(id, plan, target, previous);
+        return { summary: plan.summary, applied: true, view: await this.view(id, false) };
+      }),
+    );
+  }
+
+  private async applyImport(id: string, plan: ImportPlan, target: ImportTarget | null, previous: string | undefined): Promise<void> {
+    const { game } = plan;
+    const text = gameYaml(plan.raw, previous);
+    if (text !== previous) await this.workspace.write(gameFile(id), text);
+    for (const ep of plan.elements) {
+      if (!ep.dirty) continue;
+      const type = game.types.find((t) => t.id === ep.id)!;
+      const file = typeDeckFile(id, type.id);
+      const doc = await this.deckDoc(id, type);
+      if (!ep.cards.length) {
+        if (doc) await this.workspace.remove(file);
+        continue;
+      }
+      if (!doc) {
+        const cards = ep.cards.map((c) => importedCard(type, c));
+        const styles = typeStyles(game, type);
+        await this.workspace.write(file, styles.length ? typeDeckYaml(id, game, type, cards, styles) : bareDeckYaml(id, game, type, cards));
+        continue;
+      }
+      const seq = doc.get('cards', true);
+      if (!isSeq(seq)) throw new StudioError(422, `Talia ${file} nie ma listy kart.`);
+      const nodes = new Map<string, YamlNode>();
+      for (const item of seq.items) if (isMap(item)) nodes.set(String(item.get('id')), item);
+      seq.items = ep.cards.map((c) => {
+        const node = nodes.get(c.id);
+        if (c.from === 'kept' && isMap(node)) {
+          // Outside the bundle: the card stays, in its set (its element may have moved), without removed fields.
+          const own = ownSet(type, c.set);
+          if (own === undefined) node.delete('set');
+          else if (node.get('set') !== own) node.set('set', own);
+          for (const f of ep.removedFields) node.delete(f);
+          return node;
+        }
+        const value = importedCard(type, c, isMap(node) ? (node.toJSON() as Record<string, unknown>) : undefined);
+        return node ? syncNode(doc, node, value) : (doc.createNode(value) as YamlNode);
+      }) as typeof seq.items;
+      await this.workspace.write(file, doc.toString());
+    }
+    // Elements the bundle removed: their decks (snapshotted) and derived templates (rebuilt by undo).
+    const styles = new Set([...Object.keys(target?.game.styles ?? {}), ...Object.keys(game.styles)]);
+    for (const t of plan.removed) {
+      for (const tid of [typeAssetId(id, t), ...[...styles].map((s) => typeStyleAssetId(id, t, s))]) {
+        const own = `templates/${tid}/template.yaml`;
+        if (!(await this.workspace.has(own)) || derivedOf(await this.workspace.readText(own))?.game !== id) continue;
+        for (const f of await this.workspace.list([`templates/${tid}`])) await this.workspace.remove(f.path, { history: false });
+      }
+      for (const f of await this.workspace.list([`decks/${typeAssetId(id, t)}`])) await this.workspace.remove(f.path);
+    }
+    await this.compileAll(id, game, { createDecks: false, write: true });
+  }
+
   /* ---------------------------------------------------------------- publish */
 
   /**
-   * Publishes every type's deck with the derived template and design of every style, and
-   * game.yaml: the base game and the expansions, never the workshop. Types in the workshop are
+   * Publishes every type's deck with the derived template and design of every style,
+   * game.yaml, and the game bundle with its schema (games/<id>/bundle.json, schema.json): the
+   * base game and the expansions, never the workshop. Types in the workshop are
    * left out (and their previously published deck removed), workshop cards of other types are
    * taken out of the published deck.yaml, workshop types out of the published game.yaml.
    */
@@ -1106,6 +1240,12 @@ export class Games {
       for (const s of released) if (!decks.includes(s.deck)) pub.replace.add(`decks/${s.deck}`);
       const gameText = await this.workspace.readText(gameFile(id));
       pub.copies.set(gameFile(id), async () => gameWithoutDrafts(gameText));
+      // The game bundle and its schema for game engines (docs/studio.md, „Pakiet gry”), without the workshop.
+      const sets = releasedSets(game);
+      const bundle = bundleJson(await this.bundleOf(id, game, sets));
+      const schema = bundleJson(bundleSchema(id, game, sets));
+      pub.copies.set(`games/${id}/bundle.json`, async () => bundle);
+      pub.copies.set(`games/${id}/schema.json`, async () => schema);
       pub.replace.add(`games/${id}`);
       const files = await writePublication(this.opts.publishedDir, pub);
       return { game: id, decks, templates: [...pub.templates].sort(), files, drafts };
@@ -1199,6 +1339,48 @@ export function migrateDeck(doc: DeckDocument, renames: Record<string, string>, 
     }
   }
   return { lost };
+}
+
+/* ------------------------------------------------------------------ bundle */
+
+/** Runs `fn`; a BundleError (Polish) becomes a StudioError with `status`. */
+function studioErrors<T>(fn: () => T, status: StudioError['status']): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (err instanceof BundleError) throw new StudioError(status, err.message, err.details);
+    throw err;
+  }
+}
+
+/**
+ * A card of deck.yaml from an imported one: id, its own set (when not its type's), the values
+ * in field order, the look of the card it replaces (`vars`, `back`) and the count (written
+ * when it is not 1 or the card had one).
+ */
+function importedCard(type: GameType, card: PlannedCard, previous?: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { id: card.id };
+  const own = ownSet(type, card.set);
+  if (own !== undefined) out.set = own;
+  Object.assign(out, card.values ?? {});
+  if (previous?.vars !== undefined) out.vars = previous.vars;
+  if (previous?.back !== undefined) out.back = previous.back;
+  const count = card.count ?? 1;
+  if (count !== 1 || (previous !== undefined && Object.hasOwn(previous, 'count'))) out.count = count;
+  return out;
+}
+
+/**
+ * deck.yaml of an element without a look yet (an imported one): its cards wait there; the
+ * engine needs a template, which the deck gets (`styles`) once the element has a design.
+ */
+export function bareDeckYaml(gameId: string, game: GameDef, type: GameType, cards: Record<string, unknown>[]): string {
+  const def: Record<string, unknown> = { name: `${game.name}: ${type.name}`, lang: 'pl' };
+  if (type.back !== undefined) def.back = type.back;
+  def.cards = cards;
+  const doc = new Document(def);
+  doc.commentBefore = ` Karty typu „${type.name}” gry „${game.name}” (games/${gameId}/game.yaml). Typ nie ma jeszcze wyglądu: wybierz go w studiu, a talia dostanie swoje style.`;
+  return doc.toString();
 }
 
 /** The `set` a card writes: none when it is empty or the type's own set (the card follows its type). */

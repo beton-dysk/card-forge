@@ -96,7 +96,8 @@ use it.
 Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
 
 - **Home** (`#/`, `home.ts`): „Gry” (each game with its element and card counts and a preview
-  card; „Nowa gra”), then two secondary sections: „Wygląd kart” (design thumbnails; „Nowy
+  card; „Nowa gra”; „Importuj grę”, which reads a [game bundle](#pakiet-gry), shows what it
+  changes and applies it on „Zastosuj zmiany” / „Utwórz grę”), then two secondary sections: „Wygląd kart” (design thumbnails; „Nowy
   wygląd ze zdjęcia” and „Nowy wygląd z opisu”, the design generator, fill the assistant's
   prompt for that intent, the first also opens the picture picker) and „Zaawansowane” (links
   to the raw views below). The header has „Gry”, „Wygląd kart” and „Zaawansowane: Talie,
@@ -173,6 +174,8 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   back), and a print view at real size with crop marks on A4 or Letter (`printPages`;
   „Drukuj / zapisz PDF” opens the print dialog). The render page reads the workspace once, so
   the snap route reloads it when the workspace index changed since (`RenderPool.useFresh`).
+  „Dane dla silnika” downloads the [game bundle](#pakiet-gry) and its JSON Schema of the
+  ticked sets (also while no element has a look or cards yet).
 
 After an assistant job, „Zachowaj i otwórz …” keeps the result and opens what it created or
 changed (`job-target.ts`: a game, a type's cards, a deck or a design); after a plain
@@ -290,7 +293,9 @@ The file API:
 
 Every write and delete first snapshots the previous state into `.history/<stamp>/`. Undo
 restores the newest snapshot (or removes a created file) and drops it, so repeated undo walks
-back through the history. The last 200 snapshots are kept.
+back through the history. The last 200 snapshots are kept. The changes of one operation that
+writes several files (a game import) share a `group` in `change.json`: one undo restores all
+of them, and its answer lists every path (`undone.paths`).
 
 ## AI assistant
 
@@ -1035,7 +1040,9 @@ folder (`/studio/published/index.json`) is immediate.
 A game is published with `POST /studio/api/games/<game>/publish`: every type's deck goes
 through the steps above together with its derived templates (one per style: the deck's
 `styles` block names them), the designs they draw from (`templates/<design>/`, without the
-reference picture) and `games/<game>/game.yaml`, in one publication. Every style is
+reference picture) and `games/<game>/game.yaml`, in one publication, together with the
+[game bundle](#pakiet-gry) `games/<game>/bundle.json` and its schema
+`games/<game>/schema.json` (base game and expansions). Every style is
 published. A private game (`private: true`) and a traced design are refused (409).
 
 Only the base game and the expansions are published, never the workshop
@@ -1392,6 +1399,9 @@ field the first effect type), so it has a preview at once.
 | `PUT /studio/api/games/<game>/types/<type>/cards/<card>` | `{values, id?, count?, set?}`: `null` removes a value; `id` renames the card; `set` moves it (`null` or the type's set: it follows its type) |
 | `DELETE /studio/api/games/<game>/types/<type>/cards/<card>` | deletes a card; the last card takes the deck file with it |
 | `POST /studio/api/games/<game>/types/<type>/cards/<card>/duplicate` | copies a card after it |
+| `GET /studio/api/games/<game>/bundle?sets=base,expansion:<id>` | the [game bundle](#pakiet-gry) of those sets (no `sets`: every set, the workshop included); 400 for an unknown set |
+| `GET /studio/api/games/<game>/schema?sets=…` | the JSON Schema (draft 2020-12) of the game's bundle |
+| `POST /studio/api/games/import` | `{bundle, apply?, id?}`: checks a bundle (422 with Polish problems) and answers `{summary, applied}`; with `apply: true` it writes it too (one „Cofnij” undoes it); `id` imports under another game id |
 | `GET /studio/api/games/<game>/types/<type>/export` | the deck id, its `styles` (`[{id, label, template}]`) and where to see and export it (the element page, the game's Galeria and Eksport tabs, `render/snap` with `style`, whether it is published) |
 | `GET /studio/api/designs` | designs (templates that are not derived) with `slots`, `zones`, `vars`, `traced` |
 
@@ -1399,6 +1409,106 @@ Card values are checked against the type (numbers and their range, choice values
 unknown fields are refused with 422 and Polish messages). Missing required values are listed
 (`missing`) but do not block saving, so a card can be filled in step by step. `games/` is part
 of `/studio/files/index.json`, so the browser loads games with the rest of the library.
+
+### Pakiet gry
+
+A game bundle is one JSON file with the data of a game: the contract between card-forge and
+game engines, in both directions. An engine reads the cards from it; an engine (or a
+spreadsheet, or a script) that changes the data writes a bundle that the studio imports.
+Looks are not part of it: no designs, templates, art, slots, growth, plates, colour zones,
+backs or card `vars`. Those stay in the studio.
+
+```json
+{
+  "format": "card-forge-game/1",
+  "id": "osada",
+  "sets": ["base", "expansion:zima"],
+  "game": {
+    "name": "Osada",
+    "description": "…",
+    "variables": { "zasob": { "label": "Zasoby", "values": { "coin": { "label": "Moneta", "color": "#e6b800" }, "wood": { "label": "Drewno", "icon": "wood" } } } },
+    "effects": { "produce": { "label": "Produkcja", "params": [{ "id": "options", "label": "Warianty", "kind": "options", "variable": "zasob" }], "text": "Produkuje {options}." } },
+    "styles": { "podstawowy": { "label": "Podstawowy" } },
+    "expansions": { "zima": { "label": "Zima" } }
+  },
+  "elements": [
+    {
+      "id": "budynek",
+      "name": "Budynek",
+      "kind": "cards",
+      "set": "base",
+      "fields": [
+        { "id": "nazwa", "label": "Nazwa", "kind": "text", "required": true },
+        { "id": "cost", "label": "Koszt", "kind": "amounts", "variable": "zasob", "required": false },
+        { "id": "effects", "label": "Efekty", "kind": "effects", "required": false }
+      ],
+      "cards": [
+        { "id": "tartak", "count": 1, "values": { "nazwa": "Tartak", "cost": { "coin": 1, "wood": 2 }, "effects": [{ "type": "produce", "options": [{ "stone": 1 }, { "wood": 1 }] }] } },
+        { "id": "chata", "count": 2, "set": "expansion:zima", "values": { "nazwa": "Chata" } }
+      ]
+    }
+  ]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `format` | always `card-forge-game/1` |
+| `id` | the game id (`games/<id>/`) |
+| `sets` | the sets the bundle covers: `base`, `expansion:<id>`, `draft` (the workshop) |
+| `game` | `name`, `description` (optional), `variables` (dictionaries, colour shorthands written out), `effects` (effect types with their `params`), `styles` and `expansions` (id → `{label}`); always the whole game, whatever the sets |
+| `elements[]` | the element types (game.yaml `types`) in the bundle's sets: `id`, `name`, `kind`, `set`, `description` (optional), `fields` and `cards` |
+| `fields[]` | `id`, `label`, `kind`, `variable` (choice and amounts), `required`, `range` (number), `help` |
+| `cards[]` | `id`, `count`, `set` (only when it differs from its element's), `values`: field id → value in the element's field order, empty values left out; numbers, amounts and effects in the form the studio stores (see [Słowniki, koszty i efekty](#słowniki-koszty-i-efekty)) |
+
+An element is in a bundle when its set or one of its cards' sets is one of `sets`, with only
+the cards of those sets; an element in the workshop is a draft as a whole, so only a bundle
+with `draft` has it. The file is stable: the same game gives the same bytes (2-space JSON,
+keys in a fixed order), and export → import → export gives the same file again.
+
+**JSON Schema.** `GET /studio/api/games/<game>/schema` generates a JSON Schema (draft
+2020-12) of the game's bundle: the sets as an enum, each element (`$defs/element-<id>`) with
+its fields typed by kind (number ranges, `variable-<id>` enums of dictionary keys,
+`amounts-<id>` maps of them, `effect-<id>` objects with typed parameters, required fields and
+parameters without a default required). An engine can validate a bundle with it, or generate
+types from it.
+
+**Export.** The game's tab Eksport, „Dane dla silnika”: „Pobierz pakiet gry” and „Pobierz
+schemat JSON” for the sets ticked in „Zestawy” (shared with Galeria). The API is
+`GET /studio/api/games/<game>/bundle?sets=base,expansion:zima` (no `sets`: every set,
+the workshop included) and `…/schema`.
+
+**Published.** „Publikuj” also writes `games/<game>/bundle.json` and `schema.json` of the
+base game and the expansions (never the workshop) into the published library, so an engine
+fetches them without a password: `https://card-forge.<domain>/published/games/<game>/bundle.json`.
+nginx serves them like the other published files: `Access-Control-Allow-Origin: *`,
+`Cache-Control: no-cache` (they are rewritten in place), `Content-Security-Policy: sandbox`,
+`nosniff`, as `application/json`. A private game is never published.
+
+**Import.** „Importuj grę” on the Gry page, or `POST /studio/api/games/import {bundle}`:
+
+1. The bundle is checked: its structure, then the game it gives (the game.yaml schema, the
+   designs of the elements that have one, a new field of an element with a look needs a
+   slot), then every card against its element (values, sets). Problems are Polish, with the
+   path (`elements.0.cards.3.id: …`, `Budynek (budynek), karta „tartak”: Koszt (cost): …`),
+   and nothing is written. Missing required values are warnings only.
+2. The summary: a new game, or for an existing id what changes in the game (`nazwa`, `opis`,
+   `słowniki`, `efekty`, `style`, `dodatki`) and for each element whether it is added,
+   changed, removed or unchanged, with the cards added, changed and removed.
+3. On confirmation (`apply: true`) the import is written:
+   - `game.yaml`: the bundle's name, description, dictionaries, effect types, styles and
+     expansions; entries that did not change keep their text (comments, shorthands). Each
+     element keeps its look: `designs` (of the styles the game still has), `colorBy`,
+     `back`, and the `slot`, `grow`, `max` and `plate` of its fields. A new element has no
+     design: „Wygląd” of the element picks one.
+   - Each deck: the bundle's cards in its order, a card's `vars` and `back` kept. The deck
+     of a new element without a look has no `styles` yet (its cards wait there; the engine
+     cannot load it until the element gets a design, then the studio adds the styles).
+   - Only the bundle's `sets` are replaced: cards of other sets stay where they are; an
+     element missing from the bundle loses its cards in those sets and is removed (its deck
+     and derived templates deleted) when nothing else is left of it.
+   - Every write is snapshotted in one group: one „Cofnij ostatnią zmianę” undoes the whole
+     import.
 
 ### Assistant in a game
 
