@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   # Build on GitHub-hosted runners and push to GHCR; the NAS only pulls (docker-compose.yml).
-  # Two images: the gallery (nginx) and the studio (docs/studio.md).
+  # Two images: nginx (embed module, its assets and the published library) and the studio (docs/studio.md).
   build:
     runs-on: ubuntu-latest
     permissions:
