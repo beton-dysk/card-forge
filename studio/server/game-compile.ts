@@ -18,6 +18,8 @@
  */
 import type { LoadedTemplate } from '../../src/loader.ts';
 import {
+  amountsValue,
+  effectsValue,
   isGameSet,
   srcPlaceholders,
   SRC_PLACEHOLDER_RE,
@@ -26,12 +28,15 @@ import {
   type GameField,
   type GameFieldKind,
   type GameType,
+  type GameVariable,
   type Layer,
   type LayerType,
+  type StructuredEffect,
+  type StructuredField,
 } from '../../src/schema.ts';
 
 /** Bumped when compiled output changes, so every derived template is rebuilt once. */
-export const COMPILER_VERSION = 2;
+export const COMPILER_VERSION = 3;
 
 /** First line of every derived template; marks it as generated (never offered as a design). */
 export const GENERATED_MARK = '# card-forge: generated card type';
@@ -39,11 +44,11 @@ export const GENERATED_MARK = '# card-forge: generated card type';
 /** Field kinds a slot accepts, by layer type (`icon` part: the icon of a badge). */
 export const SLOT_ACCEPTS: Record<LayerType | 'badge-icon', readonly GameFieldKind[]> = {
   text: ['text', 'number', 'value', 'choice'],
-  richtext: ['richtext', 'text', 'number', 'value'],
+  richtext: ['richtext', 'text', 'number', 'value', 'amounts', 'effects'],
   badge: ['number', 'value', 'text', 'choice'],
   'badge-icon': ['icons', 'choice'],
   icon: ['icons', 'choice'],
-  row: ['icons'],
+  row: ['icons', 'amounts'],
   art: ['art'],
   image: ['choice', 'value', 'number'],
 };
@@ -56,6 +61,8 @@ export const KIND_LABELS: Record<GameFieldKind, string> = {
   icons: 'ikony',
   art: 'ilustracja',
   choice: 'wybór',
+  amounts: 'koszt / ilości',
+  effects: 'lista efektów',
 };
 
 export interface DesignSlot {
@@ -399,13 +406,13 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
     for (const [key, value] of Object.entries(variable.values)) {
       const set = (presets[key] ??= {});
       for (const [name, v] of Object.entries(value)) {
-        if (name === 'label' || name === 'color' || v === undefined) continue;
+        if (name === 'label' || name === 'color' || name === 'icon' || v === undefined) continue;
         if (Object.hasOwn(vars, name)) set[name] = String(v);
         else undeclared.add(name);
       }
     }
   }
-  for (const name of undeclared) warnings.push(`wygląd „${design.id}” nie ma zmiennej „${name}”; ta wartość zmiennej gry nic nie zmienia`);
+  for (const name of undeclared) warnings.push(`wygląd „${design.id}” nie ma zmiennej CSS „${name}”; ten atrybut wartości słownika nic nie zmienia w wyglądzie (zostaje danymi gry)`);
 
   // colorBy: a design var, or a zone (its colour becomes a var of the same name).
   const zones = designZones(loaded);
@@ -443,11 +450,62 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
   for (const key of ['size', 'bleed', 'safe', 'radius', 'fonts', 'styles']) if (raw[key] !== undefined) template[key] = raw[key];
   if (Object.keys(vars).length) template.vars = vars;
   if (Object.keys(varsBy).length) template.varsBy = varsBy;
+  const structured = structuredSpec(game, type);
+  if (Object.keys(structured).length) template.structured = structured;
   template.layers = kept;
   if (raw.reference !== undefined) template.reference = raw.reference;
 
   const dropped = layers.filter((_, i) => drop.has(i)).map((l) => l.id);
   return { template, warnings, dropped };
+}
+
+/* ------------------------------------------------------------------ structured fields */
+
+const ICON_NAME_RE = /^[a-z][a-z0-9_-]*$/;
+
+/** Value key -> icon name of a variable (its `icon`, else the key when it is a valid icon name). */
+export function variableIcons(variable: GameVariable | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, v] of Object.entries(variable?.values ?? {})) {
+    const icon = typeof v.icon === 'string' ? v.icon : key;
+    if (ICON_NAME_RE.test(icon)) out[key] = icon;
+  }
+  return out;
+}
+
+/** The text of an effect type: its own, else its label followed by every parameter. */
+export function effectText(effect: GameDef['effects'][string]): string {
+  return effect.text ?? [effect.label, ...effect.params.map((p) => `{${p.id}}`)].join(' ');
+}
+
+/** The engine's view of a game's effect types (template `structured`, kind effects). */
+export function effectTypesSpec(game: Pick<GameDef, 'variables' | 'effects'>): Record<string, StructuredEffect> {
+  return Object.fromEntries(
+    Object.entries(game.effects).map(([id, e]) => [
+      id,
+      {
+        label: e.label,
+        text: effectText(e),
+        params: Object.fromEntries(
+          e.params.map((p) => [
+            p.id,
+            { kind: p.kind, label: p.label, ...(p.default !== undefined && p.default !== null ? { default: p.default } : {}), icons: p.variable === undefined ? {} : variableIcons(game.variables[p.variable]) },
+          ]),
+        ),
+      },
+    ]),
+  );
+}
+
+/** The template `structured` block of a type: how its amounts and effects fields render. */
+export function structuredSpec(game: Pick<GameDef, 'variables' | 'effects'>, type: Pick<GameType, 'fields'>): Record<string, StructuredField> {
+  const out: Record<string, StructuredField> = {};
+  let effects: Record<string, StructuredEffect> | undefined;
+  for (const f of type.fields) {
+    if (f.kind === 'amounts') out[f.id] = { kind: 'amounts', icons: variableIcons(game.variables[f.variable!]) };
+    else if (f.kind === 'effects') out[f.id] = { kind: 'effects', types: (effects ??= effectTypesSpec(game)) };
+  }
+  return out;
 }
 
 /* ------------------------------------------------------------------ cards */
@@ -486,7 +544,8 @@ export function cardIdBase(type: GameType, card: Record<string, unknown>): strin
 const ICON_RE = /^[a-z][a-z0-9_-]*$/;
 const RESERVED = new Set(['id', 'count', 'vars', 'back', 'set']);
 
-const isEmpty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+const isEmpty = (v: unknown) =>
+  v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0) || (typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 0);
 
 export interface TypeCardCheck {
   /** The values with numbers normalised (numeric text in number fields becomes a number). */
@@ -552,6 +611,19 @@ export function checkTypeCard(game: GameDef, type: GameType, card: Record<string
         if (typeof value !== 'string') bad('podaj ścieżkę obrazu');
         else out[key] = value;
         break;
+      case 'amounts': {
+        const r = amountsValue(game.variables[f.variable!], value);
+        r.problems.forEach(bad);
+        if (r.value && Object.keys(r.value).length) out[key] = r.value;
+        break;
+      }
+      case 'effects': {
+        const r = effectsValue(game, value);
+        r.problems.forEach(bad);
+        for (const m of r.missing) missing.push(`${f.label} (${f.id}): ${m}`);
+        if (r.value?.length) out[key] = r.value;
+        break;
+      }
     }
   }
   for (const f of type.fields) if (f.required && isEmpty(out[f.id])) missing.push(`${f.label} (${f.id}): brak wartości`);

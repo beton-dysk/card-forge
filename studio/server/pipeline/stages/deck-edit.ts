@@ -278,7 +278,7 @@ export function applyDeckEdit(text: string, data: unknown, template: Pick<Loaded
       for (const p of typed.problems) problems.push(`${id}: ${p}`);
       for (const [k, v] of Object.entries(typed.card)) if (typeof v === 'number' && typeof raw[k] === 'string') setCardValue(doc, i, k, v);
     }
-    const check = checkCard(template.layers, mergedCard(doc, i), { varsBy });
+    const check = checkCard(template.layers, mergedCard(doc, i), { varsBy, structured: template.def.structured });
     for (const f of check.unknownFields) problems.push(`${id}: nieznane pole „${f}”`);
     for (const f of check.missingFields) problems.push(`${id}: brak wymaganego pola „${f}”`);
     for (const f of check.invalidFields) problems.push(`${id}.${f.field}: ${f.message}`);

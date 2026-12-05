@@ -1,0 +1,128 @@
+/**
+ * Structured card values (template `structured`, see src/schema.ts): amount maps and effect
+ * lists become what a layer can show, before a card is checked or rendered.
+ *
+ *   amounts  {coin: 1, wood: 2}  -> row items [coin, wood|2]   (a row layer shows the field)
+ *                                -> markup ":coin: :wood|2:"   (any other layer)
+ *   effects  [{type, ...params}] -> markup, one paragraph per effect, from the effect type's
+ *                                   `text`: `{param}` placeholders become the parameter values
+ *                                   (numbers and text as written, values as `:icon:`, amounts
+ *                                   as `:icon|n:`, alternatives of amounts joined with " / ")
+ *
+ * A count of 1 is the bare icon. An amount map without a `structured` entry still renders,
+ * every key being its own icon name.
+ */
+import type { CardData, Layer, StructuredEffect, StructuredField, StructuredParam } from './schema.ts';
+import { EFFECT_PLACEHOLDER_RE, RESERVED_CARD_KEYS } from './schema.ts';
+
+const isPlain = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** An amount map: a plain object whose values are all numbers. */
+export function isAmounts(value: unknown): value is Record<string, number> {
+  return isPlain(value) && Object.values(value).every((n) => typeof n === 'number');
+}
+
+/** Amounts as `[icon, count]` pairs, zero and negative counts left out. */
+export function amountEntries(value: unknown, icons: Readonly<Record<string, string>> = {}): [string, number][] {
+  if (!isPlain(value)) return [];
+  const out: [string, number][] = [];
+  for (const [key, n] of Object.entries(value)) {
+    if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) continue;
+    out.push([icons[key] ?? key, n]);
+  }
+  return out;
+}
+
+/** Amounts as row items: `wood|2`, a count of 1 as the bare icon. */
+export function amountItems(value: unknown, icons?: Readonly<Record<string, string>>): string[] {
+  return amountEntries(value, icons).map(([icon, n]) => (n === 1 ? icon : `${icon}|${n}`));
+}
+
+/** Amounts as rich text markup: `:coin: :wood|2:`. */
+export function amountMarkup(value: unknown, icons?: Readonly<Record<string, string>>): string {
+  return amountItems(value, icons)
+    .map((item) => `:${item}:`)
+    .join(' ');
+}
+
+const iconOf = (param: StructuredParam, key: unknown) => `:${param.icons[String(key)] ?? String(key)}:`;
+
+/** One parameter value as markup (`value` undefined: the parameter's default, else empty). */
+export function paramMarkup(param: StructuredParam, value: unknown): string {
+  const v = value === undefined || value === null ? param.default : value;
+  if (v === undefined || v === null) return '';
+  switch (param.kind) {
+    case 'number':
+    case 'text':
+      return String(v);
+    case 'flag':
+      return v === true ? (param.label ?? '') : '';
+    case 'choice':
+      return typeof v === 'string' ? iconOf(param, v) : '';
+    case 'choices':
+      return (Array.isArray(v) ? v : [v]).filter((k) => typeof k === 'string').map((k) => iconOf(param, k)).join(' ');
+    case 'amounts':
+      return amountMarkup(v, param.icons);
+    case 'options':
+      return (Array.isArray(v) ? v : [v])
+        .map((option) => amountMarkup(option, param.icons))
+        .filter(Boolean)
+        .join(' / ');
+  }
+}
+
+/** One effect as markup: its type's text with the placeholders filled in. */
+export function effectMarkup(type: StructuredEffect, effect: Readonly<Record<string, unknown>>): string {
+  return type.text
+    .replace(EFFECT_PLACEHOLDER_RE, (m, name: string) => (Object.hasOwn(type.params, name) ? paramMarkup(type.params[name]!, effect[name]) : m))
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+/** An effect list as markup, one paragraph per effect. `unknown`: effect types the spec does not have. */
+export function effectsMarkup(spec: Extract<StructuredField, { kind: 'effects' }>, value: unknown): { text: string; unknown: string[] } {
+  const unknown: string[] = [];
+  const paragraphs: string[] = [];
+  for (const item of Array.isArray(value) ? value : []) {
+    if (!isPlain(item)) continue;
+    const type = typeof item.type === 'string' ? spec.types[item.type] : undefined;
+    if (!type) {
+      unknown.push(String(item.type ?? '?'));
+      continue;
+    }
+    const text = effectMarkup(type, item);
+    if (text) paragraphs.push(text);
+  }
+  return { text: paragraphs.join('\n\n'), unknown };
+}
+
+/**
+ * The card as its layers can show it: structured values replaced by row items or markup.
+ * Other values stay as they are (the same object when nothing changes).
+ */
+export function flattenCard(
+  layers: readonly Layer[],
+  structured: Readonly<Record<string, StructuredField>>,
+  card: CardData,
+): { card: CardData; warnings: string[] } {
+  const warnings: string[] = [];
+  let out: CardData | null = null;
+  const set = (key: string, value: unknown) => {
+    out ??= { ...card };
+    out[key] = value;
+  };
+  for (const [key, value] of Object.entries(card)) {
+    if ((RESERVED_CARD_KEYS as readonly string[]).includes(key)) continue;
+    const spec = structured[key];
+    if (spec?.kind === 'effects' && Array.isArray(value)) {
+      const r = effectsMarkup(spec, value);
+      for (const t of r.unknown) warnings.push(`field ${key}: unknown effect type "${t}" (types: ${Object.keys(spec.types).join(', ') || 'none'})`);
+      set(key, r.text);
+    } else if (isAmounts(value) && (spec === undefined || spec.kind === 'amounts')) {
+      const icons = spec?.icons ?? {};
+      const inRow = layers.some((l) => l.type === 'row' && l.field === key);
+      set(key, inRow ? amountItems(value, icons) : amountMarkup(value, icons));
+    }
+  }
+  return { card: out ?? card, warnings };
+}
