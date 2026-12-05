@@ -1,7 +1,10 @@
 /**
  * Card editor of an element (a card type; `#/game/<game>/element/<element>`, its tab Dane):
  *
- * - thumbnails of the cards (tap to select; add, duplicate, delete, move up/down),
+ * - thumbnails of the cards (tap to select; add, duplicate, delete, move up/down); „Nowa karta”
+ *   goes to the set picked next to it (the workshop, „Pracownia”, unless the user picks
+ *   another), and the selected card moves between sets („Przenieś do gry”, „Przenieś do
+ *   dodatku …”, „Do pracowni”; docs/studio.md, „Zestawy”),
  * - a form generated from the type's fields; every keystroke updates the live <cf-card>
  *   preview in the style shown (a longer name widens its plate), and the card saves itself
  *   shortly after (card data is shared by every style),
@@ -21,7 +24,7 @@ import { refreshAssistantContext } from './assistant-panel.ts';
 import { cardIds, moveCard, parseDeck } from './deck-doc.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
 import { cardData, cardElement, cardPlaceholder, loadTypeAssets } from './game-render.ts';
-import { kindLabel, parsePastedRows } from './game-model.ts';
+import { gameSets, kindLabel, moveActions, parsePastedRows, setLabel } from './game-model.ts';
 import { missingDesign, shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
 import { breadcrumbs, elementHead } from './nav.ts';
@@ -39,6 +42,9 @@ let previewMode: RenderMode = 'trim';
 const selected = new Map<string, string>();
 
 const copiesLabel = (n: number) => plural(n, 'kopia', 'kopie', 'kopii');
+
+/** The set „Nowa karta” adds to, per game, kept while the studio is open (default: the workshop). */
+const newCardSets = new Map<string, string>();
 
 export async function cardsView(gameId: string, typeId: string, ctx: ViewContext): Promise<HTMLElement> {
   const [gameView, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
@@ -209,7 +215,15 @@ async function editor(
       ...cards.map((c, i) => {
         const el = template ? cardElement(template, cardData(i === index ? local : c.values, c.id), 'trim', resolveAsset()) : null;
         if (el) thumbEls.push(el);
-        const b = h('button', { type: 'button', class: 'thumb', title: c.id }, el ?? cardPlaceholder(c.id), h('span', { class: 'thumb-label' }, c.id, c.count !== 1 ? ` ×${c.count}` : '', c.missing.length || c.problems.length ? ' ⚠' : ''));
+        const b = h(
+          'button',
+          { type: 'button', class: 'thumb', title: c.id },
+          el ?? cardPlaceholder(c.id),
+          h('span', { class: 'thumb-label' }, c.id, c.count !== 1 ? ` ×${c.count}` : '', c.missing.length || c.problems.length ? ' ⚠' : ''),
+          // A card outside its element's set says where it is.
+          c.set !== type.set ? h('span', { class: 'badge set-tag' }, setLabel(sets, c.set)) : null,
+        );
+        b.dataset.set = c.set;
         if (i === index) b.setAttribute('aria-current', 'true');
         b.addEventListener('click', () => void select(i));
         return h('li', {}, b);
@@ -236,12 +250,26 @@ async function editor(
     }
   };
 
+  /* ------------------------------------------------------------ sets */
+
+  const sets = gameSets(game.expansions);
+  const newSet = h('select', { ariaLabel: 'Nowa karta w zestawie', title: 'Zestaw nowej karty' });
+  for (const s of sets) newSet.append(h('option', { value: s.id, textContent: s.label }));
+  newSet.value = sets.some((s) => s.id === newCardSets.get(gameId)) ? newCardSets.get(gameId)! : 'draft';
+  newSet.addEventListener('change', () => newCardSets.set(gameId, newSet.value));
+
   const addCard = () =>
     reloadAfter(async () => {
       const { id: _id, ...values } = sampleTypeCard(game, type, 'nowa');
-      const { card, view } = await api.addCard(gameId, type.id, { values, ...(current() ? { after: current()!.id } : {}) });
+      const { card, view } = await api.addCard(gameId, type.id, { values, set: newSet.value, ...(current() ? { after: current()!.id } : {}) });
       return { view, select: card.id };
-    }, 'Dodano kartę.');
+    }, `Dodano kartę (${setLabel(sets, newSet.value)}).`);
+
+  const moveToSet = (c: CardView, set: string) =>
+    reloadAfter(async () => {
+      const { card, view } = await api.updateCard(gameId, type.id, c.id, { set });
+      return { view, select: card.id };
+    }, `Karta ${c.id} jest teraz w: ${setLabel(sets, set)}.`);
 
   const duplicate = () => {
     const c = current();
@@ -321,9 +349,24 @@ async function editor(
         return { view, select: card.id };
       }, `Karta ma teraz id ${id}.`);
     }, { class: 'small' });
+    const setRow = h(
+      'div',
+      { class: 'field card-set' },
+      h('span', { class: 'label' }, 'Zestaw: ', h('strong', {}, setLabel(sets, c.set)), c.set === type.set ? h('span', { class: 'muted small' }, ' (jak element)') : null),
+      h(
+        'div',
+        { class: 'row move-actions' },
+        ...moveActions(c.set, sets).map((a) => {
+          const b = button(a.label, () => moveToSet(c, a.set), { class: 'small move' });
+          b.dataset.set = a.set;
+          return b;
+        }),
+      ),
+    );
     formBox.replaceChildren(
       form.element,
       h('div', { class: 'field copies' }, h('label', { htmlFor: (copies.id = 'cf-copies') }, 'Liczba kopii', h('span', { class: 'kind' }, 'ile takich kart jest w grze')), copies),
+      setRow,
       h('details', { class: 'more' }, h('summary', {}, 'Id karty'), h('div', { class: 'row' }, idInput, rename), h('p', { class: 'muted small' }, 'Id nazywa plik PNG i kartę w talii; studio nadaje je samo.')),
     );
     showCardProblems(c);
@@ -407,7 +450,7 @@ async function editor(
       for (const [i, values] of parsed.rows.entries()) {
         try {
           const n = parsed.counts[i];
-          ({ view } = await api.addCard(gameId, type.id, { values, ...(n !== undefined && n !== 1 ? { count: n } : {}) }));
+          ({ view } = await api.addCard(gameId, type.id, { values, set: newSet.value, ...(n !== undefined && n !== 1 ? { count: n } : {}) }));
           added++;
         } catch (err) {
           problems.push(`Wiersz ${i + 1}: ${errorText(err)}${err instanceof ApiError && err.details.length ? ` (${err.details.join('; ')})` : ''}`);
@@ -426,7 +469,7 @@ async function editor(
       'div',
       { class: 'table-pane' },
       h('div', { class: 'table-scroll' }, table),
-      h('details', { class: 'paste', open: cards.length === 0 }, h('summary', {}, 'Wklej wiele kart z arkusza'), paste, addRows, pasteReport),
+      h('details', { class: 'paste', open: cards.length === 0 }, h('summary', {}, 'Wklej wiele kart z arkusza'), paste, h('p', { class: 'muted small' }, 'Karty trafią do zestawu wybranego przy „Nowa karta”.'), addRows, pasteReport),
     );
   };
 
@@ -466,6 +509,7 @@ async function editor(
     'div',
     { class: 'list-actions' },
     button('Nowa karta', addCard, { class: 'primary' }),
+    h('label', { class: 'new-card-set small' }, 'w: ', newSet),
     button('Duplikuj', duplicate),
     button('↑', () => move(-1), { title: 'Przesuń wyżej' }),
     button('↓', () => move(1), { title: 'Przesuń niżej' }),

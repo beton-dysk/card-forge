@@ -88,7 +88,7 @@ pattern (a placeholder matches one path segment, never `/`), so rendering stays 
 Placeholder fields are required unless the layer has `when` or `optional`; their values must
 be text or numbers without `/`. A value with no matching file is reported by `validateDeck`
 (`image not found: templates/<id>/frames/<value>.svg`) and as a render warning, and the layer
-is skipped. Reserved card keys (`id`, `count`, `vars`, `back`) cannot be placeholders.
+is skipped. Reserved card keys (`id`, `count`, `vars`, `back`, `set`) cannot be placeholders.
 
 **Recolourable zones.** One neutral frame can become red, blue or yellow per card. An image
 layer lists `zones`, each painted over the image through a mask:

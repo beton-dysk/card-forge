@@ -161,17 +161,27 @@ function collectTemplateDir(
  * Collects a studio deck for publishing (validated like the exporter, in every style and with
  * backs): the deck, the deck files its cards use, its workspace templates (and the templates
  * their assets live in, e.g. the design of a card type), and shared workspace icons.
+ *
+ * `deckText`: deck.yaml to publish instead of the workspace file (e.g. without the workshop's
+ * cards); it is what gets validated and written, and only its cards' files are copied.
  */
 export async function collectDeck(
   pub: Publication,
   ctx: { workspace: Workspace; lib: Library; studio: Set<string> },
   id: string,
+  opts: { deckText?: string } = {},
 ): Promise<void> {
-  const { workspace, lib, studio } = ctx;
+  const { workspace, studio } = ctx;
+  let lib = ctx.lib;
   if (!ID_RE.test(id)) throw new StudioError(400, 'Niepoprawny identyfikator talii.');
   const deckFile = `decks/${id}/deck.yaml`;
   if (lib.origin(deckFile) === 'public') throw new StudioError(409, `Talia „${id}” jest w repozytorium; opublikuj talię o innym identyfikatorze.`);
   if (!studio.has(deckFile)) throw new StudioError(404, `Nie ma talii „${id}” w studiu.`);
+  if (opts.deckText !== undefined) {
+    // The same library with the given deck.yaml (private origin wins over the workspace copy).
+    lib = new Library(lib.paths().map((p) => lib.file(p)!), lib.fontFaces);
+    lib.add([{ path: deckFile, origin: 'private', text: opts.deckText }]);
+  }
 
   // Validate every style and every back, exactly like the exporter does.
   let loaded;
@@ -191,7 +201,8 @@ export async function collectDeck(
   }
 
   const fromStudio = (path: string) => () => readFile(join(workspace.root, path));
-  pub.copies.set(deckFile, fromStudio(deckFile));
+  const deckText = opts.deckText;
+  pub.copies.set(deckFile, deckText === undefined ? fromStudio(deckFile) : async () => deckText);
   pub.replace.add(`decks/${id}`);
 
   // Deck files the cards refer to (art, image backs), in every style.

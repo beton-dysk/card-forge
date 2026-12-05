@@ -263,7 +263,7 @@ function routeView(route: Route): Promise<HTMLElement> {
       if (route.tab === 'export') return exportView(route.game, ctx);
       return gameView(route.game, ctx, route.tab);
     case 'new-element':
-      return typeWizardView(route.game, null, ctx, { design: route.design });
+      return typeWizardView(route.game, null, ctx, { design: route.design, set: route.set });
     case 'element':
       return route.tab === 'data' ? cardsView(route.game, route.element, ctx) : typeWizardView(route.game, route.element, ctx, { part: route.tab });
     case 'decks':

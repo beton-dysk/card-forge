@@ -101,11 +101,19 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   prompt for that intent, the first also opens the picture picker) and „Zaawansowane” (links
   to the raw views below). The header has „Gry”, „Wygląd kart” and „Zaawansowane: Talie,
   Szablony”.
-- **Game, tab Elementy** (`#/game/<game>`, `game-view.ts`): the elements with a preview card
-  and kind each („Dane”, „Pola”, „Wygląd”, „Usuń element”), „Nowy element”, „Publikuj”
-  (refused for a private game) and „Opisz grę asystentowi” (prompt for `game-setup`).
+- **Game, tab Elementy** (`#/game/<game>`, `game-view.ts`): the elements grouped by set
+  ([Zestawy](#zestawy)): „Gra podstawowa”, one section per „Dodatek: <nazwa>” and
+  „Pracownia”, each headed by its counts (elements in it, cards in it). Each element has a
+  preview card and its kind („Dane”, „Pola”, „Wygląd”, „Usuń element”) and the moves to the
+  other sets („Przenieś do gry”, „Przenieś do dodatku „…””, „Do pracowni”); an element of
+  another set with cards in this one is listed there too, with that count. Each section has
+  „Nowy element tutaj”; an empty expansion has „Usuń dodatek”. On top: „Nowy element” (it
+  starts in the workshop), „Nowy dodatek”, „Publikuj” (refused for a private game; never
+  includes the workshop) and „Opisz grę asystentowi” (prompt for `game-setup`).
 - **Game, tab Galeria** (`#/game/<game>/gallery`, `game-gallery.ts`): every card of every
-  element rendered in a grid in the shown style, grouped by element; tapping a card enlarges
+  element in the ticked sets (checkboxes „Zestawy”: „Gra podstawowa” ticked at first, each
+  expansion and „Pracownia” on request; the choice is kept per game while the studio is open
+  and shared with Eksport) rendered in a grid in the shown style, grouped by element; tapping a card enlarges
   it in a dialog with „← Poprzednia” / „Następna →” (arrow keys too). An element without a
   design in the shown style shows „Brak wyglądu w stylu „X”” with „Wybierz wygląd” (its tab
   Wygląd) and „Generator wyglądu” (`#/designs?generate=description&style=X`).
@@ -116,8 +124,9 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
 - **New element** (`#/game/<game>/new-element`, `type-wizard.ts`), every step of the wizard
   below; a saved element shows the steps on its tabs **Pola** (name, kind, steps 2 and 4) and
   **Wygląd** (design, colour zones, preview, and links to the design generator: `#/designs?generate=…`):
-  1. pick the kind (Karty, Żetony, Plansza, Inne; stored as `kind`), name the element and
-     pick a design (thumbnails);
+  1. pick the kind (Karty, Żetony, Plansza, Inne; stored as `kind`), name the element, pick
+     its set („Zestaw”: „Pracownia” by default, or the set of the section whose „Nowy element
+     tutaj” opened the wizard, `?set=`) and pick a design (thumbnails);
   2. tap a slot on the design's debug preview (or in the list under it) to give it a field:
      label (the id follows it), kind („tekst”, „tekst z ikonami”, „liczba”, „koszt /
      wartość”, „ikony”, „ilustracja”, „wybór ze zmiennej”; only the kinds the slot accepts),
@@ -133,15 +142,21 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   field ids); a removal that would drop card values asks first and then sends
   `confirmRemove`.
 - **Element, tab Dane: the card editor** (`#/game/<game>/element/<element>`, `cards-view.ts`, form in `type-form.ts`):
-  card thumbnails (tap to select; „Nowa karta”, „Duplikuj”, ↑/↓, „Usuń”), a form generated
-  from the type's fields (choices as colour buttons), the copies count and the card id; every
+  card thumbnails (tap to select; „Nowa karta” with the set it goes to, „Pracownia” unless
+  another is picked, kept per game while the studio is open; „Duplikuj”, ↑/↓, „Usuń”; a card
+  outside its element's set shows that set on its thumbnail), a form generated
+  from the type's fields (choices as colour buttons), the copies count, the card's set with
+  the moves to the other sets („Przenieś do gry”, „Przenieś do dodatku „…””, „Do pracowni”)
+  and the card id; every
   keystroke updates the live preview and the card saves itself 0.6 s later through the games
   API, whose Polish messages show under the fields. „Tabela”: one row per card, one column per
   field, edited in place; „Wklej wiele kart z arkusza” takes tab-, semicolon- or
   comma-separated rows (an optional header row names the columns, „Kopie” included; choices
-  may be keys or labels). Reordering edits `deck.yaml` through the file API. The assistant
+  may be keys or labels; pasted cards go to the set picked for „Nowa karta”). Reordering edits `deck.yaml` through the file API. The assistant
   panel carries the game and the type.
-- **Game, tab Eksport** (`#/game/<game>/export`, `export-view.ts`), without publishing: PNG of each card
+- **Game, tab Eksport** (`#/game/<game>/export`, `export-view.ts`), without publishing, the
+  cards of the ticked sets (the same „Zestawy” checkboxes as Galeria; the base game at
+  first) and the ticked elements: PNG of each card
   (`POST /studio/api/render/snap`, 600 px; tap to open, „Pobierz”), Tabletop Simulator
   sheets composed in the browser from those PNGs (`ttsSheets`; the last slot is a plain
   back), and a print view at real size with crop marks on A4 or Letter (`printPages`;
@@ -1012,6 +1027,15 @@ through the steps above together with its derived templates (one per style: the 
 reference picture) and `games/<game>/game.yaml`, in one publication. Every style is
 published. A private game (`private: true`) and a traced design are refused (409).
 
+Only the base game and the expansions are published, never the workshop
+([Zestawy](#zestawy)): a type with `set: draft` is skipped (its previously published
+`decks/<game>-<type>/` is removed, and its problems do not block publishing), workshop cards
+of the other types are taken out of the published `deck.yaml` (only the remaining cards are
+validated, so an unfinished draft card does not block it), and workshop types are taken out
+of the published `game.yaml` (comments kept). A deck whose cards are all in the workshop is
+skipped; a game with nothing outside the workshop is refused (422). The answer lists what
+was left out: `drafts: {types, cards}`.
+
 ## Gry i typy kart
 
 The studio separates the look of a card from the game it belongs to:
@@ -1033,6 +1057,9 @@ The studio separates the look of a card from the game it belongs to:
   change the compiled template.
 - **Karty**: edited per type (form, live preview, duplicate, table, assistant), stored in
   `decks/<game>-<type>/deck.yaml`.
+- **Zestaw** (set): the base game, an expansion or the workshop („Pracownia”, work in
+  progress, never published). Each type has one; a card may have its own. See
+  [Zestawy](#zestawy).
 
 ### game.yaml
 
@@ -1042,6 +1069,8 @@ private: true                  # someone else's game: never published
 styles:                        # the looks of the game; the first one is the default
   podstawowy: { label: Podstawowy }
   anime: { label: Anime }
+expansions:                    # optional: the game's expansions (id -> label)
+  zima: { label: Zima }
 variables:
   kolor:
     label: Kolor
@@ -1062,6 +1091,7 @@ types:
     colorBy: { band: kolor }   # zone (mask file name) or var of the design -> variable
   - id: wyposazenie
     name: Wyposażenie
+    set: expansion:zima        # base (default, not written), expansion:<id> or draft (the workshop)
     designs: { podstawowy: bb-frame }   # no look in „Anime” yet
     fields:
       - { id: nazwa, label: Nazwa, kind: text, slot: title, required: true, grow: x }
@@ -1075,6 +1105,8 @@ types:
 | `private` | a third-party game: it and its designs are never published (default `false`) |
 | `variables.<id>.values.<key>` | `{label, color, ...}`: `color` (`#rrggbb`) paints the zones of `colorBy`; any other key sets the design var of that name (when the design declares it). Keys are lowercase ASCII (`zolty`), labels Polish |
 | `styles.<id>.label` | the game's styles in order; the first is the default. Ids are lowercase ASCII and permanent (they name the derived templates and `{style}` art folders); the label can change. Omitted: one style `podstawowy` („Podstawowy”) |
+| `expansions.<id>.label` | the game's expansions; ids are lowercase ASCII, the label is shown as „Dodatek: <label>” (default: the id). Omitted: no expansions |
+| `types[].set` | the type's set: `base` (default; the studio does not write it), `expansion:<id>` (an id of `expansions`) or `draft` (the workshop). Its cards follow it unless they have their own `set` |
 | `types[].id`, `name` | lowercase ASCII id (the deck is `<game>-<type>`, its templates `<game>-<type>-<style>`); a type id is permanent, its name can change |
 | `types[].designs` | `{<style>: <template id>}`: the type's design in each style; a style may be missing (the element has no look there yet); a type without any design is a draft (fields only) |
 | `types[].design` | old format: one design. Still read, as the design of the first style; saving writes it as `designs` (and adds `styles` when missing), keeping comments |
@@ -1099,6 +1131,45 @@ accept); `<layer>:icon` is the icon of a badge whose icon comes from a field. On
 slot. `grow: x|y|both` makes a text element grow with its content up to `max` mm (default:
 up to the safe area), `none` keeps it fixed, omitted keeps the design's behaviour. Messages of
 the schema are Polish (the studio shows them).
+
+### Zestawy
+
+The rules of a game fix which elements and cards it has; work in progress lives apart. Every
+element and every card is in one set:
+
+| Set | In game.yaml / deck.yaml | Shown as | Galeria, Eksport | Publikuj |
+|---|---|---|---|---|
+| base game | `base` (default) | „Gra podstawowa” | shown at first | yes |
+| an expansion | `expansion:<id>` (`expansions.<id>` in game.yaml) | „Dodatek: <nazwa>” | when ticked | yes |
+| the workshop | `draft` | „Pracownia” | when ticked | never |
+
+- A type's set is `types[].set` (`base` when missing, so games written before sets are the
+  base game). A card's set is its own `set` in `deck.yaml` (a reserved card key, like
+  `count`), else its type's. A card's own set lets new cards of an expansion (or a draft
+  card) live inside a base element:
+
+  ```yaml
+  cards:
+    - { id: nozyce, nazwa: Nożyce, numer: 3 }                      # the element's set
+    - { id: sanki, set: "expansion:zima", nazwa: Sanki, numer: 9 }  # an expansion card
+    - { id: pomysl, set: draft, nazwa: Pomysł }                    # in the workshop
+  ```
+
+  The studio writes a card's `set` only when it differs from its type's; moving a card to its
+  element's set removes the key. Moving an element changes `types[].set` only, so cards
+  with their own set stay where they are. A card set naming an expansion the game does not
+  have is refused (422) and listed as the card's problem.
+- **New things start in the workshop**: „Nowy element” and „Nowa karta” put them in
+  „Pracownia” unless the user picks another set (the wizard's „Zestaw”, the select next to
+  „Nowa karta”, or „Nowy element tutaj” in a set's section). Cards added through the API or
+  by the assistant without a `set` follow their element.
+- **Moving**: „Przenieś do gry”, „Przenieś do dodatku „…”” and „Do pracowni” on an element
+  (game page) or a card (the card editor).
+- **„Nowy dodatek”** asks for a name; the id follows it („Zimowy dodatek” → `zimowy-dodatek`)
+  and is written to `expansions` after `styles`. „Usuń dodatek” removes an empty expansion.
+- **Counts**: each section of the game page shows its elements (by their own set) and cards
+  (by each card's set); `GET /studio/api/games/<game>` gives `set` and `counts` (cards per
+  set) for every type.
 
 ### Style gry
 
@@ -1196,14 +1267,14 @@ each number range), so it has a preview at once.
 |---|---|
 | `GET /studio/api/games` | games with their types and card counts |
 | `POST /studio/api/games` | `{id?, game \| text}`: creates the game (validated: schema, designs exist, slots exist and fit, variables exist), compiles its types |
-| `GET /studio/api/games/<game>` | `{game, text, problems, types: [{id, name, kind, designs, deck, cards, compiled, problems, warnings, styles: [{style, label, design, template, compiled, problems, warnings, dropped}]}]}`; `compiled` is true when every style with a design is built |
+| `GET /studio/api/games/<game>` | `{game, text, problems, types: [{id, name, kind, set, designs, deck, cards, counts, compiled, problems, warnings, styles: [{style, label, design, template, compiled, problems, warnings, dropped}]}]}`; `compiled` is true when every style with a design is built; `counts` is cards per set (`{base: 3, draft: 1}`) |
 | `PUT /studio/api/games/<game>` | `{game \| text, renames?, confirmRemove?}`: validates, migrates cards, saves (comments of unchanged parts kept), compiles |
 | `DELETE /studio/api/games/<game>` | deletes `game.yaml`, the type decks (snapshotted: „Cofnij” brings them back) and the derived templates |
 | `POST /studio/api/games/<game>/compile` | `{types?}`: rebuilds, creates missing decks |
-| `POST /studio/api/games/<game>/publish` | publishes the game (see „Publish flow”) |
-| `GET /studio/api/games/<game>/types/<type>/cards` | `{type, template, templates, deck, cards: [{id, count, values, problems, missing}], deckProblems, choices}`; `templates` maps style → derived template, `template` is the default style's |
-| `POST /studio/api/games/<game>/types/<type>/cards` | `{values, id?, count?, after?}`: adds a card; the id comes from the first text („Nożyce” → `nozyce`) or the numbers and choices (`kabel-5-czerwony`) |
-| `PUT /studio/api/games/<game>/types/<type>/cards/<card>` | `{values, id?, count?}`: `null` removes a value; `id` renames the card |
+| `POST /studio/api/games/<game>/publish` | publishes the game without the workshop (see „Publish flow”); the answer has `drafts: {types, cards}` left out |
+| `GET /studio/api/games/<game>/types/<type>/cards` | `{type, template, templates, deck, cards: [{id, count, set, values, problems, missing}], deckProblems, choices}`; `templates` maps style → derived template, `template` is the default style's; `set` is the card's set (its own, else the type's) |
+| `POST /studio/api/games/<game>/types/<type>/cards` | `{values, id?, count?, after?, set?}`: adds a card; the id comes from the first text („Nożyce” → `nozyce`) or the numbers and choices (`kabel-5-czerwony`); `set` defaults to the type's |
+| `PUT /studio/api/games/<game>/types/<type>/cards/<card>` | `{values, id?, count?, set?}`: `null` removes a value; `id` renames the card; `set` moves it (`null` or the type's set: it follows its type) |
 | `DELETE /studio/api/games/<game>/types/<type>/cards/<card>` | deletes a card; the last card takes the deck file with it |
 | `POST /studio/api/games/<game>/types/<type>/cards/<card>/duplicate` | copies a card after it |
 | `GET /studio/api/games/<game>/types/<type>/export` | the deck id, its `styles` (`[{id, label, template}]`) and where to see and export it (the element page, the game's Galeria and Eksport tabs, `render/snap` with `style`, whether it is published) |
@@ -1242,12 +1313,14 @@ stays private):
 3. „Nowa gra”: name „Bomb Busters”, tick „Cudza gra (prywatna)”, „Utwórz grę”.
 4. On the game's tab „Ustawienia” add the variable „Kolor” with values „Niebieski, Żółty,
    Czerwony” (the colours are pre-filled; adjust them with the pickers), „Zapisz grę”.
-5. Tab „Elementy”, „Nowy element” → kind „Karty”, name „Kabel”: pick the design, tap the
+5. Tab „Elementy”, „Nowy element” → kind „Karty”, name „Kabel”, set „Gra podstawowa” (a new
+   element starts in „Pracownia” otherwise): pick the design, tap the
    title slot → „Przypisz nowe pole”:
    label „Numer”, kind „liczba”, range 1–12, grows „poziomo”. Under „Kolory stref” set the
    band zone to „zmienna gry: Kolor” (this adds the „Kolor” choice field). The preview shows
    a blue card 1. „Zapisz i przejdź do kart”.
-6. On the element's tab „Dane” (the card editor), „Nowa karta”, tap „Czerwony”: the band
+6. On the element's tab „Dane” (the card editor), pick „Gra podstawowa” next to „Nowa
+   karta” (new cards go to „Pracownia” otherwise), „Nowa karta”, tap „Czerwony”: the band
    turns red at once; type the number. Cards save themselves. „Tabela” edits many cards at
    once or takes rows pasted from a spreadsheet. Tabs „Pola” and „Wygląd” change the fields
    and the design later.
@@ -1257,7 +1330,8 @@ stays private):
    plate behind it.
 8. Ask the assistant on the element's page („dodaj 3 karty wyposażenia”) or on the game page;
    „Zachowaj i otwórz karty” shows them.
-9. Tab „Galeria”: every card of both elements; tap one to enlarge it.
+9. Tab „Galeria”: every card of both elements in the base game (tick „Pracownia” or an
+   expansion to see those too); tap one to enlarge it.
 10. Tab „Eksport”: PNG of every card, TTS sheets, or the print view for a PDF. „Publikuj” is
     refused for a private game; your own game goes to the published library with it.
 11. Styles: next to the title, „Nowy styl” → „Anime”, starting from „Podstawowy”. The Galeria

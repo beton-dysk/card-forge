@@ -7,7 +7,7 @@
  * `rawGame`), not the validated GameDef, so a save does not write every default
  * (`required: false`, `colorBy: {}`) back into the file.
  */
-import { DEFAULT_STYLE, migrateGameRaw, type GameFieldKind } from '../../src/schema.ts';
+import { BASE_SET, DEFAULT_STYLE, DRAFT_SET, expansionSet, migrateGameRaw, setExpansion, type GameFieldKind, type GameSet } from '../../src/schema.ts';
 import type { DesignSlot } from '../server/game-compile.ts';
 
 /** A value of a game variable as written: a colour shorthand or an object. */
@@ -37,6 +37,8 @@ export interface RawType {
   name: string;
   /** Element kind: cards (default), tokens, board, other. */
   kind?: string;
+  /** The element's set: base (default, not written), expansion:<id> or draft. */
+  set?: string;
   description?: string;
   /** Style -> design (template id). */
   designs?: Record<string, string>;
@@ -55,6 +57,8 @@ export interface RawGame {
   private?: boolean;
   /** Looks of the whole game; the first is the default. */
   styles?: Record<string, RawStyle>;
+  /** Expansions: id -> label. */
+  expansions?: Record<string, { label?: string }>;
   variables?: Record<string, RawVariable>;
   types?: RawType[];
   [key: string]: unknown;
@@ -410,4 +414,91 @@ export function parsePastedRows(text: string, fields: readonly PasteField[], cho
     counts.push(count);
   }
   return { rows, counts, columns, problems };
+}
+
+/* ------------------------------------------------------------------ sets */
+
+/** A set of a game as the studio shows it (docs/studio.md, „Zestawy”). */
+export interface SetInfo {
+  id: GameSet;
+  /** „Gra podstawowa”, „Dodatek: <nazwa>”, „Pracownia”. */
+  label: string;
+  /** The expansion's own name (the base game and the workshop: as `label`). */
+  name: string;
+}
+
+/** The sets of a game in display order: the base game, every expansion, the workshop. */
+export function gameSets(expansions: Record<string, { label?: string } | string | undefined> | undefined): SetInfo[] {
+  const out: SetInfo[] = [{ id: BASE_SET, label: 'Gra podstawowa', name: 'Gra podstawowa' }];
+  for (const [id, e] of Object.entries(expansions ?? {})) {
+    const name = (typeof e === 'string' ? e : e?.label)?.trim() || id;
+    out.push({ id: expansionSet(id), label: `Dodatek: ${name}`, name });
+  }
+  out.push({ id: DRAFT_SET, label: 'Pracownia', name: 'Pracownia' });
+  return out;
+}
+
+/** The label of a set („Gra podstawowa”, „Dodatek: <nazwa>”, „Pracownia”); an unknown expansion shows its id. */
+export function setLabel(sets: readonly SetInfo[], set: string): string {
+  return sets.find((s) => s.id === set)?.label ?? (setExpansion(set) !== null ? `Dodatek: ${setExpansion(set)}` : set);
+}
+
+/** Where an element or a card in `current` can move: „Przenieś do gry”, „Przenieś do dodatku „…””, „Do pracowni”. */
+export function moveActions(current: string, sets: readonly SetInfo[]): { set: GameSet; label: string }[] {
+  return sets
+    .filter((s) => s.id !== current)
+    .map((s) => ({ set: s.id, label: s.id === BASE_SET ? 'Przenieś do gry' : s.id === DRAFT_SET ? 'Do pracowni' : `Przenieś do dodatku „${s.name}”` }));
+}
+
+/** Elements (by their own set) and cards (by each card's set) per set. */
+export function setCounts(types: readonly { set?: string; counts?: Record<string, number> }[]): Record<string, { elements: number; cards: number }> {
+  const out: Record<string, { elements: number; cards: number }> = {};
+  const at = (set: string) => (out[set] ??= { elements: 0, cards: 0 });
+  for (const t of types) {
+    at(t.set ?? BASE_SET).elements++;
+    for (const [set, n] of Object.entries(t.counts ?? {})) at(set).cards += n;
+  }
+  return out;
+}
+
+/** Whether a card or an element in `set` is shown when the sets `picked` are ticked (Galeria, Eksport). */
+export const inSets = (set: string | undefined, picked: ReadonlySet<string>): boolean => picked.has(set ?? BASE_SET);
+
+/** The sets Galeria and Eksport show at first: the base game only. */
+export const DEFAULT_SHOWN_SETS: readonly GameSet[] = [BASE_SET];
+
+/** Rebuilds `obj` in place with `key` right after the first of `after` it has (at the end when none). */
+function placeKey(obj: Record<string, unknown>, key: string, value: unknown, after: readonly string[]): void {
+  const entries = Object.entries(obj).filter(([k]) => k !== key);
+  const anchor = after.find((a) => Object.hasOwn(obj, a) && a !== key);
+  const at = anchor === undefined ? entries.length : entries.findIndex(([k]) => k === anchor) + 1;
+  entries.splice(at, 0, [key, value]);
+  for (const k of Object.keys(obj)) delete obj[k];
+  Object.assign(obj, Object.fromEntries(entries));
+}
+
+/** Adds an expansion named `label` (written after `styles`); returns its set (`expansion:<id>`). */
+export function addExpansion(raw: RawGame, label: string): GameSet {
+  const name = label.trim();
+  if (!name) throw new Error('Podaj nazwę dodatku.');
+  const expansions = { ...(raw.expansions ?? {}) };
+  const id = uniqueId(asciiId(name, 'dodatek', 30), Object.keys(expansions));
+  expansions[id] = { label: name };
+  placeKey(raw as Record<string, unknown>, 'expansions', expansions, ['styles', 'private', 'description', 'name']);
+  return expansionSet(id);
+}
+
+/** Removes an expansion (the caller checks that nothing is in it any more). */
+export function deleteExpansion(raw: RawGame, set: string): void {
+  const id = setExpansion(set);
+  if (id === null || !raw.expansions?.[id]) throw new Error(`Gra nie ma dodatku „${set}”.`);
+  const { [id]: _gone, ...rest } = raw.expansions;
+  if (Object.keys(rest).length) raw.expansions = rest;
+  else delete raw.expansions;
+}
+
+/** Puts an element into a set: `set` is written after `kind` (the base game, the default, is not written). */
+export function setTypeSet(type: RawType, set: string): void {
+  if (set === BASE_SET) delete type.set;
+  else placeKey(type as unknown as Record<string, unknown>, 'set', set, ['kind', 'name', 'id']);
 }

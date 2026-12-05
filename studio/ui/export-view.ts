@@ -1,6 +1,8 @@
 /**
  * Export of a game (`#/game/<game>/export`, the game's tab Eksport), every element at once, in
- * the style shown (the style switcher), without publishing (a private game exports too):
+ * the style shown (the style switcher), without publishing (a private game exports too). The
+ * set filter picks the sets exported: the base game at first, expansions and the workshop by
+ * ticking them (a card's own `set`, else its element's):
  *
  * - PNG: each card rendered by the server's render session (`POST /studio/api/render/snap`);
  *   tap a card to open it, „Pobierz” saves it;
@@ -11,13 +13,16 @@
  */
 import { expandCounts, PAPER, printLayout, printPages, ttsSheets, type Paper } from '../../src/export/layout.ts';
 import type { LoadedDeck, LoadedTemplate } from '../../src/loader.ts';
+import { cardSet, type GameSet } from '../../src/schema.ts';
 import { api } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
 import { cardElement, loadTypeAssets } from './game-render.ts';
 import { shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
+import { setCounts } from './game-model.ts';
 import { gameHead } from './nav.ts';
+import { setFilter, shownSets } from './set-filter.ts';
 import type { ViewContext } from './view.ts';
 
 const SNAP_WIDTH = 600;
@@ -25,6 +30,7 @@ const SNAP_WIDTH = 600;
 interface TypeAssets {
   id: string;
   name: string;
+  set: GameSet;
   deck: LoadedDeck;
   template: LoadedTemplate;
 }
@@ -56,7 +62,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
   for (const t of view.types) {
     const { template, deck } = t.designs[style.id] ? await loadTypeAssets(lib, gameId, t.id, style.id) : { template: null, deck: null };
     // The deck must be open in the style (a style just added may not be in deck.yaml until the game compiles).
-    if (template && deck?.cards.length && (deck.style === style.id || deck.style === null)) types.push({ id: t.id, name: t.name, deck, template });
+    if (template && deck?.cards.length && (deck.style === style.id || deck.style === null)) types.push({ id: t.id, name: t.name, set: t.set, deck, template });
     else skipped.push(`${t.name}: ${!t.designs[style.id] ? `brak wyglądu w stylu „${style.label}”` : template ? 'brak kart' : 'brak wyglądu'}`);
   }
   /** File names carry the style when the game has several. */
@@ -66,17 +72,36 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
     return h('main', { class: 'page' }, ...head, h('p', {}, 'Nie ma jeszcze kart do eksportu.'), skipped.length ? h('ul', { class: 'muted' }, ...skipped.map((s) => h('li', {}, s))) : null);
   }
 
+  /** Ticked sets; the cards of an element in them. */
+  let sets = shownSets(gameId);
+  const cardsOf = (t: TypeAssets) => t.deck.cards.filter((c) => sets.has(cardSet(t, c)));
   const picked = new Set(types.map((t) => t.id));
-  const pickers = h(
-    'div',
-    { class: 'controls' },
-    ...types.map((t) => {
-      const box = h('input', { type: 'checkbox', checked: true });
-      box.addEventListener('change', () => (box.checked ? picked.add(t.id) : picked.delete(t.id)));
-      return h('label', { class: 'check' }, box, ` ${t.name} (${cardsLabel(t.deck.cards.length)})`);
-    }),
+  const pickers = h('div', { class: 'controls' });
+  const renderPickers = () => {
+    const shown = types.filter((t) => cardsOf(t).length);
+    pickers.replaceChildren(
+      ...(shown.length
+        ? shown.map((t) => {
+            const box = h('input', { type: 'checkbox', checked: picked.has(t.id) });
+            box.dataset.element = t.id;
+            box.addEventListener('change', () => (box.checked ? picked.add(t.id) : picked.delete(t.id)));
+            return h('label', { class: 'check' }, box, ` ${t.name} (${cardsLabel(cardsOf(t).length)})`);
+          })
+        : [h('p', { class: 'muted' }, 'W zaznaczonych zestawach nie ma kart.')]),
+    );
+  };
+  renderPickers();
+  const cardsPerSet = Object.fromEntries(Object.entries(setCounts(view.types)).map(([set, n]) => [set, n.cards]));
+  const filter = setFilter(
+    gameId,
+    view.game?.expansions,
+    (next) => {
+      sets = next;
+      renderPickers();
+    },
+    cardsPerSet,
   );
-  const chosen = () => types.filter((t) => picked.has(t.id));
+  const chosen = () => types.filter((t) => picked.has(t.id) && cardsOf(t).length);
   const progress = h('p', { class: 'muted', role: 'status' });
 
   /* ------------------------------------------------------------ PNG */
@@ -84,7 +109,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
   const pngBox = h('div', { class: 'png-grid' });
   const renderPng = async () => {
     pngBox.replaceChildren();
-    const list = chosen().flatMap((t) => t.deck.cards.map((c) => ({ t, c })));
+    const list = chosen().flatMap((t) => cardsOf(t).map((c) => ({ t, c })));
     let done = 0;
     let failed = 0;
     for (const { t, c } of list) {
@@ -111,7 +136,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
   const renderTts = async () => {
     ttsBox.replaceChildren();
     for (const t of chosen()) {
-      const physical = expandCounts(t.deck.cards);
+      const physical = expandCounts(cardsOf(t));
       const sheets = ttsSheets(physical, { size: t.template.def.size, maxCardWidth: SNAP_WIDTH });
       for (const [n, sheet] of sheets.entries()) {
         progress.textContent = `Arkusz TTS ${t.name} ${n + 1}/${sheets.length}…`;
@@ -160,8 +185,9 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
     const ready: Promise<unknown>[] = [];
     for (const t of chosen()) {
       const layout = printLayout(t.template.def.size, paper.value as Paper, 0);
-      const byId = new Map(t.deck.cards.map((c) => [c.id, c]));
-      for (const page of printPages(expandCounts(t.deck.cards), layout)) {
+      const cards = cardsOf(t);
+      const byId = new Map(cards.map((c) => [c.id, c]));
+      for (const page of printPages(expandCounts(cards), layout)) {
         const sheet = h('div', { class: 'print-page', style: `width:${layout.paper.width}mm;height:${layout.paper.height}mm` });
         for (const placed of page.cards) {
           const el = cardElement(t.template, byId.get(placed.id)!, 'trim', t.deck.resolveAsset);
@@ -199,6 +225,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
     { class: 'page export-page' },
     ...head,
     h('p', { class: 'lead' }, `Eksport w stylu „${style.label}”${multi ? ' (inny styl: przełącznik wyżej)' : ''}. Działa bez publikowania, także dla prywatnej gry.`),
+    filter,
     pickers,
     skipped.length ? h('p', { class: 'muted small' }, `Pominięte: ${skipped.join('; ')}.`) : null,
     progress,

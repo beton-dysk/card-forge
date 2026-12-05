@@ -198,6 +198,9 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await expect(page.getByRole('radio', { name: 'Karty' })).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('.generator-links').getByRole('link', { name: 'Nowy wygląd z opisu' })).toHaveAttribute('href', '#/designs?generate=description');
   await page.getByLabel('Nazwa elementu').fill('Kabel');
+  // A new element starts in the workshop („Pracownia”); this one goes straight into the base game.
+  await expect(page.getByLabel('Zestaw', { exact: true })).toHaveValue('draft');
+  await page.getByLabel('Zestaw', { exact: true }).selectOption('base');
   await page.locator('.design-pick[data-design="bb-ramka"]').click();
   await expect(page.locator('.slot-layer .slot')).toHaveCount(3);
   await assignSlot(page, 'title', 'Numer', 'number');
@@ -217,6 +220,8 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await expect(page.locator('nav.tabs').getByRole('link')).toHaveText(['Dane', 'Pola', 'Wygląd']);
   await expect(page.locator('nav.tabs').getByRole('link', { name: 'Dane' })).toHaveAttribute('aria-current', 'page');
   const kabel = (gameFile().types as Record<string, unknown>[])[0]!;
+  // The base game is the default set: it is not written.
+  expect(kabel).not.toHaveProperty('set');
   expect(kabel).toMatchObject({
     id: 'kabel',
     name: 'Kabel',
@@ -232,6 +237,9 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   // A new Kabel card: picking a colour recolours the preview at once and saves.
   const preview = page.locator('.preview-pane cf-card');
   await expect(preview.locator('.cf-card')).toBeVisible();
+  // New cards go to the workshop unless another set is picked (kept for the game while the studio is open).
+  await expect(page.getByLabel('Nowa karta w zestawie')).toHaveValue('draft');
+  await page.getByLabel('Nowa karta w zestawie').selectOption('base');
   await page.getByRole('button', { name: 'Nowa karta' }).click();
   await expect(page.locator('.thumbs li')).toHaveCount(2);
   const zone = preview.locator('.cf-zone').first();
@@ -248,6 +256,7 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await page.getByRole('link', { name: 'Nowy element' }).click();
   await page.getByRole('radio', { name: 'Żetony' }).click();
   await page.getByLabel('Nazwa elementu').fill('Wyposażenie');
+  await page.getByLabel('Zestaw', { exact: true }).selectOption('base');
   await expect(page.locator('.wizard-step input[placeholder="np. kabel"]')).toHaveValue('wyposazenie');
   await page.locator('.design-pick[data-design="bb-ramka"]').click();
   await assignSlot(page, 'title', 'Nazwa');
@@ -325,6 +334,11 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   // From the game page: „Dodaj 2 karty wyposażenia” -> „Zachowaj i otwórz karty” opens the element's cards.
   await page.locator('nav.crumb').getByRole('link', { name: 'Bomb Busters' }).click();
   await expect(page.locator('.type-card[data-type="wyposazenie"] .badge.kind')).toHaveText('Żetony');
+  // Sets: both elements are in the base game; the workshop is empty.
+  await expect(page.locator('.set-section')).toHaveCount(2);
+  await expect(page.locator('.set-section[data-set="base"] .type-card')).toHaveCount(2);
+  await expect(page.locator('.set-section[data-set="base"] h2')).toContainText('2 elementy');
+  await expect(page.locator('.set-section[data-set="draft"] .type-card')).toHaveCount(0);
   const gamePanel = page.locator('aside.assistant[data-view="game"]');
   await gamePanel.getByLabel('Prośba do asystenta').fill('Dodaj 2 karty wyposażenia');
   await gamePanel.getByRole('button', { name: 'Zaplanuj' }).click();

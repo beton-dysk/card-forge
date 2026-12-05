@@ -1,17 +1,22 @@
 /**
  * Galeria of a game (`#/game/<game>/gallery`): every card of every element rendered in a grid,
- * grouped by element, in the style shown (the switcher re-renders it in another style). Tap a card to enlarge it (a dialog with the previous/next card; arrow
- * keys work too). Read only: the cards are edited in the element's tab Dane.
+ * grouped by element, in the style shown (the switcher re-renders it in another style). The
+ * set filter picks which sets are shown (the base game at first; expansions and the workshop
+ * by ticking them; a card's own `set`, else its element's). Tap a card to enlarge it (a dialog
+ * with the previous/next card; arrow keys work too). Read only: the cards are edited in the
+ * element's tab Dane.
  */
 import type { LoadedDeck, LoadedTemplate } from '../../src/loader.ts';
-import type { CardData } from '../../src/schema.ts';
-import { api } from './api.ts';
+import { cardSet, type CardData } from '../../src/schema.ts';
+import { api, type TypeStatus } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { button, cardsLabel, h } from './dom.ts';
 import { cardElement, loadTypeAssets } from './game-render.ts';
 import { missingDesign, shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary } from './library.ts';
 import { gameHead } from './nav.ts';
+import { setCounts } from './game-model.ts';
+import { setFilter, shownSets } from './set-filter.ts';
 import { elementHash, elementKindLabel } from './routes.ts';
 import type { ViewContext } from './view.ts';
 
@@ -27,7 +32,7 @@ export async function gameGalleryView(gameId: string, ctx: ViewContext): Promise
   const head = gameHead({ id: gameId, name: view.game?.name ?? gameId, private: view.game?.private }, 'gallery', styleSwitcher(gameId, view, ctx));
   const style = shownStyle(gameId, view.game?.styles ?? {});
   const all: Shown[] = [];
-  const sections: HTMLElement[] = [];
+  const grid = h('div', { class: 'gallery-sets' });
 
   /* ------------------------------------------------------------ enlarged card */
 
@@ -65,33 +70,47 @@ export async function gameGalleryView(gameId: string, ctx: ViewContext): Promise
 
   /* ------------------------------------------------------------ grid */
 
+  // Each element's look and cards in the style, loaded once; the filter only re-draws.
+  const loaded: { t: TypeStatus; template: LoadedTemplate | null; deck: LoadedDeck | null }[] = [];
   for (const t of view.types) {
-    const title = h('h2', {}, h('a', { href: elementHash(gameId, t.id) }, t.name), h('span', { class: 'badge kind' }, elementKindLabel(t.kind)));
-    const section = h('section', { class: 'gallery-element' }, title);
-    section.dataset.element = t.id;
-    if (!t.designs[style.id]) {
-      section.append(missingDesign(gameId, t.id, style));
-      sections.push(section);
-      continue;
-    }
-    const { template, deck } = await loadTypeAssets(lib, gameId, t.id, style.id);
-    if (!template || !deck?.cards.length) {
-      section.append(h('p', { class: 'muted' }, template ? 'Brak kart.' : 'Element nie ma jeszcze zbudowanego wyglądu w tym stylu.'));
-      sections.push(section);
-      continue;
-    }
-    section.append(h('p', { class: 'muted small' }, cardsLabel(deck.cards.length)));
-    const grid = h('ul', { class: 'gallery-grid' });
-    for (const card of deck.cards) {
-      const index = all.push({ element: t.name, template, deck, card }) - 1;
-      const b = h('button', { type: 'button', class: 'gallery-card', title: `Powiększ: ${card.id}` }, cardElement(template, card, 'trim', deck.resolveAsset));
-      b.dataset.card = card.id;
-      b.addEventListener('click', () => show(index));
-      grid.append(h('li', {}, b, h('span', { class: 'gallery-label' }, `${card.id}${card.count !== 1 ? ` ×${card.count}` : ''}`)));
-    }
-    section.append(grid);
-    sections.push(section);
+    loaded.push({ t, ...(t.designs[style.id] ? await loadTypeAssets(lib, gameId, t.id, style.id) : { template: null, deck: null }) });
   }
+
+  const render = (picked: Set<string>) => {
+    all.length = 0;
+    const sections: HTMLElement[] = [];
+    for (const { t, template, deck } of loaded) {
+      const cards = (deck?.cards ?? []).filter((c) => picked.has(cardSet(t, c)));
+      // An element with nothing in the ticked sets is left out (it may have cards elsewhere).
+      if (!picked.has(t.set) && !cards.length) continue;
+      const title = h('h2', {}, h('a', { href: elementHash(gameId, t.id) }, t.name), h('span', { class: 'badge kind' }, elementKindLabel(t.kind)));
+      const section = h('section', { class: 'gallery-element' }, title);
+      section.dataset.element = t.id;
+      sections.push(section);
+      if (!t.designs[style.id]) {
+        section.append(missingDesign(gameId, t.id, style));
+        continue;
+      }
+      if (!template || !cards.length) {
+        section.append(h('p', { class: 'muted' }, template ? (deck?.cards.length ? 'Brak kart w zaznaczonych zestawach.' : 'Brak kart.') : 'Element nie ma jeszcze zbudowanego wyglądu w tym stylu.'));
+        continue;
+      }
+      section.append(h('p', { class: 'muted small' }, cardsLabel(cards.length)));
+      const list = h('ul', { class: 'gallery-grid' });
+      for (const card of cards) {
+        const index = all.push({ element: t.name, template, deck: deck!, card }) - 1;
+        const b = h('button', { type: 'button', class: 'gallery-card', title: `Powiększ: ${card.id}` }, cardElement(template, card, 'trim', deck!.resolveAsset));
+        b.dataset.card = card.id;
+        b.addEventListener('click', () => show(index));
+        list.append(h('li', {}, b, h('span', { class: 'gallery-label' }, `${card.id}${card.count !== 1 ? ` ×${card.count}` : ''}`)));
+      }
+      section.append(list);
+    }
+    grid.replaceChildren(...(sections.length ? sections : [h('p', { class: 'muted' }, 'W zaznaczonych zestawach nie ma elementów ani kart.')]));
+  };
+  render(shownSets(gameId));
+  const cardsPerSet = Object.fromEntries(Object.entries(setCounts(view.types)).map(([set, n]) => [set, n.cards]));
+  const filter = view.game ? setFilter(gameId, view.game.expansions, render, cardsPerSet) : null;
 
   return h(
     'main',
@@ -100,8 +119,9 @@ export async function gameGalleryView(gameId: string, ctx: ViewContext): Promise
       'div',
       {},
       ...head,
-      view.types.length ? h('p', { class: 'lead' }, 'Wszystkie karty gry. Dotknij karty, aby ją powiększyć.') : h('p', { class: 'muted' }, 'Gra nie ma jeszcze elementów.'),
-      ...sections,
+      view.types.length ? h('p', { class: 'lead' }, 'Karty gry w zaznaczonych zestawach. Dotknij karty, aby ją powiększyć.') : h('p', { class: 'muted' }, 'Gra nie ma jeszcze elementów.'),
+      view.types.length ? filter : null,
+      grid,
       dialog,
     ),
     assistantPanel({ view: 'game', game: gameId, refresh: ctx.rerender }),
