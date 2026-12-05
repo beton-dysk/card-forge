@@ -22,3 +22,7 @@ mode = "auto"
 [test]
 # Test command run by CI and by workers, e.g. "uv run pytest -q" or "npm test". Empty = no tests.
 cmd = "npm ci && npm test"
+
+[risk]
+# Diff size alone is not a risk for this project (pre-MVP); protected paths still need a human.
+max_lines = 1000000
