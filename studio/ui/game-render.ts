@@ -7,7 +7,7 @@ import { parse, stringify } from 'yaml';
 import { templateFields } from '../../src/fields.ts';
 import { Library, type LibraryFile } from '../../src/library.ts';
 import { loadDeck, loadTemplate, withStyle, type LoadedDeck, type LoadedTemplate } from '../../src/loader.ts';
-import { typeAssetId, typeStyleAssetId, type CardData, type GameDef, type GameType } from '../../src/schema.ts';
+import { typeAssetId, typeStyleAssetId, type Binding, type CardData, type GameDef, type GameType } from '../../src/schema.ts';
 import type { CfCardElement } from '../../src/element.ts';
 import type { RenderMode } from '../../src/units.ts';
 import { compileType, GENERATED_MARK, type DesignLike } from '../server/game-compile.ts';
@@ -55,7 +55,8 @@ export function cardPlaceholder(text: string): HTMLElement {
 }
 
 /**
- * The derived template of a card type built in the browser (not saved): a copy of the
+ * The derived template of a card type built in the browser (not saved), with `bind` (default:
+ * the bindings of its first style with a design): a copy of the
  * library with the compiled template.yaml and the design's icons in the type's directory,
  * exactly as the server writes them.
  */
@@ -65,8 +66,9 @@ export async function compileInBrowser(
   game: GameDef,
   type: GameType,
   design: Design,
+  bind?: Record<string, Binding>,
 ): Promise<{ template: LoadedTemplate; warnings: string[]; dropped: string[] }> {
-  const compiled = compileType(gameId, game, type, design);
+  const compiled = compileType(gameId, game, type, design, undefined, bind);
   const assetId = typeAssetId(gameId, type.id);
   const dir = `templates/${assetId}`;
   const files: LibraryFile[] = lib.paths().filter((p) => !p.startsWith(`${dir}/`)).map((p) => lib.file(p)!);

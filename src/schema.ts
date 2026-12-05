@@ -276,6 +276,11 @@ const varName = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/, 'must be a CSS cust
  *                                              effect type's `text` with `{param}` placeholders
  *
  * `icons` maps a value key to its icon name (a key without one is its own icon name).
+ *
+ * Derived entries are not card fields but views of one (the studio binds design slots to
+ * them, docs/studio.md „Wiązania miejsc”): `amounts` with `from` (and `only` or `without`)
+ * shows part of another field's amounts, `count` one count of it as a number. `data` marks a
+ * card field that no layer shows (game data), so a card may carry it.
  */
 
 /** Kinds of an effect parameter (game.yaml `effects`, and the compiled `structured` block). */
@@ -299,13 +304,31 @@ export const StructuredEffectSchema = z.strictObject({
   params: z.record(z.string(), StructuredParamSchema).default({}),
 });
 
+const amountKeys = z.array(z.string().min(1)).min(1);
+
 export const StructuredFieldSchema = z.discriminatedUnion(
   'kind',
   [
-    z.strictObject({ kind: z.literal('amounts'), icons: structuredIcons }),
+    z
+      .strictObject({
+        kind: z.literal('amounts'),
+        icons: structuredIcons,
+        /** A view of another field's amounts (the key itself is not a card field then). */
+        from: fieldName.optional(),
+        /** With `from`: only these value keys … */
+        only: amountKeys.optional(),
+        /** … or every key except these. */
+        without: amountKeys.optional(),
+      })
+      .refine((s) => s.from !== undefined || (s.only === undefined && s.without === undefined), { message: 'only and without need from' })
+      .refine((s) => s.only === undefined || s.without === undefined, { message: 'use only or without, not both' }),
     z.strictObject({ kind: z.literal('effects'), types: z.record(z.string(), StructuredEffectSchema).default({}) }),
+    /** One count of another field's amounts (`from`, value key `key`): a number, absent when 0. */
+    z.strictObject({ kind: z.literal('count'), from: fieldName, key: z.string().min(1) }),
+    /** A card field the template knows but does not show (game data): never an unknown field. */
+    z.strictObject({ kind: z.literal('data') }),
   ],
-  { error: () => 'unknown structured kind; expected amounts or effects' },
+  { error: () => 'unknown structured kind; expected amounts, effects, count or data' },
 );
 
 export const TemplateSchema = z
@@ -559,8 +582,9 @@ export type FontRegistry = z.output<typeof FontRegistrySchema>;
 /*
  * games/<game>/game.yaml (studio, docs/studio.md "Gry i typy kart"): a game names its
  * variables (e.g. kolor: niebieski, zolty, czerwony), its styles (looks of the whole game,
- * the first is the default) and its card types. A card type is a fixed set of fields mapped
- * to slots (layer ids) plus one design (a template) per style. The studio compiles each type
+ * the first is the default) and its card types. A card type is a fixed set of fields (the
+ * data columns of its cards) plus one design (a template) per style, whose slots (layer ids)
+ * bind to any of the fields (`designs.<style>.bind`). The studio compiles each type
  * and style into a derived template templates/<game>-<type>-<style>/ and keeps the type's
  * cards, shared by every style, in decks/<game>-<type>/deck.yaml. Messages are Polish: the
  * studio shows them.
@@ -589,6 +613,8 @@ const gameFieldId = z
   });
 const gameLabel = z.string({ error: 'musi być tekstem' }).trim().min(1, 'nie może być puste').max(80, 'najwyżej 80 znaków');
 const layerRef = z.string().regex(ID_RE, 'identyfikator warstwy wyglądu');
+/** A slot of a design: a layer id, `<layer>:icon` for a badge's icon. */
+const SLOT_RE = /^[A-Za-z][A-Za-z0-9_-]*(?::icon)?$/;
 
 const gameIconName = z.string({ error: 'musi być tekstem' }).regex(ICON_RE, 'nazwa ikony: małe litery bez polskich znaków, cyfry, _ lub -, na początku litera');
 
@@ -637,10 +663,10 @@ export const GameFieldSchema = z
     /** For `choice`: the game variable whose values the field picks. */
     variable: z.string().regex(GAME_ID_RE, 'identyfikator zmiennej: małe litery, cyfry, _ lub -').optional(),
     /**
-     * Layer id of the design that shows the field (`<layer>:icon` for a badge's icon). Optional
-     * for `choice` (a colour variable needs no slot) and while the type has no design yet.
+     * Legacy (before per-style bindings): the slot of the field in every style. Parsed into
+     * the `bind` of every style that has a design (migrateGameRaw rewrites it); never required.
      */
-    slot: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*(?::icon)?$/, 'miejsce: identyfikator warstwy wyglądu').optional(),
+    slot: z.string().regex(SLOT_RE, 'miejsce: identyfikator warstwy wyglądu').optional(),
     /** A card must have a value. An optional field hides its element (`when`) when empty. */
     required: z.boolean().default(false),
     /** Longer content widens (x), heightens (y) or both its element; `none` keeps the box fixed; omitted: as in the design. */
@@ -672,7 +698,93 @@ const styleId = z
   .string({ error: 'musi być tekstem' })
   .max(40, 'najwyżej 40 znaków')
   .regex(GAME_ID_RE, 'identyfikator stylu: małe litery bez polskich znaków, cyfry, _ lub -, na początku litera');
-const designId = z.string({ error: 'musi być tekstem' }).regex(ID_RE, 'identyfikator wyglądu (szablonu)');
+/**
+ * A design id: the name of its directory in templates/. Any name the workspace allows for a
+ * directory (letters of any script, digits, `_`, `-`, `.`, space, parentheses), so every
+ * template the studio lists as a design can be picked.
+ */
+export const DESIGN_ID_RE = /^[\p{L}\p{N}_(][\p{L}\p{N}_ .()-]*$/u;
+const designId = z.string({ error: 'wygląd: podaj identyfikator szablonu (nazwę katalogu w templates/, np. ramka-dzien)' }).superRefine((s, ctx) => {
+  if (DESIGN_ID_RE.test(s) && s.length <= 120) return;
+  ctx.addIssue({
+    code: 'custom',
+    message: `wygląd „${s.length > 60 ? `${s.slice(0, 60)}…` : s}” nie jest identyfikatorem szablonu; podaj nazwę katalogu w templates/ (np. ramka-dzien: litery, cyfry, _, -, kropka, bez ukośników)`,
+  });
+});
+
+/*
+ * Bindings (docs/studio.md, „Wiązania miejsc”): a type's fields are the data columns of its
+ * cards; a design in a style binds its slots to any of them. A binding is
+ *
+ *   nazwa                        a field id: the slot shows the field
+ *   koszt.coin                   one count of an amounts field (a number for a value or badge slot)
+ *   {field: koszt, only: [coin]} part of an amounts field (`only` some keys, or `without` some)
+ *
+ * Fields without a binding are data only; a slot without one is left out of the cards.
+ */
+const BINDING_RE = /^([A-Za-z_][A-Za-z0-9_-]*)(?:\.([a-z0-9][a-z0-9_-]*))?$/;
+
+export type Binding = string | { field: string; only?: string[]; without?: string[] };
+
+/** A binding as written, or a Polish problem. */
+export function parseBinding(value: unknown): { binding: Binding } | { problem: string } {
+  const bad = { problem: 'wiązanie: podaj pole („nazwa”), jedną ilość („koszt.coin”) albo {field: koszt, only: [...]} / {field: koszt, without: [...]}' };
+  if (typeof value === 'string') return BINDING_RE.test(value) ? { binding: value } : { problem: `wiązanie „${value}”: ${bad.problem.slice('wiązanie: '.length)}` };
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return bad;
+  const o = value as Record<string, unknown>;
+  const extra = Object.keys(o).filter((k) => k !== 'field' && k !== 'only' && k !== 'without');
+  if (extra.length) return { problem: `wiązanie: nieznane klucze ${extra.join(', ')} (field, only albo without)` };
+  if (typeof o.field !== 'string' || !FIELD_RE.test(o.field)) return bad;
+  const keys = (v: unknown) => Array.isArray(v) && v.length > 0 && v.every((k) => typeof k === 'string' && VALUE_KEY_RE.test(k));
+  if (o.only !== undefined && o.without !== undefined) return { problem: `wiązanie pola „${o.field}”: podaj only albo without, nie oba` };
+  if (o.only !== undefined && !keys(o.only)) return { problem: `wiązanie pola „${o.field}”: only to lista kluczy słownika` };
+  if (o.without !== undefined && !keys(o.without)) return { problem: `wiązanie pola „${o.field}”: without to lista kluczy słownika` };
+  return { binding: { field: o.field, ...(o.only !== undefined ? { only: o.only as string[] } : {}), ...(o.without !== undefined ? { without: o.without as string[] } : {}) } };
+}
+
+/** The field a binding reads and, for one count, the value key. */
+export function bindingField(binding: Binding): { field: string; key?: string } {
+  if (typeof binding !== 'string') return { field: binding.field };
+  const m = BINDING_RE.exec(binding);
+  return m?.[2] !== undefined ? { field: m[1]!, key: m[2] } : { field: binding };
+}
+
+const BindingSchema = z.unknown().transform((v, ctx): Binding => {
+  const r = parseBinding(v);
+  if ('problem' in r) {
+    ctx.addIssue({ code: 'custom', message: r.problem });
+    return z.NEVER;
+  }
+  return r.binding;
+});
+
+/** The design of a type in a style: a template id, or `{design, bind}` (slot -> binding). */
+const DesignRefSchema = z.preprocess(
+  (v) => (typeof v === 'string' ? { design: v } : v),
+  z.strictObject(
+    {
+      design: designId,
+      bind: z.record(z.string().regex(SLOT_RE, 'miejsce: identyfikator warstwy wyglądu (albo <warstwa>:icon)'), BindingSchema).optional(),
+    },
+    { error: (iss) => (iss.code === 'invalid_type' ? 'wygląd: podaj identyfikator szablonu albo {design: <szablon>, bind: {<miejsce>: <pole>}}' : undefined) },
+  ),
+);
+
+/** A design entry as written (string or object): its template id and bindings (undefined when not given). */
+export function designRef(value: unknown): { design?: string; bind?: Record<string, unknown> } {
+  if (typeof value === 'string') return { design: value };
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+  const o = value as Record<string, unknown>;
+  return {
+    ...(typeof o.design === 'string' ? { design: o.design } : {}),
+    ...(o.bind !== null && typeof o.bind === 'object' && !Array.isArray(o.bind) ? { bind: o.bind as Record<string, unknown> } : {}),
+  };
+}
+
+/** A design entry to write: the bare template id without bindings, else `{design, bind}`. */
+export function writeDesignRef(design: string, bind: Record<string, unknown> | undefined): string | { design: string; bind: Record<string, unknown> } {
+  return bind && Object.keys(bind).length ? { design, bind } : design;
+}
 
 /** The style a game written before styles gets (its types' `design` belongs to it). */
 export const DEFAULT_STYLE = { id: 'podstawowy', label: 'Podstawowy' } as const;
@@ -736,8 +848,11 @@ export const GameTypeSchema = z
     set: GameSetSchema.default(BASE_SET),
     /** Old format (before styles): the design of the default style. Parsed into `designs`. */
     design: designId.optional(),
-    /** Style id -> template id of the design (look only). A type without any design cannot be compiled yet. */
-    designs: z.record(styleId, designId).default({}),
+    /**
+     * Style id -> the design (look only): a template id, or `{design, bind}` with the slot
+     * bindings of that style. A type without any design cannot be compiled yet.
+     */
+    designs: z.record(styleId, DesignRefSchema).default({}),
     fields: z.array(GameFieldSchema).min(1, 'typ karty potrzebuje co najmniej jednego pola'),
     /** Design var or zone name -> game variable: the zone (var) takes the colour of the card's value. */
     colorBy: z.record(z.string().regex(CSS_VAR_RE, 'nazwa strefy albo zmiennej wyglądu'), z.string().regex(GAME_ID_RE, 'identyfikator zmiennej gry')).default({}),
@@ -754,16 +869,35 @@ export const GameTypeSchema = z
         if (slots.has(f.slot)) ctx.addIssue({ code: 'custom', path: ['fields', i, 'slot'], message: `miejsce „${f.slot}” ma już pole „${t.fields[slots.get(f.slot)!]!.id}”` });
         slots.set(f.slot, i);
       }
-      if ((t.design !== undefined || Object.keys(t.designs).length > 0) && f.slot === undefined && f.kind !== 'choice') {
-        ctx.addIssue({ code: 'custom', path: ['fields', i, 'slot'], message: `pole „${f.id}” nie ma miejsca na karcie (slot)` });
-      }
     });
+    // Bindings name fields of the type (slots are checked against the design by the studio).
+    for (const [style, ref] of Object.entries(t.designs)) {
+      for (const [slot, binding] of Object.entries(ref.bind ?? {})) {
+        const problem = bindingProblem(t.fields, binding);
+        if (problem) ctx.addIssue({ code: 'custom', path: ['designs', style, 'bind', slot], message: problem });
+      }
+    }
     for (const [target, variable] of Object.entries(t.colorBy)) {
       if (!t.fields.some((f) => f.kind === 'choice' && f.variable === variable)) {
         ctx.addIssue({ code: 'custom', path: ['colorBy', target], message: `żadne pole wyboru tego typu nie wybiera zmiennej „${variable}”` });
       }
     }
   });
+
+/** Why a binding does not fit the type's fields (Polish), or null. Value keys are checked with the game's variables. */
+export function bindingProblem(fields: readonly Pick<GameField, 'id' | 'kind'>[], binding: Binding, variables?: Record<string, GameVariable>, variableOf?: (field: string) => string | undefined): string | null {
+  const { field, key } = bindingField(binding);
+  const f = fields.find((x) => x.id === field);
+  if (!f) return `wiązanie do pola „${field}”, którego typ nie ma (pola: ${fields.map((x) => x.id).join(', ') || 'brak'})`;
+  const partial = key !== undefined || typeof binding !== 'string';
+  if (partial && f.kind !== 'amounts') return `„${typeof binding === 'string' ? binding : field}”: część pola (jedna ilość, only, without) ma tylko pole kosztu / ilości (amounts), a „${field}” jest innego rodzaju`;
+  if (!partial || !variables || !variableOf) return null;
+  const known = Object.keys(variables[variableOf(field) ?? '']?.values ?? {});
+  if (!known.length) return null;
+  const keys = key !== undefined ? [key] : typeof binding === 'string' ? [] : [...(binding.only ?? []), ...(binding.without ?? [])];
+  const unknown = keys.filter((k) => !known.includes(k));
+  return unknown.length ? `pole „${field}” nie ma wartości ${unknown.map((k) => `„${k}”`).join(', ')} (słownik: ${known.join(', ')})` : null;
+}
 
 /** Effect parameter kinds that name a game variable (`variable`). */
 export const VARIABLE_PARAM_KINDS: readonly EffectParamKind[] = ['choice', 'choices', 'amounts', 'options'];
@@ -846,8 +980,15 @@ export const GameSchema = z
       if (expansion !== null && !Object.hasOwn(g.expansions, expansion)) {
         ctx.addIssue({ code: 'custom', path: ['types', i, 'set'], message: `gra nie ma dodatku „${expansion}” (dodatki: ${Object.keys(g.expansions).join(', ') || 'brak'})` });
       }
-      for (const style of Object.keys(t.designs)) {
+      for (const [style, ref] of Object.entries(t.designs)) {
         if (!styleIds.includes(style)) ctx.addIssue({ code: 'custom', path: ['types', i, 'designs', style], message: `gra nie ma stylu „${style}” (style: ${styleIds.join(', ')})` });
+        const variableOf = (field: string) => t.fields.find((f) => f.id === field)?.variable;
+        for (const [slot, binding] of Object.entries(ref.bind ?? {})) {
+          // Unknown fields and kinds were reported by the type; here the dictionary keys.
+          if (bindingProblem(t.fields, binding)) continue;
+          const problem = bindingProblem(t.fields, binding, g.variables, variableOf);
+          if (problem) ctx.addIssue({ code: 'custom', path: ['types', i, 'designs', style, 'bind', slot], message: problem });
+        }
       }
       t.fields.forEach((f, j) => {
         if (f.variable !== undefined && !Object.hasOwn(g.variables, f.variable)) {
@@ -883,14 +1024,35 @@ export const GameSchema = z
   .transform((g): GameDef => {
     const styles: Record<string, GameStyle> = g.styles === undefined ? { [DEFAULT_STYLE.id]: { label: DEFAULT_STYLE.label } } : Object.fromEntries(Object.entries(g.styles).map(([id, s]) => [id, { label: s.label ?? id }]));
     const first = Object.keys(styles)[0]!;
-    const types = g.types.map(({ design, ...t }): GameType => ({ ...t, designs: design !== undefined && t.designs[first] === undefined ? { [first]: design, ...t.designs } : t.designs }));
+    const types = g.types.map(({ design, designs: refs, ...t }): GameType => {
+      const all: [string, { design: string; bind?: Record<string, Binding> }][] = Object.entries(refs);
+      if (design !== undefined && refs[first] === undefined) all.unshift([first, { design }]);
+      return {
+        ...t,
+        designs: Object.fromEntries(all.map(([s, r]) => [s, r.design])),
+        bindings: Object.fromEntries(all.map(([s, r]) => [s, withLegacySlots(r.bind ?? {}, t.fields)])),
+      };
+    });
     const expansions = Object.fromEntries(Object.entries(g.expansions).map(([id, e]) => [id, { label: e.label ?? id }]));
     return { name: g.name, ...(g.description !== undefined ? { description: g.description } : {}), private: g.private, styles, expansions, variables: g.variables, effects: g.effects, types };
   });
 
 export type GameInput = z.input<typeof GameSchema>;
-/** A card type as parsed: `designs` per style (the old `design` already moved into it). */
-export type GameType = Omit<z.output<typeof GameTypeSchema>, 'design'>;
+/**
+ * A card type as parsed: `designs` (style -> template id, the old `design` already moved into
+ * it) and `bindings` (style -> slot -> binding; legacy `fields[].slot` already merged in).
+ */
+export type GameType = Omit<z.output<typeof GameTypeSchema>, 'design' | 'designs'> & {
+  designs: Record<string, string>;
+  bindings: Record<string, Record<string, Binding>>;
+};
+
+/** The bindings of a style plus the legacy `fields[].slot` of slots it does not bind yet. */
+function withLegacySlots(bind: Record<string, Binding>, fields: readonly { id: string; slot?: string }[]): Record<string, Binding> {
+  const out = { ...bind };
+  for (const f of fields) if (f.slot !== undefined && !Object.hasOwn(out, f.slot)) out[f.slot] = f.id;
+  return out;
+}
 export type GameField = z.output<typeof GameFieldSchema>;
 export type GameVariable = z.output<typeof GameVariableSchema>;
 export type GameValue = z.output<typeof GameValueSchema>;
@@ -1037,7 +1199,8 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null &
 /**
  * A game as written in the old format (no `styles`, a `design` per type) in the current one:
  * `styles: {podstawowy: {label: Podstawowy}}` and each `design` moved into `designs` of the
- * default style, keys in place. Anything else is kept as written (validation reports it).
+ * default style, keys in place; legacy `fields[].slot` moved into the `bind` of every style
+ * with a design. Anything else is kept as written (validation reports it).
  */
 export function migrateGameRaw(raw: unknown): { raw: unknown; changed: boolean } {
   if (!isPlainObject(raw)) return { raw, changed: false };
@@ -1054,20 +1217,59 @@ export function migrateGameRaw(raw: unknown): { raw: unknown; changed: boolean }
     if (key === 'variables' || key === 'types') addStyles();
     if (key === 'types' && Array.isArray(value)) {
       out.types = value.map((t) => {
-        if (!isPlainObject(t) || typeof t.design !== 'string') return t;
-        changed = true;
-        const type: Record<string, unknown> = {};
-        for (const [k, v] of Object.entries(t)) {
-          if (k === 'designs') continue;
-          if (k !== 'design') type[k] = v;
-          else type.designs = { [first]: v, ...(isPlainObject(t.designs) ? Object.fromEntries(Object.entries(t.designs).filter(([s]) => s !== first)) : {}) };
+        if (!isPlainObject(t)) return t;
+        let type = t;
+        if (typeof t.design === 'string') {
+          changed = true;
+          type = {};
+          for (const [k, v] of Object.entries(t)) {
+            if (k === 'designs') continue;
+            if (k !== 'design') type[k] = v;
+            else type.designs = { [first]: v, ...(isPlainObject(t.designs) ? Object.fromEntries(Object.entries(t.designs).filter(([s]) => s !== first)) : {}) };
+          }
         }
-        return type;
+        const migrated = migrateLegacySlots(type);
+        if (migrated !== type) changed = true;
+        return migrated;
       });
     } else out[key] = value;
   }
   addStyles();
   return { raw: out, changed };
+}
+
+/**
+ * A type with legacy `fields[].slot` in the current format: each slot goes into the `bind` of
+ * every style that has a design (a slot that style already binds keeps its binding), and the
+ * fields lose `slot`. Without any design the slots stay (no style to bind them in yet). The
+ * same object when nothing changes.
+ */
+function migrateLegacySlots(type: Record<string, unknown>): Record<string, unknown> {
+  const fields = Array.isArray(type.fields) ? type.fields : [];
+  const slotted = fields.filter((f): f is Record<string, unknown> => isPlainObject(f) && typeof f.slot === 'string' && typeof f.id === 'string');
+  if (!slotted.length || !isPlainObject(type.designs)) return type;
+  const styles = Object.entries(type.designs).filter(([, v]) => designRef(v).design !== undefined);
+  if (!styles.length) return type;
+  const designs: Record<string, unknown> = {};
+  for (const [style, value] of Object.entries(type.designs)) {
+    const ref = designRef(value);
+    if (ref.design === undefined) {
+      designs[style] = value;
+      continue;
+    }
+    const bind: Record<string, unknown> = { ...(ref.bind ?? {}) };
+    for (const f of slotted) if (!Object.hasOwn(bind, f.slot as string)) bind[f.slot as string] = f.id;
+    designs[style] = isPlainObject(value) ? { ...value, bind } : { design: ref.design, bind };
+  }
+  return {
+    ...type,
+    designs,
+    fields: fields.map((f) => {
+      if (!isPlainObject(f) || !Object.hasOwn(f, 'slot')) return f;
+      const { slot: _slot, ...rest } = f;
+      return rest;
+    }),
+  };
 }
 
 /** Polish messages for zod's built-in checks (types, enums, missing keys) of the game schema. */

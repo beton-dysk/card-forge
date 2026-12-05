@@ -4,10 +4,12 @@
  *
  * - designSlots / designZones: what a design (a template) offers a card type: its slots
  *   (layers that show a card field) and its colour zones and vars;
- * - checkTypeAgainstDesign: a type's fields map to existing slots of the right kind, its
- *   colorBy names a zone or var of the design;
+ * - checkTypeAgainstDesign: a style's bindings name existing slots and fields of a kind the
+ *   slot takes (lookWarnings: what the design ignores, e.g. a colorBy zone it does not have);
+ * - autoBind: bindings proposed for a design attached without any (by slot role and field kind);
  * - compileType: the derived template `templates/<game>-<type>-<style>/template.yaml` of one
- *   style, the style's design layers with the field names rebound to the type's fields;
+ *   style, the style's design layers with the slots rebound to the type's fields (fields
+ *   without a binding stay data only);
  * - checkTypeCard: a card's values against the type's fields (Polish messages).
  *
  * Assets of the design are referenced, not copied: image sources, zone masks, local fonts and
@@ -19,10 +21,13 @@
 import type { LoadedTemplate } from '../../src/loader.ts';
 import {
   amountsValue,
+  bindingField,
+  bindingProblem,
   effectsValue,
   isGameSet,
   srcPlaceholders,
   SRC_PLACEHOLDER_RE,
+  type Binding,
   type Box,
   type GameDef,
   type GameField,
@@ -36,7 +41,7 @@ import {
 } from '../../src/schema.ts';
 
 /** Bumped when compiled output changes, so every derived template is rebuilt once. */
-export const COMPILER_VERSION = 3;
+export const COMPILER_VERSION = 4;
 
 /** First line of every derived template; marks it as generated (never offered as a design). */
 export const GENERATED_MARK = '# card-forge: generated card type';
@@ -156,45 +161,194 @@ export interface DesignLike {
   loaded: Pick<LoadedTemplate, 'layers' | 'def'>;
 }
 
-/** Problems of a type against its design, in Polish (empty: the type fits the design). */
-export function checkTypeAgainstDesign(type: GameType, design: DesignLike): string[] {
+/* ------------------------------------------------------------------ bindings */
+
+/** The bindings of a type in a style (no style: the first style that has a design). */
+export function styleBindings(type: Pick<GameType, 'bindings' | 'designs'>, style?: string): Record<string, Binding> {
+  if (style !== undefined) return type.bindings[style] ?? {};
+  const first = Object.keys(type.designs)[0];
+  return first === undefined ? {} : (type.bindings[first] ?? {});
+}
+
+/** A binding as text (`nazwa`, `koszt.coin`, `koszt bez coin`, `koszt: coin, wood`). */
+export function bindingLabel(binding: Binding): string {
+  if (typeof binding === 'string') return binding;
+  if (binding.only) return `${binding.field}: ${binding.only.join(', ')}`;
+  if (binding.without) return `${binding.field} bez ${binding.without.join(', ')}`;
+  return binding.field;
+}
+
+/** A binding resolved against the type and the design. */
+export interface ResolvedBinding {
+  slot: string;
+  layer: string;
+  /** The badge's icon part (`<layer>:icon`). */
+  icon: boolean;
+  binding: Binding;
+  field: GameField;
+  /** What the slot shows: the field's kind, `number` for one count, `amounts` for part of the amounts. */
+  kind: GameFieldKind;
+  /** The value key of one count. */
+  key?: string;
+}
+
+/** The kind a binding gives its slot. */
+function boundKind(field: GameField, binding: Binding): GameFieldKind {
+  if (typeof binding !== 'string') return 'amounts';
+  return bindingField(binding).key !== undefined ? 'number' : field.kind;
+}
+
+/**
+ * Bindings of a type against a design: the ones that fit, and Polish problems for the others
+ * (an unknown slot or field, a kind the slot does not take).
+ */
+export function resolveBindings(type: Pick<GameType, 'fields'>, slots: readonly DesignSlot[], bind: Record<string, Binding>, designId: string): { resolved: ResolvedBinding[]; problems: string[] } {
+  const resolved: ResolvedBinding[] = [];
   const problems: string[] = [];
+  for (const [slotId, binding] of Object.entries(bind)) {
+    const slot = slots.find((s) => s.slot === slotId);
+    if (!slot) {
+      problems.push(`wygląd „${designId}” nie ma miejsca „${slotId}” (wiązanie do „${bindingLabel(binding)}”; miejsca: ${slots.map((s) => s.slot).join(', ') || 'brak'})`);
+      continue;
+    }
+    const problem = bindingProblem(type.fields, binding);
+    if (problem) {
+      problems.push(`miejsce „${slotId}”: ${problem}`);
+      continue;
+    }
+    const { field: fieldId, key } = bindingField(binding);
+    const field = type.fields.find((f) => f.id === fieldId)!;
+    const kind = boundKind(field, binding);
+    if (!slot.accepts.includes(kind)) {
+      const what = kind === field.kind ? `pola typu „${KIND_LABELS[kind]}”` : `pola typu „${KIND_LABELS[kind]}” (${bindingLabel(binding)})`;
+      problems.push(`miejsce „${slotId}” (${slot.type}) nie przyjmie ${what} (pole „${field.id}”; przyjmuje: ${slot.accepts.map((k) => KIND_LABELS[k]).join(', ')})`);
+      continue;
+    }
+    resolved.push({ slot: slotId, layer: slot.layer, icon: slotId.endsWith(':icon'), binding, field, kind, ...(key !== undefined ? { key } : {}) });
+  }
+  return { resolved, problems };
+}
+
+/**
+ * Problems of a type in one style against its design, in Polish (empty: the type fits the
+ * design). Only bindings can be wrong: an unbound field is data only, an unbound slot is left out.
+ */
+export function checkTypeAgainstDesign(type: Pick<GameType, 'fields'>, design: DesignLike, bind: Record<string, Binding>): string[] {
+  return resolveBindings(type, designSlots(design.loaded), bind, design.id).problems;
+}
+
+/** Non-blocking notes about a type in one style (Polish): what the design ignores. */
+export function lookWarnings(type: Pick<GameType, 'fields' | 'colorBy'>, design: DesignLike, bind: Record<string, Binding>): string[] {
+  const warnings: string[] = [];
   const slots = designSlots(design.loaded);
   const layerIds = design.loaded.layers.map((l) => l.id);
-  type.fields.forEach((f, i) => {
-    if (f.slot === undefined) return;
-    const slot = slots.find((s) => s.slot === f.slot);
-    if (!slot) {
-      const known = slots.map((s) => s.slot);
-      problems.push(`fields[${i}] (${f.id}): wygląd „${design.id}” nie ma miejsca „${f.slot}” (miejsca: ${known.join(', ') || 'brak'})`);
-      return;
-    }
-    if (!slot.accepts.includes(f.kind)) {
-      problems.push(`fields[${i}] (${f.id}): miejsce „${f.slot}” (${slot.type}) nie przyjmie pola typu „${KIND_LABELS[f.kind]}” (przyjmuje: ${slot.accepts.map((k) => KIND_LABELS[k]).join(', ')})`);
-    }
-    if (f.grow !== undefined && f.grow !== 'none' && !slot.canGrow) {
-      problems.push(`fields[${i}] (${f.id}): element „${slot.layer}” (${slot.type}) nie może rosnąć z treścią`);
-    }
-    if (f.plate !== undefined && f.plate !== 'none' && !layerIds.includes(f.plate)) {
-      problems.push(`fields[${i}] (${f.id}): wygląd nie ma warstwy „${f.plate}” (plate)`);
-    }
-  });
-  // A badge whose icon comes from a field needs that field too.
+  const { resolved } = resolveBindings(type, slots, bind, design.id);
+  for (const r of resolved) {
+    if (r.icon) continue;
+    const slot = slots.find((s) => s.slot === r.slot)!;
+    const f = r.field;
+    if (f.grow !== undefined && f.grow !== 'none' && !slot.canGrow) warnings.push(`pole „${f.id}”: element „${slot.layer}” (${slot.type}) nie rośnie z treścią w tym wyglądzie`);
+    if (f.plate !== undefined && f.plate !== 'none' && !layerIds.includes(f.plate)) warnings.push(`pole „${f.id}”: wygląd „${design.id}” nie ma warstwy „${f.plate}” (plate)`);
+  }
+  // A badge whose icon comes from a field needs that field too, or the badge is left out.
   for (const s of slots) {
     if (!s.slot.endsWith(':icon')) continue;
-    const valueBound = type.fields.some((f) => f.slot === s.layer);
-    const iconBound = type.fields.some((f) => f.slot === s.slot);
-    if (valueBound && !iconBound) problems.push(`miejsce „${s.layer}” pokazuje wartość na ikonie z pola; przypisz też pole ikony do „${s.slot}”`);
+    if (resolved.some((r) => r.slot === s.layer) && !resolved.some((r) => r.slot === s.slot)) {
+      warnings.push(`miejsce „${s.layer}” pokazuje wartość na ikonie z pola; bez wiązania „${s.slot}” znika z kart`);
+    }
   }
   const vars = design.loaded.def.vars;
   const zones = designZones(design.loaded);
   for (const target of Object.keys(type.colorBy)) {
     if (!Object.hasOwn(vars, target) && !zones.some((z) => z.name === target)) {
       const known = [...zones.map((z) => `strefa ${z.name}`), ...Object.keys(vars).map((v) => `zmienna ${v}`)];
-      problems.push(`colorBy.${target}: wygląd „${design.id}” nie ma takiej strefy ani zmiennej (${known.join(', ') || 'brak'})`);
+      warnings.push(`colorBy.${target}: wygląd „${design.id}” nie ma takiej strefy ani zmiennej (${known.join(', ') || 'brak'}); kolor nic tu nie zmienia`);
     }
   }
-  return problems;
+  return warnings;
+}
+
+const ROLES: { role: string; re: RegExp }[] = [
+  { role: 'title', re: /title|name|nazwa|tytul|naglowek|header|heading/ },
+  { role: 'cost', re: /cost|koszt|price|cena|oplata/ },
+  { role: 'body', re: /body|rules?|effects?|efekt|opis|desc|tresc|ability|zdolnos|text|tekst/ },
+  { role: 'value', re: /value|wartosc|number|numer|points?|punkt|vp|strength|sila|power|moc|level|poziom|score/ },
+];
+
+/** The role of a slot from its layer id and design field name: title, cost, body, value, art, icon. */
+export function slotRole(slot: Pick<DesignSlot, 'slot' | 'layer' | 'field' | 'type'>): string | null {
+  if (slot.slot.endsWith(':icon') || slot.type === 'icon') return 'icon';
+  if (slot.type === 'art') return 'art';
+  const name = `${slot.layer} ${slot.field}`.toLowerCase();
+  return ROLES.find((r) => r.re.test(name))?.role ?? null;
+}
+
+export interface AutoBinding {
+  bind: Record<string, Binding>;
+  /** Slots left without a field (they are left out of the cards). */
+  unboundSlots: string[];
+  /** Fields the style does not show (data only); colour choices (colorBy) are not listed. */
+  unboundFields: string[];
+}
+
+/**
+ * Proposes bindings of a type to a design's slots: a field named like the slot first, then by
+ * the slot's role and the field's kind (title <- first required text, cost <- amounts,
+ * body/rules <- effects or richtext, value <- number, art <- art, icon <- icons). Every
+ * field is bound once, always to a slot that takes its kind.
+ */
+export function autoBind(type: Pick<GameType, 'fields' | 'colorBy'>, slots: readonly DesignSlot[]): AutoBinding {
+  const bind: Record<string, Binding> = {};
+  const used = new Set<string>();
+  const take = (slot: DesignSlot, field: GameField | undefined) => {
+    if (!field || used.has(field.id) || Object.hasOwn(bind, slot.slot) || !slot.accepts.includes(field.kind)) return false;
+    bind[slot.slot] = field.id;
+    used.add(field.id);
+    return true;
+  };
+  const free = (f: GameField, slot: DesignSlot) => !used.has(f.id) && slot.accepts.includes(f.kind);
+  // 1. A field named like the slot (its layer id or the design's own field name).
+  for (const slot of slots) {
+    const names = [slot.slot.replace(/:icon$/, ''), slot.field].map((n) => n.toLowerCase());
+    take(slot, type.fields.find((f) => free(f, slot) && names.includes(f.id.toLowerCase())));
+  }
+  // 2. By role and kind.
+  const first = (slot: DesignSlot, ...tests: ((f: GameField) => boolean)[]) => {
+    for (const test of tests) {
+      const f = type.fields.find((x) => free(x, slot) && test(x));
+      if (f) return f;
+    }
+    return undefined;
+  };
+  for (const slot of slots) {
+    if (Object.hasOwn(bind, slot.slot)) continue;
+    switch (slotRole(slot)) {
+      case 'title':
+        take(slot, first(slot, (f) => f.kind === 'text' && f.required, (f) => f.kind === 'text'));
+        break;
+      case 'cost':
+        take(slot, first(slot, (f) => f.kind === 'amounts', (f) => (f.kind === 'value' || f.kind === 'number') && /cost|koszt|cena|price/.test(f.id)));
+        break;
+      case 'body':
+        take(slot, first(slot, (f) => f.kind === 'effects', (f) => f.kind === 'richtext'));
+        break;
+      case 'value':
+        take(slot, first(slot, (f) => f.kind === 'number', (f) => f.kind === 'value'));
+        break;
+      case 'art':
+        take(slot, first(slot, (f) => f.kind === 'art'));
+        break;
+      case 'icon':
+        take(slot, first(slot, (f) => f.kind === 'icons'));
+        break;
+    }
+  }
+  const colours = new Set(Object.values(type.colorBy));
+  return {
+    bind,
+    unboundSlots: slots.filter((s) => !Object.hasOwn(bind, s.slot)).map((s) => s.slot),
+    unboundFields: type.fields.filter((f) => !used.has(f.id) && !(f.kind === 'choice' && f.variable !== undefined && colours.has(f.variable))).map((f) => f.id),
+  };
 }
 
 /* ------------------------------------------------------------------ compile */
@@ -218,45 +372,93 @@ const contains = (outer: Box, inner: Box, tolerance = 0.5) =>
   outer[0] + outer[2] >= inner[0] + inner[2] - tolerance &&
   outer[1] + outer[3] >= inner[1] + inner[3] - tolerance;
 
+export interface CompiledBinding {
+  slot: string;
+  layer: string;
+  /** The slot's box in mm (the layer's box in the design). */
+  box: Box;
+  /** What the slot shows: the field's kind, `number` for one count, `amounts` for part of the amounts. */
+  kind: GameFieldKind;
+  /** The binding as written (`nazwa`, `koszt.coin`, `{field: koszt, only: [...]}`). */
+  binding: Binding;
+  /** The type's field it reads. */
+  field: string;
+  /** The card field the derived template's layer reads (a view like `koszt__coin` for a part of a field). */
+  name: string;
+}
+
 export interface CompiledType {
   /** The derived template (written as YAML under the generated header). */
   template: Record<string, unknown>;
   /** Non-blocking notes in Polish (e.g. a value var the design does not declare). */
   warnings: string[];
-  /** Design layers left out because the type has no field for them. */
+  /** Design layers left out because no field is bound to them. */
   dropped: string[];
+  /** The bindings that made it into the template, in slot order. */
+  bindings: CompiledBinding[];
 }
 
 /**
- * The derived template of a card type. The caller checks the type first
- * (checkTypeAgainstDesign); a slot that does not exist is ignored here.
+ * The derived template of a card type in one style: the design's slots bound to the type's
+ * fields by `bind` (default: the style's bindings, `type.bindings[style.id]`). The caller
+ * checks the bindings first (checkTypeAgainstDesign); a binding that does not fit is ignored
+ * here. Fields without a binding are data only (template `structured`, kind `data`).
  */
-export function compileType(gameId: string, game: GameDef, type: GameType, design: DesignLike, style?: { id: string; label: string }): CompiledType {
+export function compileType(gameId: string, game: GameDef, type: GameType, design: DesignLike, style?: { id: string; label: string }, bind?: Record<string, Binding>): CompiledType {
   const loaded = design.loaded;
   const raw = structuredClone(design.raw);
   const rawLayers = (Array.isArray(raw.layers) ? raw.layers : []) as RawLayer[];
   const layers = loaded.layers;
   const ids = layers.map((l) => l.id);
-  const warnings: string[] = [];
+  const slots = designSlots(loaded);
+  const binds = bind ?? styleBindings(type, style?.id);
+  const warnings: string[] = lookWarnings(type, design, binds);
   const size = loaded.def.size;
   const cardArea = size.width * size.height;
 
-  // Slot bindings: layer index -> the type's fields in it (main field, badge icon).
-  const bound = new Map<number, { field: GameField; icon: boolean }[]>();
-  const rename = new Map<string, string>();
-  for (const field of type.fields) {
-    if (field.slot === undefined) continue;
-    const [layerId, part] = field.slot.split(':');
-    const i = ids.indexOf(layerId!);
-    if (i < 0) continue;
-    const layer = layers[i]!;
-    const designField = part === 'icon' ? (layer.type === 'badge' ? layer.iconField : undefined) : mainField(layer);
-    if (designField === undefined) continue;
-    bound.set(i, [...(bound.get(i) ?? []), { field, icon: part === 'icon' }]);
-    if (!rename.has(designField)) rename.set(designField, field.id);
+  // Card field names the layers read: a field id, or a view of part of a field (`koszt__coin`).
+  const fieldIds = new Set(type.fields.map((f) => f.id));
+  const names = new Set<string>();
+  const viewName = (base: string) => {
+    let name = base;
+    while (fieldIds.has(name) || names.has(name)) name = `${name}_`;
+    return name;
+  };
+  const views: Record<string, StructuredField> = {};
+  const { resolved } = resolveBindings(type, slots, binds, design.id);
+  const compiledBindings: CompiledBinding[] = [];
+
+  // Slot bindings: layer index -> what it shows (main field, badge icon).
+  interface Bound {
+    name: string;
+    icon: boolean;
+    field: GameField;
+    /** Every card has a value (a part of a field may be empty, so it never is). */
+    required: boolean;
   }
-  /** The type field that drives a layer's visibility (its main bound field). */
-  const ownField = (i: number) => bound.get(i)?.find((b) => !b.icon)?.field ?? bound.get(i)?.[0]?.field;
+  const bound = new Map<number, Bound[]>();
+  const rename = new Map<string, string>();
+  for (const r of resolved) {
+    const i = ids.indexOf(r.layer);
+    const layer = layers[i]!;
+    const designField = r.icon ? (layer.type === 'badge' ? layer.iconField : undefined) : mainField(layer);
+    if (designField === undefined || bound.get(i)?.some((b) => b.icon === r.icon)) continue;
+    let name = r.field.id;
+    if (typeof r.binding !== 'string' || r.key !== undefined) {
+      name = viewName(`${r.field.id}__${r.key ?? r.layer}`);
+      const icons = variableIcons(game.variables[r.field.variable!]);
+      views[name] =
+        r.key !== undefined
+          ? { kind: 'count', from: r.field.id, key: r.key }
+          : { kind: 'amounts', icons, from: r.field.id, ...(typeof r.binding !== 'string' && r.binding.only ? { only: r.binding.only } : {}), ...(typeof r.binding !== 'string' && r.binding.without ? { without: r.binding.without } : {}) };
+    }
+    names.add(name);
+    bound.set(i, [...(bound.get(i) ?? []), { name, icon: r.icon, field: r.field, required: r.field.required && name === r.field.id }]);
+    if (!rename.has(designField)) rename.set(designField, name);
+    compiledBindings.push({ slot: r.slot, layer: r.layer, box: layer.box, kind: r.kind, binding: r.binding, field: r.field.id, name });
+  }
+  /** What drives a layer's visibility (its main binding). */
+  const ownField = (i: number) => bound.get(i)?.find((b) => !b.icon) ?? bound.get(i)?.[0];
 
   // Which layers stay: a layer whose design field has no type field is left out.
   // (Every field bound to a slot is in `rename`, so "unmapped" means: no type field anywhere.)
@@ -321,8 +523,8 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
     const r = rawLayers[i]!;
     const bindings = bound.get(i) ?? [];
     for (const b of bindings) {
-      if (b.icon) r.iconField = b.field.id;
-      else if (layer.type !== 'image') r.field = b.field.id;
+      if (b.icon) r.iconField = b.name;
+      else if (layer.type !== 'image') r.field = b.name;
     }
     // Fields this layer shares with a slot elsewhere (e.g. a shadow of the title).
     if (!bindings.some((b) => !b.icon) && typeof r.field === 'string' && layer.type !== 'image') r.field = renamed(r.field);
@@ -330,18 +532,19 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
     // Image placeholders in one pass (the slot's binding first), so a new name is never renamed again.
     if (layer.type === 'image' && typeof r.src === 'string') {
       const from = mainField(layer);
-      const own = bindings.find((x) => !x.icon)?.field.id;
+      const own = bindings.find((x) => !x.icon)?.name;
       r.src = r.src.replace(SRC_PLACEHOLDER_RE, (m, name: string) => (own !== undefined && name === from ? `{${own}}` : rename.has(name) ? `{${rename.get(name)}}` : m));
     }
     if (typeof r.when === 'string') r.when = renamed(r.when);
 
-    const field = ownField(i);
-    if (!field) return;
-    if (field.required) {
-      if (r.when === field.id) delete r.when;
+    const own = ownField(i);
+    if (!own) return;
+    const field = own.field;
+    if (own.required) {
+      if (r.when === own.name) delete r.when;
       delete r.optional;
     } else if (r.when === undefined) {
-      r.when = field.id;
+      r.when = own.name;
     }
     if (field.grow !== undefined && (layer.type === 'text' || layer.type === 'richtext' || layer.type === 'badge')) {
       if (field.grow === 'none') delete r.grow;
@@ -359,7 +562,7 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
       const edges = axis === 'x' ? ['left', 'right'] : axis === 'y' ? ['top', 'bottom'] : ['left', 'right', 'top', 'bottom'];
       p.follow = { layer: layer.id, edges };
     }
-    if (!field.required && p.when === undefined) p.when = field.id;
+    if (!own.required && p.when === undefined) p.when = own.name;
   });
 
   // Decoration that follows an optional slot hides with it.
@@ -367,8 +570,8 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
     if (drop.has(i) || !layer.follow) return;
     const r = rawLayers[i]!;
     const leader = ids.indexOf(layer.follow.layer);
-    const field = leader >= 0 ? ownField(leader) : undefined;
-    if (field && !field.required && r.when === undefined && layerFields(layer).length === 0) r.when = field.id;
+    const own = leader >= 0 ? ownField(leader) : undefined;
+    if (own && !own.required && r.when === undefined && layerFields(layer).length === 0) r.when = own.name;
   });
 
   // Layer ids that were implicit (`<type>-<index>`) change with the index: make them explicit.
@@ -450,13 +653,16 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
   for (const key of ['size', 'bleed', 'safe', 'radius', 'fonts', 'styles']) if (raw[key] !== undefined) template[key] = raw[key];
   if (Object.keys(vars).length) template.vars = vars;
   if (Object.keys(varsBy).length) template.varsBy = varsBy;
-  const structured = structuredSpec(game, type);
+  // Amounts and effects fields, views of a part of a field, and the fields no slot shows (data).
+  const structured: Record<string, StructuredField> = { ...structuredSpec(game, type), ...views };
+  for (const f of type.fields) if (!names.has(f.id) && !Object.hasOwn(structured, f.id) && !Object.hasOwn(varsBy, f.id)) structured[f.id] = { kind: 'data' };
   if (Object.keys(structured).length) template.structured = structured;
   template.layers = kept;
   if (raw.reference !== undefined) template.reference = raw.reference;
 
   const dropped = layers.filter((_, i) => drop.has(i)).map((l) => l.id);
-  return { template, warnings, dropped };
+  const keptBindings = compiledBindings.filter((b) => !drop.has(ids.indexOf(b.layer)));
+  return { template, warnings, dropped, bindings: keptBindings };
 }
 
 /* ------------------------------------------------------------------ structured fields */

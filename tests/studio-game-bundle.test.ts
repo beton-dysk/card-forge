@@ -301,8 +301,9 @@ describe('game bundle import', () => {
     // Designs, slots and growth stay; the label changes; the new element has no look.
     const game = parse(yamlOf('games/osada/game.yaml')) as Record<string, any>;
     expect(game.types.map((t: { id: string }) => t.id)).toEqual(['budynek', 'postac', 'zdarzenie']);
-    expect(game.types[0].designs).toEqual({ podstawowy: 'osada' });
-    expect(game.types[0].fields[0]).toEqual({ id: 'nazwa', label: 'Nazwa budynku', kind: 'text', slot: 'title', required: true, grow: 'x' });
+    // (The legacy `slot` of each field is a binding of the style since the game was created.)
+    expect(game.types[0].designs).toEqual({ podstawowy: { design: 'osada', bind: { title: 'nazwa', cost: 'cost', rules: 'effects' } } });
+    expect(game.types[0].fields[0]).toEqual({ id: 'nazwa', label: 'Nazwa budynku', kind: 'text', required: true, grow: 'x' });
     expect(game.types[2]).not.toHaveProperty('designs');
     expect(existsSync(join(ws.root, 'decks/osada-szkic'))).toBe(false);
     // The card's own look stays; the deck still loads in its style.
@@ -368,12 +369,10 @@ describe('game bundle import', () => {
       expect.stringMatching(/karta „kamieniolom”: nieznane pole „extra”/),
     ]);
 
-    // A new field of an element with a look needs a slot: the import says so.
+    // A new field of an element with a look needs no slot: it is data until a style binds it.
     const field = structuredClone(good);
     field.elements[0]!.fields.push({ id: 'opis', label: 'Opis', kind: 'text', required: false });
-    const slot = await importBundle(field);
-    expect(slot.status).toBe(422);
-    expect(slot.body.details!.join('\n')).toMatch(/types\.0 \(budynek\)\.fields\.3\.slot: pole „opis” nie ma miejsca na karcie/);
+    expect((await importBundle(field)).status).toBe(200);
 
     const structure = await importBundle({ format: BUNDLE_FORMAT, id: 'Zle', game: { name: 'X', private: true }, elements: {} });
     expect(structure.status).toBe(422);

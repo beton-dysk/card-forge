@@ -2,7 +2,7 @@
 import type { Box, CardData, Layer, RowLayer } from './schema.ts';
 import { RESERVED_CARD_KEYS, SRC_PLACEHOLDER_RE, srcPlaceholders } from './schema.ts';
 import { markupIcons } from './markup.ts';
-import { flattenCard } from './structured.ts';
+import { flattenCard, structuredSources } from './structured.ts';
 import type { StructuredField } from './schema.ts';
 
 /**
@@ -235,9 +235,11 @@ export function checkCard(layers: readonly Layer[], given: CardData, opts: Check
     }
   }
 
+  // Fields the `structured` block knows (data-only fields, sources of views) are not unknown.
+  const known = new Set([...Object.keys(opts.structured ?? {}), ...structuredSources(opts.structured ?? {})]);
   for (const key of opts.ignoreUnknown ? [] : Object.keys(given)) {
     if ((RESERVED_CARD_KEYS as readonly string[]).includes(key)) continue;
-    if (!fields.has(key)) unknownFields.push(key);
+    if (!fields.has(key) && !known.has(key)) unknownFields.push(key);
   }
   for (const layer of layers) {
     if (layer.type === 'icon' && layer.name) icons.add(layer.name);

@@ -157,7 +157,8 @@ describe('game.yaml schema', () => {
     unknownVar.types[0].colorBy = {};
     expect(problems(unknownVar)).toEqual(['types.0.fields.1.variable: nie ma zmiennej „barwa” (zmienne: kolor)']);
     expect(problems({ name: 'X', types: [{ id: 'a', name: 'A', fields: [{ id: 'k', label: 'K', kind: 'choice' }] }] }).join()).toMatch(/potrzebuje zmiennej gry/);
-    expect(problems({ name: 'X', types: [{ id: 'a', name: 'A', design: 'bb', fields: [{ id: 't', label: 'T', kind: 'text' }] }] }).join()).toMatch(/nie ma miejsca na karcie/);
+    // A field without a slot is data only, never a problem.
+    expect(problems({ name: 'X', types: [{ id: 'a', name: 'A', design: 'bb', fields: [{ id: 't', label: 'T', kind: 'text' }] }] })).toEqual([]);
     expect(problems({ name: 'X', types: [{ id: 'a', name: 'A', fields: [{ id: 't', label: 'T', kind: 'text', slot: 's' }, { id: 'u', label: 'U', kind: 'text', slot: 's' }] }] }).join()).toMatch(/miejsce „s” ma już pole „t”/);
     // zod's built-in messages are Polish too.
     expect(problems({ name: 5 }).join()).toMatch(/musi być tekstem/);
@@ -188,8 +189,16 @@ describe('game styles in game.yaml', () => {
     expect(problems({ ...GAME, types: [{ ...kabel, designs: { inny: 'bb' } }] })).toEqual(['types.0.designs.inny: gra nie ma stylu „inny” (style: podstawowy)']);
     expect(problems({ ...GAME, styles: {} }).join()).toMatch(/co najmniej jednego stylu/);
     expect(problems({ ...GAME, styles: { Zly: {} } }).join()).toMatch(/^styles.Zly: /);
-    // A type with a design in any style needs a slot for every field that is not a colour choice.
-    expect(problems({ name: 'X', types: [{ id: 'a', name: 'A', designs: { podstawowy: 'bb' }, fields: [{ id: 't', label: 'T', kind: 'text' }] }] }).join()).toMatch(/nie ma miejsca na karcie/);
+    // Fields need no slot; bindings must name fields of the type, parts only of amounts fields.
+    expect(problems({ name: 'X', types: [{ id: 'a', name: 'A', designs: { podstawowy: 'bb' }, fields: [{ id: 't', label: 'T', kind: 'text' }] }] })).toEqual([]);
+    expect(problems({ name: 'X', types: [{ id: 'a', name: 'A', designs: { podstawowy: { design: 'bb', bind: { title: 'brak', value: 't.x' } } }, fields: [{ id: 't', label: 'T', kind: 'text' }] }] })).toEqual([
+      'types.0.designs.podstawowy.bind.title: wiązanie do pola „brak”, którego typ nie ma (pola: t)',
+      expect.stringMatching(/^types\.0\.designs\.podstawowy\.bind\.value: „t\.x”: część pola .* ma tylko pole kosztu/),
+    ]);
+    // A design id that is not one says what was given and what is expected.
+    expect(problems({ name: 'X', types: [{ id: 'a', name: 'A', designs: { podstawowy: 'templates/bb/template.yaml' }, fields: [{ id: 't', label: 'T', kind: 'text' }] }] })).toEqual([
+      expect.stringMatching(/^types\.0\.designs\.podstawowy\.design: wygląd „templates\/bb\/template\.yaml” nie jest identyfikatorem szablonu; podaj nazwę katalogu w templates\//),
+    ]);
   });
 
   it('migrateGameRaw writes the old format in the new one, keys in place', () => {
@@ -265,13 +274,17 @@ describe('compiling a card type', () => {
     bad.types[0].fields[0].slot = 'nope';
     bad.types[1].fields[2].kind = 'art';
     delete bad.types[1].fields[2].grow;
-    bad.types[0].colorBy = { brak: 'kolor' };
     const err = await games().create({ id: 'bb2', game: bad }).catch((e: unknown) => e);
     expect(err).toMatchObject({ status: 422 });
     const details = (err as { details: string[] }).details.join('\n');
-    expect(details).toMatch(/nie ma miejsca „nope”/);
-    expect(details).toMatch(/nie przyjmie pola typu „ilustracja”/);
-    expect(details).toMatch(/colorBy\.brak: wygląd „bb” nie ma takiej strefy ani zmiennej/);
+    expect(details).toMatch(/types\[0\] \(kabel\)\.designs\.podstawowy: wygląd „bb” nie ma miejsca „nope”/);
+    expect(details).toMatch(/miejsce „rules” \(richtext\) nie przyjmie pola typu „ilustracja” \(pole „efekt”; przyjmuje: tekst z formatowaniem, tekst/);
+    // A colour zone the design does not have is a warning (another style's design may have it).
+    const zone = structuredClone(GAME) as Record<string, any>;
+    zone.types[0].colorBy = { brak: 'kolor' };
+    const made = await games().create({ id: 'bb4', game: zone });
+    expect(made.view.types[0]!.problems).toEqual([]);
+    expect(made.view.types[0]!.warnings.join('\n')).toMatch(/colorBy\.brak: wygląd „bb” nie ma takiej strefy ani zmiennej/);
     const missing = { ...GAME, types: [{ ...GAME.types[0], design: 'nie-ma' }] };
     await expect(games().create({ id: 'bb3', game: missing })).rejects.toMatchObject({ status: 422, details: [expect.stringMatching(/Nie ma wyglądu „nie-ma”/)] });
   });
@@ -404,7 +417,7 @@ describe('game styles', () => {
     expect(deck.cards).toEqual([{ id: 'kabel-1', numer: 1, kolor: 'niebieski' }]);
     const text = yamlOf('games/gra/game.yaml');
     expect(text).toMatch(/^styles:\n {2}anime:\n {4}label: Anime 2$/m);
-    expect(text).not.toMatch(/^\s+design:/m);
+    expect(text).not.toMatch(/^ {4}design:/m);
   });
 
   it('an old game.yaml loads, compiles into the default style and is migrated on save', async () => {
@@ -437,8 +450,10 @@ describe('game styles', () => {
     expect(text).toContain('# Stara gra');
     expect(text).toContain('name: Bomb Busters # tytuł');
     expect(text).toMatch(/^styles:\n {2}podstawowy:\n {4}label: Podstawowy\nvariables:/m);
-    expect(text).toMatch(/^ {4}name: Wyposażenie\n {4}designs:\n {6}podstawowy: bb\n {4}fields:/m);
-    expect(text).not.toMatch(/^\s+design:/m);
+    // The legacy slots of the fields are the bindings of the style now.
+    expect(text).toMatch(/^ {4}name: Wyposażenie\n {4}designs:\n {6}podstawowy:\n {8}design: bb\n {8}bind:\n {10}title: nazwa\n {10}value: numer\n {10}rules: efekt\n {4}fields:/m);
+    expect(text).not.toMatch(/^ {4}design:/m);
+    expect(text).not.toMatch(/slot:/);
   });
 });
 

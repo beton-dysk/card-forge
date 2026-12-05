@@ -118,7 +118,12 @@ export function buildCardForm(opts: CardFormOptions): CardForm {
 
     // Amount maps and effect lists (template `structured`) are edited in the game's card editor.
     const structured = template.def.structured[name];
-    if (structured) {
+    if (structured && structured.kind !== 'data') {
+      const from = structured.kind === 'count' || structured.kind === 'amounts' ? structured.from : undefined;
+      if (from !== undefined) {
+        row(name, name, `wyliczane z pola „${from}”`, h('code', { class: 'structured-value' }, '—'), false);
+        return;
+      }
       const shown = h('code', { class: 'structured-value' }, value === undefined ? '—' : JSON.stringify(value));
       row(name, name, `${structured.kind === 'amounts' ? 'koszt / ilości' : 'lista efektów'} (edytuj w edytorze kart elementu gry)`, shown, usage.required);
       return;

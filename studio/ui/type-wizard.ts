@@ -21,13 +21,15 @@
 import { parse } from 'yaml';
 import { DRAFT_SET, isGameSet, parseGame, typeAssetId, typeStyleAssetId, VARIABLE_FIELD_KINDS, type GameDef, type GameType } from '../../src/schema.ts';
 import type { CfCardElement } from '../../src/element.ts';
-import { checkTypeAgainstDesign, type DesignSlot } from '../server/game-compile.ts';
+import { autoBind, checkTypeAgainstDesign, type DesignSlot } from '../server/game-compile.ts';
 import { api, ApiError, type DesignInfo, type GameView } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { button, debounce, errorText, h } from './dom.ts';
 import {
   asciiId,
   fieldIdFor,
+  bindingsFromSlots,
+  designIdOf,
   fieldsWithoutSlot,
   gameSets,
   GROW_OPTIONS,
@@ -40,6 +42,7 @@ import {
   rawGame,
   retargetType,
   setTypeDesign,
+  slotsFromBindings,
   setTypeSet,
   setZoneColor,
   slotRect,
@@ -99,6 +102,18 @@ function wizard(
     ? structuredClone(existing)
     : { id: '', name: '', kind: 'cards', set: DRAFT_SET, fields: [], ...(preset && designs.some((d) => d.id === preset) ? { designs: { [style.id]: preset } } : {}) };
   if (!existing && presetSet && isGameSet(game, presetSet)) setTypeSet(t, presetSet);
+  /**
+   * The style whose bindings the slots on the fields stand for (docs/studio.md, „Wiązania
+   * miejsc”): the shown style when it has a design, else the first style that has one.
+   */
+  let slotStyle = designIdOf(t.designs?.[style.id]) !== undefined ? style.id : (Object.keys(game.styles).find((s) => designIdOf(t.designs?.[s]) !== undefined) ?? style.id);
+  slotsFromBindings(t, slotStyle);
+  /** The element as game.yaml gets it: the slots on the fields written back into the bindings of their style. */
+  const asRaw = (): RawType => {
+    const out = structuredClone(t);
+    bindingsFromSlots(out, slotStyle);
+    return out;
+  };
   const isNew = existing === null;
   const origIds = new Map<RawField, string>(t.fields.map((f) => [f, f.id]));
   /** Field ids the user typed (they no longer follow the label). */
@@ -118,12 +133,12 @@ function wizard(
     return p;
   };
   /** The design of the shown style. */
-  const designOf = () => t.designs?.[style.id];
+  const designOf = () => designIdOf(t.designs?.[style.id]);
   /**
    * The design whose slots the fields map to: the shown style's; on the tab Pola, when the
    * shown style has none yet, the first style's that has one (slots are shared by every style).
    */
-  const layoutDesign = () => designOf() ?? (part === 'fields' ? Object.keys(game.styles).map((s) => t.designs?.[s]).find((d) => d !== undefined) : undefined);
+  const layoutDesign = () => designOf() ?? (part === 'fields' ? designIdOf(t.designs?.[slotStyle]) : undefined);
   const info = () => designs.find((d) => d.id === layoutDesign());
   let selectedSlot: string | null = null;
   let sample: Record<string, unknown> = {};
@@ -166,7 +181,7 @@ function wizard(
   const candidate = (): RawGame => {
     const types = (raw.types ?? []).filter((x) => x !== existing);
     const at = existing ? (raw.types ?? []).indexOf(existing) : types.length;
-    const mine = { ...t, id: t.id || 'nowy-typ', name: t.name || 'Nowy typ' };
+    const mine = { ...asRaw(), id: t.id || 'nowy-typ', name: t.name || 'Nowy typ' };
     types.splice(at, 0, mine);
     return { ...raw, types };
   };
@@ -260,10 +275,22 @@ function wizard(
   const pickDesign = async (id: string) => {
     if (id === designOf()) return;
     const d = designs.find((x) => x.id === id)!;
-    // With designs in other styles the slots stay (those styles use them): the preview lists what the new design lacks.
-    const shared = Object.keys(t.designs ?? {}).some((s) => s !== style.id);
-    const lost = shared ? [] : retargetType(t, d.slots, [...d.zones.map((z) => z.name), ...Object.keys(d.vars)]);
+    // Bindings belong to the style: the slots of the style they came from are kept there, and
+    // carried over to the new design where it has the same slots.
+    if (slotStyle !== style.id) {
+      bindingsFromSlots(t, slotStyle, true);
+      slotStyle = style.id;
+    }
     setTypeDesign(t, style.id, id);
+    const lost = retargetType(t, d.slots, [...d.zones.map((z) => z.name), ...Object.keys(d.vars)]);
+    // Nothing carried over: the slots are proposed by role and kind (as the server does on save).
+    if (!t.fields.some((f) => f.slot !== undefined)) {
+      const proposed = autoBind({ fields: t.fields.map((f) => ({ ...f, required: f.required === true })) as GameType['fields'], colorBy: t.colorBy ?? {} }, d.slots);
+      for (const [slot, b] of Object.entries(proposed.bind)) {
+        const f = typeof b === 'string' ? t.fields.find((x) => x.id === b) : undefined;
+        if (f) f.slot = slot;
+      }
+    }
     selectedSlot = null;
     for (const b of designGrid.querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.design === id));
     missingBox.replaceChildren();
@@ -498,7 +525,7 @@ function wizard(
       h('h3', {}, 'Pola bez miejsca na karcie'),
       h('p', { class: 'muted small' }, `Np. kolor kabla: nie ma swojego napisu, tylko barwi strefę (${part === 'fields' ? '„Kolory stref” w zakładce Wygląd' : 'niżej, „Kolory stref”'}).`),
       ...loose.map((f) => fieldEditor(f, null)),
-      ...(fieldsWithoutSlot(t).length ? [h('p', { class: 'warn small' }, `Te pola potrzebują miejsca na karcie: ${fieldsWithoutSlot(t).map((f) => f.label).join(', ')}. Dotknij wolnego miejsca i wybierz „Przenieś tu”.`)] : []),
+      ...(fieldsWithoutSlot(t).length ? [h('p', { class: 'muted small' }, `Tych pól ten wygląd nie pokazuje (zostają danymi kart): ${fieldsWithoutSlot(t).map((f) => f.label).join(', ')}. Aby je pokazać, dotknij wolnego miejsca i wybierz „Przenieś tu”.`)] : []),
       h('div', { class: 'row' }, add),
     );
   };
@@ -548,15 +575,18 @@ function wizard(
     const d = info();
     const { type, problems } = parsedType();
     const notes: string[] = [...problems];
+    /** Not blocking: what the design leaves out or ignores. */
+    const notices: string[] = [];
     if (!d) {
       previewBox.replaceChildren(cardPlaceholder('Wybierz wygląd'));
     } else if (type) {
       try {
         const x = await design(d.id);
-        notes.push(...checkTypeAgainstDesign(type, x));
+        const bind = type.bindings[slotStyle] ?? {};
+        notes.push(...checkTypeAgainstDesign(type, x, bind));
         if (mine !== run) return;
         if (!notes.length) {
-          const compiled = await compileInBrowser(library, gameId, game, type, x);
+          const compiled = await compileInBrowser(library, gameId, game, type, x, bind);
           if (mine !== run) return;
           fillSample();
           if (!typeCard || !previewBox.contains(typeCard)) {
@@ -566,16 +596,15 @@ function wizard(
             typeCard.template = compiled.template;
             typeCard.card = cardData(sample, 'przyklad');
           }
-          if (compiled.dropped.length) notes.push(`Bez pola (znikną z kart): ${compiled.dropped.join(', ')}.`);
-          notes.push(...compiled.warnings);
+          if (compiled.dropped.length) notices.push(`Bez pola (znikną z kart): ${compiled.dropped.join(', ')}.`);
+          notices.push(...compiled.warnings);
         }
       } catch (err) {
         notes.push(errorText(err));
       }
     }
     if (mine !== run) return;
-    const notices = d && type ? notes.filter((n) => !problems.includes(n) && (n.startsWith('Bez pola') || n.includes('nic nie zmienia'))) : [];
-    const blocking = notes.filter((n) => !notices.includes(n));
+    const blocking = notes;
     problemsBox.replaceChildren(
       blocking.length ? h('ul', { class: 'error small' }, ...blocking.map((n) => h('li', {}, n))) : h('p', { class: 'ok small' }, d ? 'Element pasuje do wyglądu.' : ''),
       ...(notices.length ? [h('ul', { class: 'muted small' }, ...notices.map((n) => h('li', {}, n)))] : []),
@@ -660,7 +689,7 @@ function wizard(
     if (!t.fields.length) return fail(part === 'look' ? 'Element nie ma jeszcze pól: przypisz je w zakładce Pola.' : 'Element potrzebuje co najmniej jednego pola: dotknij miejsca na karcie i przypisz pole.');
     const types = (raw.types ?? []).filter((x) => x !== existing);
     const at = existing ? (raw.types ?? []).indexOf(existing) : types.length;
-    const mine = structuredClone(t);
+    const mine = asRaw();
     types.splice(at, 0, mine);
     const renames: Record<string, string> = {};
     for (const f of t.fields) {
