@@ -185,6 +185,13 @@ export function sheetColumns(doc: Document, templateFieldNames: Iterable<string>
   return [...columns];
 }
 
+/** True when a value has no one-line form: a mapping, or a list holding more than icons and amounts. */
+export function isNested(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if (!Array.isArray(value)) return true;
+  return value.some((item) => item && typeof item === 'object' && (Array.isArray(item) || Object.keys(item).some((k) => k !== 'icon' && k !== 'value')));
+}
+
 /** The value a sheet cell's text stands for; `undefined` removes the key from the card. */
 export function cellValue(text: string, column: { list?: boolean; numeric?: boolean }): unknown {
   if (column.list) {

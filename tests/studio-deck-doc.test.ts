@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { templateFields } from '../src/fields.ts';
 import { DeckSchema, TemplateSchema } from '../src/schema.ts';
 import { parseYaml } from '../src/yaml.ts';
-import { addCard, cardIds, deleteCard, duplicateCard, listToText, mergedCard, newDeckYaml, parseDeck, sampleCard, setCardValue, textToList, uniqueCardId, cardMatches, cellValue, sheetColumns } from '../studio/ui/deck-doc.ts';
+import { addCard, cardIds, deleteCard, duplicateCard, listToText, mergedCard, newDeckYaml, parseDeck, sampleCard, setCardValue, textToList, uniqueCardId, cardMatches, isNested, cellValue, sheetColumns } from '../studio/ui/deck-doc.ts';
 
 const TEXT = `# Moja talia
 name: Test
@@ -122,6 +122,12 @@ cards:
     expect(cellValue('  ', {})).toBeUndefined();
     expect(cellValue('3', { numeric: true })).toBe(3);
     expect(cellValue('3', {})).toBe('3');
+  });
+
+  it('keeps nested values out of the text cells', () => {
+    expect(isNested(['bolt', { icon: 'wire', value: 2 }])).toBe(false);
+    expect(isNested([{ effect: 'draw', amount: 2 }])).toBe(true);
+    expect(isNested({ wire: 1 })).toBe(true);
   });
 
   it('filters cards by every word', () => {

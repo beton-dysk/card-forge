@@ -19,6 +19,7 @@ import {
   cellValue,
   deleteCard,
   duplicateCard,
+  isNested,
   listToText,
   mergedCard,
   sampleCard,
@@ -171,10 +172,11 @@ export async function sheetView(file: string, doc: DeckDocument, deck: LoadedDec
   };
 
   const changed = (row: number) => {
+    // Ids are compared across rows, so every row is marked again.
     state.textContent = 'Niezapisane zmiany.';
     const list = problems();
     deckErrors.replaceChildren(...(list.length ? [h('pre', { class: 'error' }, list.join('\n'))] : []));
-    markRow(row);
+    for (let i = 0; i < cardCount(doc); i++) markRow(i);
     select(row);
   };
 
@@ -211,8 +213,7 @@ export async function sheetView(file: string, doc: DeckDocument, deck: LoadedDec
 
     // Amount maps, effect lists and other nested values have no one-line form.
     const structured = current.def.structured[column];
-    const nested = (v: unknown) => v !== null && typeof v === 'object' && !Array.isArray(v);
-    if ((structured && structured.kind !== 'data') || nested(value)) {
+    if ((structured && structured.kind !== 'data') || isNested(value ?? fallback)) {
       td.append(h('a', { href: `#/deck/${encodeURIComponent(id)}/form`, class: 'muted' }, value === undefined ? '—' : JSON.stringify(value)));
       return td;
     }
