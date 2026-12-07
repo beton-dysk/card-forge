@@ -7,3 +7,9 @@ wire:
   baseline: -0.2
 bolt:
   scale: 1.05
+arrow-left:
+  scale: 0.7
+arrow-right:
+  scale: 0.7
+arrow-both:
+  scale: 0.7

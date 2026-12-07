@@ -16,7 +16,7 @@
  */
 import { parse } from 'yaml';
 import { parseGame } from '../../src/schema.ts';
-import { effectMarkup } from '../../src/structured.ts';
+import { effectMarkup, graphicMarkup } from '../../src/structured.ts';
 import { variableIcons } from '../server/game-compile.ts';
 import { api, ApiError, type GameView } from './api.ts';
 import { assistantPanel } from './assistant.ts';
@@ -412,6 +412,12 @@ function page(
       text.focus();
       text.dispatchEvent(new Event('input'));
     };
+    const graphic = h('input', { type: 'text', value: effect.graphic ?? '', placeholder: 'np. :shield*{sila}:', spellcheck: false, autocapitalize: 'off', ariaLabel: `${eid}: grafika efektu` });
+    graphic.addEventListener('input', () => {
+      if (graphic.value.trim()) effect.graphic = graphic.value;
+      else delete effect.graphic;
+      changed();
+    });
     const placeholders = h('div', { class: 'row placeholders' }, ...params.map((p) => button(`{${p.id}}`, () => insert(`{${p.id}}`), { class: 'small', title: `Wstaw: ${p.label}` })));
     const picker = h('div', { class: 'icon-picker', role: 'group', ariaLabel: `${eid}: wstaw ikonę` });
     for (const name of iconNames) {
@@ -425,6 +431,7 @@ function page(
       const spec = {
         label: effect.label,
         text: effect.text ?? [effect.label, ...params.map((p) => `{${p.id}}`)].join(' '),
+        graphic: effect.graphic,
         params: Object.fromEntries(
           params.map((p) => {
             const variable = p.variable === undefined ? undefined : variables[p.variable];
@@ -434,7 +441,11 @@ function page(
         ),
       };
       const sample = Object.fromEntries(params.map((p) => [p.id, sampleParam(p, Object.keys(p.variable === undefined ? {} : (variables[p.variable]?.values ?? {})))]));
-      previewBox.replaceChildren(h('span', { class: 'muted small' }, 'Przykład: '), markupPreview(effectMarkup(spec, sample), icons));
+      previewBox.replaceChildren(
+        h('span', { class: 'muted small' }, 'Przykład: '),
+        markupPreview(effectMarkup(spec, sample), icons),
+        ...(effect.graphic ? [h('span', { class: 'muted small' }, 'Grafika: '), markupPreview(graphicMarkup(spec, sample), icons)] : []),
+      );
     }
     preview();
 
@@ -459,6 +470,9 @@ function page(
       text,
       placeholders,
       iconNames.length ? picker : null,
+      h('h4', {}, 'Grafika na karcie'),
+      h('p', { class: 'muted small' }, 'Dla miejsc na obrazek: {parametr} rysuje ikony, :ikona|{liczba}: ikonę z liczbą, :ikona*{liczba}: powtórzoną ikonę, <- -> strzałki, [parametr=wartość …] fragment warunkowy. Pusta grafika: tekst efektu.'),
+      graphic,
       previewBox,
     );
     box.dataset.effect = eid;

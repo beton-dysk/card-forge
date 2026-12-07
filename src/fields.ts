@@ -2,7 +2,7 @@
 import type { Box, CardData, Layer, RowLayer } from './schema.ts';
 import { RESERVED_CARD_KEYS, SRC_PLACEHOLDER_RE, srcPlaceholders } from './schema.ts';
 import { markupIcons } from './markup.ts';
-import { flattenCard, structuredSources } from './structured.ts';
+import { effectParts, flattenCard, structuredSources } from './structured.ts';
 import type { StructuredField } from './schema.ts';
 
 /**
@@ -41,6 +41,7 @@ export function templateFields(layers: readonly Layer[], varsBy: VarsBy = {}): M
         use(layer.field, 'text', layer);
         break;
       case 'richtext':
+      case 'effects':
         use(layer.field, 'markup', layer);
         break;
       case 'art':
@@ -209,6 +210,8 @@ export function checkCard(layers: readonly Layer[], given: CardData, opts: Check
           if (typeof value !== 'string' && typeof value !== 'number') bad('must be text or a number');
           break;
         case 'markup':
+          // An effect list an `effects` layer draws (its icons are collected below).
+          if (Array.isArray(value) && opts.structured?.[name]?.kind === 'effects') break;
           if (typeof value !== 'string' && typeof value !== 'number') bad('must be text');
           else markupIcons(String(value)).forEach((i) => icons.add(i));
           break;
@@ -251,6 +254,9 @@ export function checkCard(layers: readonly Layer[], given: CardData, opts: Check
     if (!fields.has(key) && !known.has(key)) unknownFields.push(key);
   }
   for (const layer of layers) {
+    if (layer.type === 'effects') {
+      for (const part of effectParts(opts.structured?.[layer.field], given[layer.field])) markupIcons(part.markup).forEach((i) => icons.add(i));
+    }
     if (layer.type === 'icon' && layer.name) icons.add(layer.name);
     if (layer.type === 'badge' && layer.icon) icons.add(layer.icon);
     if (layer.type === 'row' && layer.icon) icons.add(layer.icon);

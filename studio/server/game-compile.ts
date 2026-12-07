@@ -42,7 +42,7 @@ import {
 } from '../../src/schema.ts';
 
 /** Bumped when compiled output changes, so every derived template is rebuilt once. */
-export const COMPILER_VERSION = 5;
+export const COMPILER_VERSION = 6;
 
 /** First line of every derived template; marks it as generated (never offered as a design). */
 export const GENERATED_MARK = '# card-forge: generated card type';
@@ -55,8 +55,9 @@ export const SLOT_ACCEPTS: Record<LayerType | 'badge-icon', readonly GameFieldKi
   'badge-icon': ['icons', 'choice'],
   icon: ['icons', 'choice'],
   row: ['icons', 'amounts'],
-  art: ['art'],
-  image: ['choice', 'value', 'number'],
+  art: ['art', 'effects'],
+  image: ['choice', 'value', 'number', 'effects'],
+  effects: ['effects'],
 };
 
 export const KIND_LABELS: Record<GameFieldKind, string> = {
@@ -102,6 +103,7 @@ function mainField(layer: Layer): string | undefined {
     case 'art':
     case 'row':
     case 'badge':
+    case 'effects':
       return layer.field;
     case 'icon':
       return layer.field;
@@ -280,6 +282,7 @@ const ROLES: { role: string; re: RegExp }[] = [
 export function slotRole(slot: Pick<DesignSlot, 'slot' | 'layer' | 'field' | 'type'>): string | null {
   if (slot.slot.endsWith(':icon') || slot.type === 'icon') return 'icon';
   if (slot.type === 'art') return 'art';
+  if (slot.type === 'effects') return 'body';
   const name = `${slot.layer} ${slot.field}`.toLowerCase();
   return ROLES.find((r) => r.re.test(name))?.role ?? null;
 }
@@ -331,7 +334,8 @@ export function autoBind(type: Pick<GameType, 'fields' | 'colorBy'>, slots: read
         take(slot, first(slot, (f) => f.kind === 'amounts', (f) => (f.kind === 'value' || f.kind === 'number') && /cost|koszt|cena|price/.test(f.id)));
         break;
       case 'body':
-        take(slot, first(slot, (f) => f.kind === 'effects', (f) => f.kind === 'richtext'));
+        // A picture slot takes effects only when no other slot did (below).
+        if (slot.type !== 'image') take(slot, first(slot, (f) => f.kind === 'effects', (f) => f.kind === 'richtext'));
         break;
       case 'value':
         take(slot, first(slot, (f) => f.kind === 'number', (f) => f.kind === 'value'));
@@ -343,6 +347,9 @@ export function autoBind(type: Pick<GameType, 'fields' | 'colorBy'>, slots: read
         take(slot, first(slot, (f) => f.kind === 'icons'));
         break;
     }
+  }
+  for (const slot of slots) {
+    if (slot.type === 'image' && slotRole(slot) === 'body') take(slot, first(slot, (f) => f.kind === 'effects'));
   }
   const colours = new Set(Object.values(type.colorBy));
   return {
@@ -397,6 +404,12 @@ export interface CompiledType {
   dropped: string[];
   /** The bindings that made it into the template, in slot order. */
   bindings: CompiledBinding[];
+}
+
+/** The design's text style for words of an effects layer: its rules text's, else its first usable. */
+function textStyleOf(design: Pick<LoadedTemplate, 'layers' | 'def'>): string | undefined {
+  for (const l of design.layers) if (l.type === 'richtext') return l.style;
+  return Object.entries(design.def.styles).find(([name, s]) => name !== 'keyword' && s.font !== undefined && s.size !== undefined)?.[0];
 }
 
 /**
@@ -575,6 +588,17 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
     if (own && !own.required && r.when === undefined && layerFields(layer).length === 0) r.when = own.name;
   });
 
+  // A picture slot bound to an effects field becomes a layer that draws the effects.
+  const effectsStyle = textStyleOf(loaded);
+  layers.forEach((layer, i) => {
+    if (drop.has(i) || (layer.type !== 'image' && layer.type !== 'art')) return;
+    const own = bound.get(i)?.find((b) => !b.icon);
+    if (own?.field.kind !== 'effects') return;
+    const r = rawLayers[i]!;
+    const keep = Object.fromEntries(['id', 'box', 'rotate', 'opacity', 'when', 'optional', 'follow'].filter((k) => (r as Record<string, unknown>)[k] !== undefined).map((k) => [k, (r as Record<string, unknown>)[k]]));
+    rawLayers[i] = { ...keep, type: 'effects', field: own.name, ...(effectsStyle !== undefined ? { style: effectsStyle } : {}) };
+  });
+
   // Layer ids that were implicit (`<type>-<index>`) change with the index: make them explicit.
   layers.forEach((layer, i) => {
     if (!drop.has(i) && rawLayers[i]!.id === undefined) rawLayers[i]!.id = layer.id;
@@ -733,10 +757,17 @@ export function effectTypesSpec(game: Pick<GameDef, 'variables' | 'effects'>): R
       {
         label: e.label,
         text: effectText(e),
+        ...(e.graphic?.trim() ? { graphic: e.graphic } : {}),
         params: Object.fromEntries(
           e.params.map((p) => [
             p.id,
-            { kind: p.kind, label: p.label, ...(p.default !== undefined && p.default !== null ? { default: p.default } : {}), icons: p.variable === undefined ? {} : variableIcons(game.variables[p.variable]) },
+            {
+              kind: p.kind,
+              label: p.label,
+              ...(p.default !== undefined && p.default !== null ? { default: p.default } : {}),
+              icons: p.variable === undefined ? {} : variableIcons(game.variables[p.variable]),
+              ...(p.variable === undefined ? {} : numberedSpec(game.variables[p.variable])),
+            },
           ]),
         ),
       },

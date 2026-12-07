@@ -87,6 +87,11 @@ export const BASE_CSS = /* css */ `
   color: var(--badge-text, #fff);
   white-space: nowrap;
 }
+/* effect graphics: icons are 1em of the largest size, fitting shrinks them */
+.cf-effect .cf-icon { vertical-align: top; margin-block: calc((1.15em - var(--icon-scale, 1) * 1em) / 2); }
+.cf-effects .cf-icon > .cf-badge-label { text-shadow: 0 0 0.15em rgba(0, 0, 0, 0.85), 0 0 0.1em rgba(0, 0, 0, 0.85); }
+.cf-effect { display: inline-block; margin: 0 0.1em; }
+.cf-effects .cf-effect-text { font-size: 0.35em; line-height: 1.2; }
 .cf-badge > svg, .cf-row-item > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cf-badge-value {
   position: absolute;
