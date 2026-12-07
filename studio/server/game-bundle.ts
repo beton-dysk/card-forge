@@ -352,7 +352,7 @@ export function bundleSchema(id: string, game: GameDef, sets: readonly GameSet[]
           name: { type: 'string' },
           description: { type: 'string' },
           variables: record({ type: 'object', properties: { label: { type: 'string' }, values: record({ type: 'object' }) }, required: ['values'] }),
-          effects: record({ type: 'object', properties: { label: { type: 'string' }, params: { type: 'array' }, text: { type: 'string' } }, required: ['label'] }),
+          effects: record({ type: 'object', properties: { label: { type: 'string' }, params: { type: 'array' }, text: { type: 'string' }, graphic: { type: 'string' } }, required: ['label'] }),
           styles: record({ type: 'object', properties: { label: { type: 'string' } } }),
           expansions: record({ type: 'object', properties: { label: { type: 'string' } } }),
         },

@@ -55,6 +55,7 @@ transform, italic, paragraphSpacing (em)}`. The style named `keyword` is applied
 | `icon` | `field` (icon name from the card) or fixed `name`, `color` |
 | `badge` | icon (`icon` fixed or `iconField`) with the value of `field` centred on it, value `style`, icon `color`, `grow` |
 | `row` | list `field` → repeated icons/badges; `icon` (fixed, items become values), `itemSize`, `gap`, `align: start\|center\|end`, `direction: horizontal\|vertical`, value `style`, `color`, `plate` |
+| `effects` | effect list `field` (see `structured`) drawn as icons and numbers; optional `style` (words), `color`, `size` (largest icon, mm), `align`, `valign` (default centred); wraps and shrinks to the box |
 
 Row items in card data: `bolt` (icon), `wire|2` (badge), `{icon: wire, value: 2}`, or plain
 values when the layer has a fixed `icon`.
@@ -199,6 +200,9 @@ the markup `:coin: :wood|2:` in any other layer (a count of 1 is the bare icon).
 effect, from the type's `text` (`Produkuje :stone: / :wood:.`). An amount map without a
 `structured` entry still renders, every key being its own icon. Deck files accept amount maps
 (`name: number`) and lists of `{type, ...}` as field values.
+
+An `effects` layer takes the list itself and draws each effect from its type's `graphic`
+(syntax in [studio.md](studio.md#grafika-efektu)), or writes its `text` when there is none.
 
 ## 2. Icons
 
