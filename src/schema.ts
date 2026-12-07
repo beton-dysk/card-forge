@@ -270,7 +270,7 @@ const varName = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/, 'must be a CSS cust
  * Structured card values (src/structured.ts): a template's `structured` block says how a card
  * field that holds a map or a list of effects becomes something its layer can show.
  *
- *   amounts  {coin: 1, wood: 2}             -> row items `coin`, `wood|2` (row layers) or
+ *   amounts  {coin: 1, wood: 2}             -> row items `coin`, `wood`, `wood` (row layers) or
  *                                              markup `:coin: :wood|2:` (other layers)
  *   effects  [{type: produce, options: …}]  -> rich text, one paragraph per effect, from the
  *                                              effect type's `text` with `{param}` placeholders
@@ -313,6 +313,8 @@ export const StructuredFieldSchema = z.discriminatedUnion(
       .strictObject({
         kind: z.literal('amounts'),
         icons: structuredIcons,
+        /** Icons a row shows once with a number instead of repeating (default: coin icons). */
+        numbered: z.array(iconName).optional(),
         /** A view of another field's amounts (the key itself is not a card field then). */
         from: fieldName.optional(),
         /** With `from`: only these value keys … */

@@ -1,6 +1,6 @@
 /** Renders a card from a loaded template and card data into a scalable DOM element. */
 import { BASE_CSS, cssValue, injectStyle, templateCss } from './css.ts';
-import { checkCard, isPresent, presetVars, resolveSrc, rowEntries, rowPlateBox } from './fields.ts';
+import { checkCard, isPresent, presetVars, resolveSrc, rowEntries, rowItemSize, rowPlateBox } from './fields.ts';
 import { fitSlot, measureSlot, type FitContext } from './fit.ts';
 import { growAnchors, growBox, layoutBoxes, sameBox } from './grow.ts';
 import { ensureFonts } from './fonts.ts';
@@ -267,7 +267,7 @@ function renderLayer(ctx: Ctx, layer: ResolvedLayer, fitJobs: FitJob[]): HTMLEle
       const entries = rowEntries(card[layer.field], layer);
       if (!entries.length) return null;
       const horizontal = layer.direction === 'horizontal';
-      const size = layer.itemSize ?? (horizontal ? layer.box[3] : layer.box[2]);
+      const size = rowItemSize(layer, entries.length);
       el.style.flexDirection = horizontal ? 'row' : 'column';
       el.style.gap = mm(layer.gap);
       el.style.justifyContent = layer.align === 'start' ? 'flex-start' : layer.align === 'end' ? 'flex-end' : 'center';
