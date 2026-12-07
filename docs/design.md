@@ -192,7 +192,8 @@ structured:
         params: { options: { kind: options, icons: {} } }  # number, text, flag, choice, choices, amounts, options
 ```
 
-A card's `cost: {coin: 1, wood: 2}` becomes the row items `coin`, `wood|2` in a row layer and
+A card's `cost: {coin: 1, wood: 2}` becomes the row items `coin`, `wood`, `wood` in a row layer (one icon per unit; `numbered` icons,
+by default coins, and counts above 10 stay one icon with a number; the items shrink to fit) and
 the markup `:coin: :wood|2:` in any other layer (a count of 1 is the bare icon). `effects:
 [{type: produce, options: [{stone: 1}, {wood: 1}]}]` becomes rich text, one paragraph per
 effect, from the type's `text` (`Produkuje :stone: / :wood:.`). An amount map without a

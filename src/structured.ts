@@ -2,14 +2,16 @@
  * Structured card values (template `structured`, see src/schema.ts): amount maps and effect
  * lists become what a layer can show, before a card is checked or rendered.
  *
- *   amounts  {coin: 1, wood: 2}  -> row items [coin, wood|2]   (a row layer shows the field)
- *                                -> markup ":coin: :wood|2:"   (any other layer)
+ *   amounts  {coin: 3, wood: 2}  -> row items [coin|3, wood, wood] (a row layer shows the field)
+ *                                -> markup ":coin|3: :wood|2:"   (any other layer)
  *   effects  [{type, ...params}] -> markup, one paragraph per effect, from the effect type's
  *                                   `text`: `{param}` placeholders become the parameter values
  *                                   (numbers and text as written, values as `:icon:`, amounts
  *                                   as `:icon|n:`, alternatives of amounts joined with " / ")
  *
- * A count of 1 is the bare icon. An amount map without a `structured` entry still renders,
+ * A count of 1 is the bare icon. A row draws a count as that many icons; money (`numbered`,
+ * default: coin icons) and counts that are not whole or above MAX_REPEAT stay one icon with a
+ * number. An amount map without a `structured` entry still renders,
  * every key being its own icon name.
  *
  * Views (keys that are not card fields): `amounts` with `from` shows part of another field's
@@ -37,7 +39,20 @@ export function amountEntries(value: unknown, icons: Readonly<Record<string, str
   return out;
 }
 
-/** Amounts as row items: `wood|2`, a count of 1 as the bare icon. */
+/** Largest count a row draws as repeated icons. */
+export const MAX_REPEAT = 10;
+
+/** Icons that stay one icon with a number when a template does not list its own (`numbered`). */
+export const NUMBERED_ICONS: readonly string[] = ['coin', 'coins', 'moneta', 'monety'];
+
+/** Amounts as row items: the icon repeated, or `coin|3` for numbered icons and large counts. */
+export function rowAmountItems(value: unknown, icons?: Readonly<Record<string, string>>, numbered: readonly string[] = NUMBERED_ICONS): string[] {
+  return amountEntries(value, icons).flatMap(([icon, n]) =>
+    Number.isInteger(n) && n <= MAX_REPEAT && !numbered.includes(icon) ? Array<string>(n).fill(icon) : [n === 1 ? icon : `${icon}|${n}`],
+  );
+}
+
+/** Amounts as counted items: `wood|2`, a count of 1 as the bare icon. */
 export function amountItems(value: unknown, icons?: Readonly<Record<string, string>>): string[] {
   return amountEntries(value, icons).map(([icon, n]) => (n === 1 ? icon : `${icon}|${n}`));
 }
@@ -126,7 +141,7 @@ export function flattenCard(
     } else if (isAmounts(value) && (spec === undefined || spec.kind === 'amounts')) {
       const icons = spec?.icons ?? {};
       const inRow = layers.some((l) => l.type === 'row' && l.field === key);
-      set(key, inRow ? amountItems(value, icons) : amountMarkup(value, icons));
+      set(key, inRow ? rowAmountItems(value, icons, spec?.numbered) : amountMarkup(value, icons));
     }
   }
   // Views of another field: part of its amounts, or one count (absent when 0).
@@ -138,7 +153,7 @@ export function flattenCard(
     } else if (spec.kind === 'amounts' && spec.from !== undefined) {
       const part = pickAmounts(card[spec.from], spec.only, spec.without);
       const inRow = layers.some((l) => l.type === 'row' && l.field === key);
-      set(key, part === undefined ? undefined : inRow ? amountItems(part, spec.icons) : amountMarkup(part, spec.icons));
+      set(key, part === undefined ? undefined : inRow ? rowAmountItems(part, spec.icons, spec.numbered) : amountMarkup(part, spec.icons));
     }
   }
   return { card: out ?? card, warnings };

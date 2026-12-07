@@ -1128,6 +1128,7 @@ types:
       - { id: numer, label: Numer, kind: number, required: true, range: [1, 12], grow: x }
       - { id: kolor, label: Kolor, kind: choice, variable: kolor, required: true }
     colorBy: { band: kolor }   # zone (mask file name) or var of the design -> variable
+    # `accent` (and `deep`, a darker shade) follow a coloured choice dictionary by default
   - id: wyposazenie
     name: Wyposażenie
     set: expansion:zima        # base (default, not written), expansion:<id> or draft (the workshop)
@@ -1232,7 +1233,8 @@ compiled template turns it into what a slot shows.
   they are). A value may carry an `icon` and any free attributes besides `label` and `color`.
 - **Koszt / ilości** (`kind: amounts`, `variable: <dictionary>`): a card value is a sparse map
   value key -> positive whole number (`cost: {coin: 1, wood: 2}`; zeros are left out). In a
-  row slot it becomes row items (`coin`, `wood|2`: a count of 1 is the bare icon); in a
+  row slot it becomes one icon per unit (`coin`, `wood`, `wood`; coins, and a value with
+  `display: number`, stay one icon with a number, `display: repeat` repeats it); in a
   richtext slot markup (`:coin: :wood|2:`). The icon of a key is its value's `icon`, else the
   key.
 - **Efekty** (`effects:` in game.yaml) define effect types: a label, parameters and a text.
@@ -1310,7 +1312,7 @@ A card of `budynek` in `decks/osada-budynek/deck.yaml`:
     - { type: points, points: 3 }
 ```
 
-It shows the cost row `coin`, `wood|2` and the text „Produkuje :stone: / :wood:.” and
+It shows the cost row `coin`, `wood`, `wood` and the text „Produkuje :stone: / :wood:.” and
 „Zdobądź **3** pkt.” as two paragraphs. The icons must exist in the design (`icons/`).
 
 Problems are Polish, in game.yaml (an unknown dictionary of a parameter, a `{placeholder}`

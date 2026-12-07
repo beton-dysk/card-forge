@@ -135,6 +135,15 @@ export function rowEntries(value: unknown, layer: Pick<RowLayer, 'icon'>): RowEn
   });
 }
 
+/** The size of a row's items (mm): `itemSize` or the cross size, smaller when `count` would not fit. */
+export function rowItemSize(layer: Pick<RowLayer, 'box' | 'itemSize' | 'gap' | 'direction'>, count: number): number {
+  const horizontal = layer.direction === 'horizontal';
+  const [, , w, h] = layer.box;
+  const size = layer.itemSize ?? (horizontal ? h : w);
+  const fit = ((horizontal ? w : h) - (count - 1) * layer.gap) / count;
+  return fit > 0 && fit < size ? Math.round(fit * 1e4) / 1e4 : size;
+}
+
 /**
  * Where a row's plate goes, relative to the layer box (mm): the items actually present
  * (`count`), laid out like the row's flexbox (`align` along the main axis, centred across
@@ -147,7 +156,7 @@ export function rowPlateBox(layer: Pick<RowLayer, 'box' | 'itemSize' | 'gap' | '
   const [, , w, h] = layer.box;
   const main = horizontal ? w : h;
   const cross = horizontal ? h : w;
-  const size = layer.itemSize ?? cross;
+  const size = rowItemSize(layer, count);
   const length = count * size + (count - 1) * layer.gap;
   const start = layer.align === 'start' ? 0 : layer.align === 'end' ? main - length : (main - length) / 2;
   const across = (cross - size) / 2;
