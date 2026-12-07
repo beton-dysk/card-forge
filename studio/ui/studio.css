@@ -468,3 +468,27 @@ code.glyph.missing { width: auto; height: auto; font-size: 0.8em; color: var(--m
 @media (max-width: 1200px) {
   .sheet-editor { grid-template-columns: 1fr; }
 }
+
+/* Deck gallery with the art panel (deck-gallery.ts) */
+.art-editor { display: grid; gap: 1.25rem; align-items: start; grid-template-columns: minmax(0, 1fr) minmax(14rem, 20rem); }
+.art-cards { display: grid; gap: 0.75rem; min-width: 0; justify-items: start; }
+.art-cards .gallery-grid { justify-self: stretch; }
+.art-target { cursor: pointer; }
+.art-target cf-card { pointer-events: none; }
+.picking .art-target, .art-target.drop { outline: 2px dashed var(--accent); outline-offset: 3px; }
+.art-target.drop { outline-style: solid; }
+.art-side { display: grid; gap: 1rem; position: sticky; top: 0.5rem; max-height: calc(100vh - 1rem); overflow: auto; }
+.art-panel { display: grid; gap: 0.5rem; min-width: 0; padding: 0 4px; }
+.art-panel input[type="file"] { max-width: 100%; }
+.art-list { list-style: none; margin: 0; padding: 2px; display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); }
+.art-item { display: grid; gap: 0.2rem; justify-items: center; width: 100%; padding: 0.3rem; cursor: grab; }
+.art-item img { width: 100%; aspect-ratio: 1; object-fit: contain; }
+.art-item[aria-pressed="true"] { outline: 3px solid var(--accent); }
+.art-name { font-size: 0.72rem; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 52rem) {
+  /* Narrow screens: the pictures stay above the cards, so tap-tap needs little scrolling. */
+  .art-editor { grid-template-columns: 1fr; }
+  .art-side { display: contents; }
+  .art-panel { order: -1; }
+  .art-list { grid-auto-flow: column; grid-auto-columns: 6rem; grid-template-columns: none; overflow-x: auto; }
+}
