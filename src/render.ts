@@ -1,12 +1,12 @@
 /** Renders a card from a loaded template and card data into a scalable DOM element. */
 import { BASE_CSS, cssValue, injectStyle, templateCss } from './css.ts';
-import { checkCard, isPresent, presetVars, resolveSrc, rowEntries, rowPlateBox } from './fields.ts';
+import { checkCard, isPresent, presetVars, resolveSrc, rowEntries, rowItemSize, rowPlateBox } from './fields.ts';
 import { fitSlot, measureSlot, type FitContext } from './fit.ts';
 import { growAnchors, growBox, layoutBoxes, sameBox } from './grow.ts';
 import { ensureFonts } from './fonts.ts';
 import type { Icon, LoadedTemplate, ResolvedLayer } from './loader.ts';
 import { parseFlow, type FlowItem, type Piece } from './markup.ts';
-import { flattenCard } from './structured.ts';
+import { effectParts, flattenCard } from './structured.ts';
 import { srcPlaceholders, type Box, type CardData, type ImageLayer, type RowLayer, type Zone } from './schema.ts';
 import { preserveAspectRatioFor, prefixSvgIds, setSvgRootAttributes } from './svg.ts';
 import { mm, modeGeometry, round, type RenderMode } from './units.ts';
@@ -48,6 +48,8 @@ interface Ctx {
   doc: Document;
   template: LoadedTemplate;
   card: CardData;
+  /** The card as given: `effects` layers draw effect lists from it. */
+  given: CardData;
   report: RenderReport;
   prefix: string;
   resolveAsset: (path: string) => string;
@@ -159,7 +161,41 @@ function placeRowPlate(plate: HTMLElement, layer: RowLayer, count: number): void
 
 interface FitJob {
   slot: HTMLElement;
-  layer: ResolvedLayer & { type: 'text' | 'richtext' };
+  layer: ResolvedLayer & { type: 'text' | 'richtext' | 'effects' };
+}
+
+/** Line height of an effects layer (em of the icon size). */
+const EFFECTS_LINE = 1.15;
+/** Effect graphics may shrink to this part of their largest size. */
+const EFFECTS_MIN_SCALE = 0.1;
+
+/**
+ * Content of an effects layer: drawn effects share a paragraph (each kept together while it
+ * fits a line), an effect without a graphic is a paragraph of its own.
+ */
+function renderEffects(ctx: Ctx, parts: ReturnType<typeof effectParts>, inner: HTMLElement): void {
+  let row: HTMLElement | null = null;
+  for (const part of parts) {
+    const paragraphs = parseFlow(part.markup).paragraphs;
+    if (!part.graphic) {
+      row = null;
+      for (const para of paragraphs) {
+        const p = ctx.doc.createElement('p');
+        p.className = 'cf-effect-text';
+        renderFlowItems(ctx, para, p);
+        inner.append(p);
+      }
+      continue;
+    }
+    if (!row) {
+      row = ctx.doc.createElement('p');
+      inner.append(row);
+    } else row.append(' ');
+    const span = ctx.doc.createElement('span');
+    span.className = 'cf-effect';
+    for (const para of paragraphs) renderFlowItems(ctx, para, span);
+    row.append(span);
+  }
 }
 
 function renderLayer(ctx: Ctx, layer: ResolvedLayer, fitJobs: FitJob[]): HTMLElement | null {
@@ -239,6 +275,28 @@ function renderLayer(ctx: Ctx, layer: ResolvedLayer, fitJobs: FitJob[]): HTMLEle
       fitJobs.push({ slot: el, layer });
       return el;
     }
+    case 'effects': {
+      const value = ctx.given[layer.field];
+      if (!isPresent(value)) return null;
+      const parts = effectParts(template.def.structured[layer.field], value);
+      if (!parts.length) return null;
+      el.className = `cf-layer cf-text cf-effects${layer.style ? ` cf-s-${layer.style}` : ''}`;
+      el.dataset.field = layer.field;
+      el.dataset.kind = layer.type;
+      el.dataset.valign = layer.valign;
+      el.style.textAlign = layer.align ?? 'center';
+      if (layer.color) el.style.color = cssValue(layer.color);
+      // The largest icon size; fitting shrinks it (--fit), which also rewraps the icons.
+      const [, , w, h] = layer.box;
+      el.style.setProperty('--cf-size', String(round(layer.size ?? Math.min(w, h) / EFFECTS_LINE)));
+      el.style.lineHeight = String(EFFECTS_LINE);
+      const inner = doc.createElement('div');
+      inner.className = 'cf-text-inner';
+      renderEffects(ctx, parts, inner);
+      el.append(inner);
+      fitJobs.push({ slot: el, layer });
+      return el;
+    }
     case 'icon': {
       const name = layer.name ?? valueText(card[layer.field!]);
       if (!name) return null;
@@ -267,7 +325,7 @@ function renderLayer(ctx: Ctx, layer: ResolvedLayer, fitJobs: FitJob[]): HTMLEle
       const entries = rowEntries(card[layer.field], layer);
       if (!entries.length) return null;
       const horizontal = layer.direction === 'horizontal';
-      const size = layer.itemSize ?? (horizontal ? layer.box[3] : layer.box[2]);
+      const size = rowItemSize(layer, entries.length);
       el.style.flexDirection = horizontal ? 'row' : 'column';
       el.style.gap = mm(layer.gap);
       el.style.justifyContent = layer.align === 'start' ? 'flex-start' : layer.align === 'end' ? 'flex-end' : 'center';
@@ -408,7 +466,7 @@ export function renderCard(template: LoadedTemplate, given: CardData, opts: Rend
   injectStyle('cf-base', BASE_CSS, doc);
   injectStyle(`template:${template.id}`, templateCss(template.id, template.def), doc);
 
-  const check = checkCard(template.layers, card, { varsBy: template.def.varsBy, ignoreUnknown: opts.back });
+  const check = checkCard(template.layers, given, { varsBy: template.def.varsBy, ignoreUnknown: opts.back, structured: template.def.structured });
   const presets = presetVars(template.def.varsBy, card);
   const report: RenderReport = {
     template: template.id,
@@ -425,6 +483,7 @@ export function renderCard(template: LoadedTemplate, given: CardData, opts: Rend
     doc,
     template,
     card,
+    given,
     report,
     prefix: `cf${(instance++).toString(36)}`,
     resolveAsset: opts.resolveAsset ?? ((p) => p),
@@ -500,10 +559,13 @@ export function renderCard(template: LoadedTemplate, given: CardData, opts: Rend
     const fitCtx: FitContext = { templateId: template.id, lang, rootStyle: varStyle };
     if (needsLayout) layout(fitCtx);
     for (const { slot, layer } of fitJobs) {
-      const style = template.def.styles[layer.style]!;
-      const size = style.size!;
-      const minScale = layer.fit.min !== undefined ? layer.fit.min / size : 0.6;
-      const result = fitSlot(slot, fitCtx, minScale, layer.maxLines, layer.fit.mode === 'shrink');
+      let result;
+      if (layer.type === 'effects') result = fitSlot(slot, fitCtx, EFFECTS_MIN_SCALE);
+      else {
+        const size = template.def.styles[layer.style]!.size!;
+        const minScale = layer.fit.min !== undefined ? layer.fit.min / size : 0.6;
+        result = fitSlot(slot, fitCtx, minScale, layer.maxLines, layer.fit.mode === 'shrink');
+      }
       if (result.scale !== 1) slot.style.setProperty('--fit', String(result.scale));
       if (result.overflow) {
         slot.dataset.overflow = '';

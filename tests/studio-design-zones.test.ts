@@ -270,4 +270,22 @@ describe('a design with zones', () => {
     const compiled = compileType('bomb-busters', parsed.game, type, design);
     expect(compiled.template.varsBy).toEqual({ kolor: { niebieski: { accent: '#1e5bb8' }, zolty: { accent: '#e6b800' }, czerwony: { accent: '#c62828' } } });
   });
+
+  it('a coloured dictionary drives accent and deep without colorBy', async () => {
+    const t = await loadTemplate(lib(), 'projekt');
+    const parsed = parseGame({
+      name: 'Osada',
+      private: true,
+      variables: { kategoria: { values: { wojsko: '#c86420', nauka: { color: '#208040', deep: '#001100' } } } },
+      types: [{ id: 'karta', name: 'Karta', design: 'projekt', fields: [{ id: 'category', label: 'Kategoria', kind: 'choice', variable: 'kategoria' }] }],
+    });
+    if (!parsed.ok) throw new Error(parsed.problems.join('\n'));
+    // The design has its own presets for `category` (no slot shows it) and a `deep` var.
+    const raw = { ...template, vars: { ...(template.vars as object), deep: '#000000' }, varsBy: { category: { wojsko: { accent: '#ffffff' } } } };
+    const loaded = { layers: t.layers, def: { ...t.def, vars: { ...t.def.vars, deep: '#000000' } } };
+    const compiled = compileType('osada', parsed.game, parsed.game.types[0]!, { id: 'projekt', raw, loaded });
+    expect(compiled.template.varsBy).toEqual({
+      category: { wojsko: { accent: '#c86420', deep: '#824115' }, nauka: { accent: '#208040', deep: '#001100' } },
+    });
+  });
 });

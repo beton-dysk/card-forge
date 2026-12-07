@@ -7,8 +7,8 @@
  * - `#/game/<game>` with tabs Elementy (game-view.ts), Galeria (game-gallery.ts), Eksport
  *   (export-view.ts) and Ustawienia (game-view.ts),
  * - `#/game/<game>/new-element`: a new element (type-wizard.ts),
- * - `#/game/<game>/element/<element>` with tabs Dane (the card editor, cards-view.ts), Pola and
- *   Wygląd (both type-wizard.ts),
+ * - `#/game/<game>/element/<element>` with tabs Dane (the sheet, or `/gallery`;
+ *   element-view.ts), Pola and Wygląd (both type-wizard.ts),
  * - `#/decks` (studio decks and „Nowa talia z szablonu”), `#/deck/<id>` (the deck sheet,
  *   sheet-view.ts), `#/deck/<id>/form` (the card form, deck-editor.ts), `#/deck/<id>/gallery`
  *   (the card gallery with the art panel, deck-gallery.ts),
@@ -24,10 +24,10 @@ import { loadDeck, loadTemplate } from '../../src/loader.ts';
 import { api, setUnauthorizedHandler, type SessionInfo } from './api.ts';
 import { assistantPanel, setDirtyProbe } from './assistant.ts';
 import { installAssistantPanel, money, setKnownTypes } from './assistant-panel.ts';
-import { cardsView } from './cards-view.ts';
 import { ID_RE, newDeckYaml, sampleCard } from './deck-doc.ts';
 import { deckView } from './deck-editor.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
+import { elementView } from './element-view.ts';
 import { exportView } from './export-view.ts';
 import { gameView } from './game-view.ts';
 import { gameGalleryView } from './game-gallery.ts';
@@ -269,7 +269,7 @@ function routeView(route: Route): Promise<HTMLElement> {
     case 'new-element':
       return typeWizardView(route.game, null, ctx, { design: route.design, set: route.set });
     case 'element':
-      return route.tab === 'data' ? cardsView(route.game, route.element, ctx) : typeWizardView(route.game, route.element, ctx, { part: route.tab });
+      return route.tab === 'data' ? elementView(route.game, route.element, ctx, route.gallery) : typeWizardView(route.game, route.element, ctx, { part: route.tab });
     case 'decks':
       return decksView();
     case 'deck':

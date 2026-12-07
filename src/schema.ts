@@ -238,7 +238,25 @@ export const RowLayerSchema = z.strictObject({
   plate: RowPlateSchema.optional(),
 });
 
-export const LAYER_TYPES = ['image', 'text', 'richtext', 'art', 'icon', 'badge', 'row'] as const;
+/**
+ * An effect list drawn as graphics (src/structured.ts `effectParts`): icons and numbers from
+ * each effect type's `graphic`, the type's text without one; shrunk to fit the box.
+ */
+export const EffectsLayerSchema = z.strictObject({
+  ...layerBase,
+  type: z.literal('effects'),
+  field: fieldName,
+  /** Text style of numbers, words and effects without a graphic (its size is ignored). */
+  style: z.string().min(1).optional(),
+  /** Colour of arrows, numbers and monochrome icons (CSS). */
+  color: z.string().optional(),
+  /** Largest icon size in mm (default: what fits the box). */
+  size: positive.optional(),
+  align: AlignSchema.optional(),
+  valign: VAlignSchema.default('middle'),
+});
+
+export const LAYER_TYPES = ['image', 'text', 'richtext', 'art', 'icon', 'badge', 'row', 'effects'] as const;
 
 export const LayerSchema = z.discriminatedUnion(
   'type',
@@ -250,6 +268,7 @@ export const LayerSchema = z.discriminatedUnion(
     IconLayerSchema,
     BadgeLayerSchema,
     RowLayerSchema,
+    EffectsLayerSchema,
   ],
   { error: () => `unknown layer type; expected one of ${LAYER_TYPES.join(', ')}` },
 );
@@ -270,7 +289,7 @@ const varName = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/, 'must be a CSS cust
  * Structured card values (src/structured.ts): a template's `structured` block says how a card
  * field that holds a map or a list of effects becomes something its layer can show.
  *
- *   amounts  {coin: 1, wood: 2}             -> row items `coin`, `wood|2` (row layers) or
+ *   amounts  {coin: 1, wood: 2}             -> row items `coin`, `wood`, `wood` (row layers) or
  *                                              markup `:coin: :wood|2:` (other layers)
  *   effects  [{type: produce, options: …}]  -> rich text, one paragraph per effect, from the
  *                                              effect type's `text` with `{param}` placeholders
@@ -295,12 +314,16 @@ export const StructuredParamSchema = z.strictObject({
   /** Used when an effect leaves the parameter out. */
   default: z.unknown().optional(),
   icons: structuredIcons,
+  /** Icons a graphic shows once with a number instead of repeating (default: coin icons). */
+  numbered: z.array(iconName).optional(),
 });
 
 export const StructuredEffectSchema = z.strictObject({
   label: z.string().optional(),
   /** Rich text with `{param}` placeholders. */
   text: z.string(),
+  /** How an `effects` layer draws the effect (see src/structured.ts); without it: the text. */
+  graphic: z.string().optional(),
   params: z.record(z.string(), StructuredParamSchema).default({}),
 });
 
@@ -313,6 +336,8 @@ export const StructuredFieldSchema = z.discriminatedUnion(
       .strictObject({
         kind: z.literal('amounts'),
         icons: structuredIcons,
+        /** Icons a row shows once with a number instead of repeating (default: coin icons). */
+        numbered: z.array(iconName).optional(),
         /** A view of another field's amounts (the key itself is not a card field then). */
         from: fieldName.optional(),
         /** With `from`: only these value keys … */
@@ -905,6 +930,9 @@ export const VARIABLE_PARAM_KINDS: readonly EffectParamKind[] = ['choice', 'choi
 /** `{param}` placeholders of an effect text. */
 export const EFFECT_PLACEHOLDER_RE = /\{([A-Za-z_][A-Za-z0-9_-]*)\}/g;
 
+/** A conditional part of an effect graphic: `[param ...]` or `[param=value ...]`. */
+export const GRAPHIC_CONDITION_RE = /\[\s*([A-Za-z_][A-Za-z0-9_-]*)(?:=([^\s\[\]]+))?\s+([^\[\]]*)\]/g;
+
 const EFFECT_PARAM_LABELS: Record<EffectParamKind, string> = {
   number: 'liczba',
   text: 'tekst',
@@ -942,6 +970,8 @@ export const GameEffectSchema = z
     params: z.array(GameEffectParamSchema).default([]),
     /** Rich text with `{param}` placeholders (default: the label and every parameter). */
     text: z.string({ error: 'musi być tekstem' }).max(500, 'najwyżej 500 znaków').optional(),
+    /** The effect as icons and numbers (docs/studio.md, „Grafika efektu”). */
+    graphic: z.string({ error: 'musi być tekstem' }).max(500, 'najwyżej 500 znaków').optional(),
   })
   .superRefine((e, ctx) => {
     const ids = new Map<string, number>();
@@ -952,6 +982,12 @@ export const GameEffectSchema = z
     for (const m of (e.text ?? '').matchAll(EFFECT_PLACEHOLDER_RE)) {
       if (!ids.has(m[1]!)) ctx.addIssue({ code: 'custom', path: ['text'], message: `tekst używa „{${m[1]}}”, a efekt nie ma takiego parametru (parametry: ${[...ids.keys()].join(', ') || 'brak'})` });
     }
+    const graphic = e.graphic ?? '';
+    const used = [...graphic.matchAll(EFFECT_PLACEHOLDER_RE), ...graphic.matchAll(GRAPHIC_CONDITION_RE)].map((m) => m[1]!);
+    for (const name of new Set(used)) {
+      if (!ids.has(name)) ctx.addIssue({ code: 'custom', path: ['graphic'], message: `grafika używa „${name}”, a efekt nie ma takiego parametru (parametry: ${[...ids.keys()].join(', ') || 'brak'})` });
+    }
+    if (/[[\]]/.test(graphic.replace(GRAPHIC_CONDITION_RE, ''))) ctx.addIssue({ code: 'custom', path: ['graphic'], message: 'warunek w grafice to „[parametr …]” albo „[parametr=wartość …]”, bez zagnieżdżania' });
   });
 
 export const GameSchema = z

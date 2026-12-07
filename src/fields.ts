@@ -2,7 +2,7 @@
 import type { Box, CardData, Layer, RowLayer } from './schema.ts';
 import { RESERVED_CARD_KEYS, SRC_PLACEHOLDER_RE, srcPlaceholders } from './schema.ts';
 import { markupIcons } from './markup.ts';
-import { flattenCard, structuredSources } from './structured.ts';
+import { effectParts, flattenCard, structuredSources } from './structured.ts';
 import type { StructuredField } from './schema.ts';
 
 /**
@@ -41,6 +41,7 @@ export function templateFields(layers: readonly Layer[], varsBy: VarsBy = {}): M
         use(layer.field, 'text', layer);
         break;
       case 'richtext':
+      case 'effects':
         use(layer.field, 'markup', layer);
         break;
       case 'art':
@@ -135,6 +136,15 @@ export function rowEntries(value: unknown, layer: Pick<RowLayer, 'icon'>): RowEn
   });
 }
 
+/** The size of a row's items (mm): `itemSize` or the cross size, smaller when `count` would not fit. */
+export function rowItemSize(layer: Pick<RowLayer, 'box' | 'itemSize' | 'gap' | 'direction'>, count: number): number {
+  const horizontal = layer.direction === 'horizontal';
+  const [, , w, h] = layer.box;
+  const size = layer.itemSize ?? (horizontal ? h : w);
+  const fit = ((horizontal ? w : h) - (count - 1) * layer.gap) / count;
+  return fit > 0 && fit < size ? Math.round(fit * 1e4) / 1e4 : size;
+}
+
 /**
  * Where a row's plate goes, relative to the layer box (mm): the items actually present
  * (`count`), laid out like the row's flexbox (`align` along the main axis, centred across
@@ -147,7 +157,7 @@ export function rowPlateBox(layer: Pick<RowLayer, 'box' | 'itemSize' | 'gap' | '
   const [, , w, h] = layer.box;
   const main = horizontal ? w : h;
   const cross = horizontal ? h : w;
-  const size = layer.itemSize ?? cross;
+  const size = rowItemSize(layer, count);
   const length = count * size + (count - 1) * layer.gap;
   const start = layer.align === 'start' ? 0 : layer.align === 'end' ? main - length : (main - length) / 2;
   const across = (cross - size) / 2;
@@ -200,6 +210,8 @@ export function checkCard(layers: readonly Layer[], given: CardData, opts: Check
           if (typeof value !== 'string' && typeof value !== 'number') bad('must be text or a number');
           break;
         case 'markup':
+          // An effect list an `effects` layer draws (its icons are collected below).
+          if (Array.isArray(value) && opts.structured?.[name]?.kind === 'effects') break;
           if (typeof value !== 'string' && typeof value !== 'number') bad('must be text');
           else markupIcons(String(value)).forEach((i) => icons.add(i));
           break;
@@ -242,6 +254,9 @@ export function checkCard(layers: readonly Layer[], given: CardData, opts: Check
     if (!fields.has(key) && !known.has(key)) unknownFields.push(key);
   }
   for (const layer of layers) {
+    if (layer.type === 'effects') {
+      for (const part of effectParts(opts.structured?.[layer.field], given[layer.field])) markupIcons(part.markup).forEach((i) => icons.add(i));
+    }
     if (layer.type === 'icon' && layer.name) icons.add(layer.name);
     if (layer.type === 'badge' && layer.icon) icons.add(layer.icon);
     if (layer.type === 'row' && layer.icon) icons.add(layer.icon);

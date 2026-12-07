@@ -14,7 +14,7 @@ import { parse } from 'yaml';
 import { checkCard } from '../src/fields.ts';
 import { loadDeckWithTemplate } from '../src/loader.ts';
 import { amountsValue, effectsValue, parseGame, type GameDef } from '../src/schema.ts';
-import { amountItems, amountMarkup, effectsMarkup, flattenCard } from '../src/structured.ts';
+import { amountItems, amountMarkup, effectsMarkup, flattenCard, rowAmountItems } from '../src/structured.ts';
 import { loadConfig } from '../studio/server/config.ts';
 import { checkTypeCard, structuredSpec, variableIcons } from '../studio/server/game-compile.ts';
 import { Games } from '../studio/server/games.ts';
@@ -192,6 +192,12 @@ describe('rendering structured values', () => {
     expect(amountItems({ coin: 0, wood: -1 })).toEqual([]);
   });
 
+  it('draws a row count as repeated icons, coins and large counts as one numbered icon', () => {
+    expect(rowAmountItems({ coin: 3, wood: 2 })).toEqual(['coin|3', 'wood', 'wood']);
+    expect(rowAmountItems({ wood: 11, stone: 1.5 })).toEqual(['wood|11', 'stone|1.5']);
+    expect(rowAmountItems({ coin: 2, wood: 2 }, {}, ['wood'])).toEqual(['coin', 'coin', 'wood|2']);
+  });
+
   it('renders effects from their type text: options joined with „ / ”, values as icons, defaults', () => {
     const spec = structuredSpec(game(), game().types[0]!);
     expect(spec.cost).toEqual({ kind: 'amounts', icons: { coin: 'coin', wood: 'wood', stone: 'stone', ore: 'ore-icon' } });
@@ -209,7 +215,7 @@ describe('rendering structured values', () => {
       { id: 'rules', type: 'richtext', field: 'effects', box: [0, 10, 10, 10] },
     ] as never;
     const flat = flattenCard(layers, spec, { id: 'a', count: 1, vars: {}, cost: COST, effects: EFFECTS });
-    expect(flat.card.cost).toEqual(['coin', 'wood|2']);
+    expect(flat.card.cost).toEqual(['coin', 'wood', 'wood']);
     expect(flat.card.effects).toBe('Produkuje :stone: / :wood:.');
     expect(flat.warnings).toEqual([]);
     const check = checkCard(layers, { id: 'a', count: 1, vars: {}, cost: COST, effects: EFFECTS }, { structured: spec });
@@ -281,7 +287,7 @@ layers:
     const { deck: loaded, template: t } = await loadDeckWithTemplate(lib, 'osada-budynek');
     const tartak = loaded.cards.find((c) => c.id === 'tartak')!;
     const flat = flattenCard(t.layers, t.def.structured, { ...tartak, cost: COST, effects: EFFECTS });
-    expect(flat.card.cost).toEqual(['coin', 'wood|2']);
+    expect(flat.card.cost).toEqual(['coin', 'wood', 'wood']);
     expect(flat.card.rules).toBeUndefined();
     expect(flat.card.effects).toBe('Produkuje :stone: / :wood:.');
     const check = checkCard(t.layers, { ...tartak, cost: COST, effects: EFFECTS }, { structured: t.def.structured });

@@ -80,6 +80,8 @@ export interface RawEffectParam {
 
 /** An effect type as written (game.yaml `effects.<type>`). */
 export interface RawEffect {
+  /** How the effect is drawn in a picture slot (docs/studio.md, „Grafika efektu”). */
+  graphic?: string;
   label: string;
   params?: RawEffectParam[];
   text?: string;
@@ -161,7 +163,7 @@ export function kindsForSlot(slot: Pick<DesignSlot, 'accepts'>): GameFieldKind[]
 
 /** A sensible kind for a fresh field in a slot (the slot's own kind first). */
 export function defaultKind(slot: Pick<DesignSlot, 'accepts' | 'type'>): GameFieldKind {
-  const preferred: Record<string, GameFieldKind> = { text: 'text', richtext: 'richtext', badge: 'value', icon: 'icons', row: 'icons', art: 'art', image: 'choice' };
+  const preferred: Record<string, GameFieldKind> = { text: 'text', richtext: 'richtext', badge: 'value', icon: 'icons', row: 'icons', art: 'art', image: 'choice', effects: 'effects' };
   const want = preferred[slot.type];
   if (want && slot.accepts.includes(want)) return want;
   return kindsForSlot(slot)[0] ?? 'text';

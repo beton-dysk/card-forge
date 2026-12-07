@@ -151,23 +151,22 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   „Zapisz” sends the whole game (`PUT /studio/api/games/<game>`, with `renames` for changed
   field ids); a removal that would drop card values asks first and then sends
   `confirmRemove`.
-- **Element, tab Dane: the card editor** (`#/game/<game>/element/<element>`, `cards-view.ts`, form in `type-form.ts`):
-  card thumbnails (tap to select; „Nowa karta” with the set it goes to, „Pracownia” unless
-  another is picked, kept per game while the studio is open; „Duplikuj”, ↑/↓, „Usuń”; a card
-  outside its element's set shows that set on its thumbnail), a form generated
-  from the type's fields (choices as colour buttons; „koszt / ilości” as one number input per
-  dictionary value with a count, zeros hidden, „+ dodaj” for another value; „lista efektów”
-  as a list editor: „+ dodaj efekt” by type, the parameters by kind, ↑/↓, „Usuń”, and the
-  effect's rendered text under it, live), the copies count, the card's set with
-  the moves to the other sets („Przenieś do gry”, „Przenieś do dodatku „…””, „Do pracowni”)
-  and the card id; every
-  keystroke updates the live preview and the card saves itself 0.6 s later through the games
-  API, whose Polish messages show under the fields. „Tabela”: one row per card, one column per
-  field, edited in place (amounts as `wood:2, ore:1`; effect lists read-only as their rendered
-  text, with „Edytuj w formularzu”); „Wklej wiele kart z arkusza” takes tab-, semicolon- or
-  comma-separated rows (an optional header row names the columns, „Kopie” included; choices
-  may be keys or labels; amounts as `wood:2, ore:1`; pasted cards go to the set picked for „Nowa karta”). Reordering edits `deck.yaml` through the file API. The assistant
-  panel carries the game and the type.
+- **Element, tab Dane: the sheet and the gallery** (`#/game/<game>/element/<element>` and
+  `…/gallery`, `element-view.ts`), the same pages as a plain deck (`sheet-view.ts`,
+  `deck-gallery.ts`). Columns are the element's fields with their labels, in the order of
+  `game.yaml`, then „Id”, „Kopie” and „Zestaw” (changing it moves the card between sets).
+  Choices are selects, graphics are file paths with a thumbnail, icons are separated by commas.
+  A „koszt / ilości” or „lista efektów” cell opens a popover with the editors (one number input
+  per dictionary value, „+ dodaj”; effects added by type with their parameters, ↑/↓, „Usuń”).
+  Rows have „Duplikuj”, ↑/↓ and „Usuń”; „Nowa karta” adds to the set picked next to it
+  („Pracownia” unless another is picked, kept per game while the studio is open). The preview
+  follows every change; a finished edit saves the card through the games API, which checks the
+  values, and its Polish messages mark the cells. „Wklej wiele kart z arkusza” takes tab-,
+  semicolon- or comma-separated rows (an optional header row names the columns, „Kopie”
+  included; choices may be keys or labels; amounts as `wood:2, ore:1`). The gallery's picture
+  panel uploads into the element's `art/` folder; dragging a picture onto a card (or tapping
+  both) writes the element's graphic field. Reordering edits `deck.yaml` through the file API.
+  The assistant panel carries the game and the type.
 - **Game, tab Eksport** (`#/game/<game>/export`, `export-view.ts`), without publishing, the
   cards of the ticked sets (the same „Zestawy” checkboxes as Galeria; the base game at
   first) and the ticked elements: PNG of each card
@@ -1129,6 +1128,7 @@ types:
       - { id: numer, label: Numer, kind: number, required: true, range: [1, 12], grow: x }
       - { id: kolor, label: Kolor, kind: choice, variable: kolor, required: true }
     colorBy: { band: kolor }   # zone (mask file name) or var of the design -> variable
+    # `accent` (and `deep`, a darker shade) follow a coloured choice dictionary by default
   - id: wyposazenie
     name: Wyposażenie
     set: expansion:zima        # base (default, not written), expansion:<id> or draft (the workshop)
@@ -1168,7 +1168,7 @@ Field kinds and the slots (layer types) they fit:
 | `art` | an illustration | art |
 | `choice` | one value of a variable (`variable`) | none needed (colour only), or text, badge, icon, `<badge>:icon`, image |
 | `amounts` | „koszt / ilości”: counts of a dictionary's values (`variable`), `{coin: 1, wood: 2}` | row (icons), richtext (`:icon|n:` markup) |
-| `effects` | „lista efektów”: a list of the game's effects, `[{type: produce, options: […]}]` | richtext (one paragraph per effect) |
+| `effects` | „lista efektów”: a list of the game's effects, `[{type: produce, options: […]}]` | richtext (one paragraph per effect); image, art, effects (drawn, see [Grafika efektu](#grafika-efektu)) |
 
 A slot is a layer id of the design (`GET /studio/api/designs` lists them with what they
 accept); `<layer>:icon` is the icon of a badge whose icon comes from a field. `grow: x|y|both`
@@ -1215,7 +1215,8 @@ designs:
 - **Auto-bind**: a design attached without `bind` (a bare template id, or a style copied from
   another one) gets bindings proposed by slot role and field kind when the game is saved:
   a slot named like a field first, then the title takes the first required text, the cost an
-  amounts field, the body the effects or rich text, a value a number, art the art field,
+  amounts field, the body the effects or rich text (a picture slot named like rules takes the
+  effects only when no text slot did), a value a number, art the art field,
   icons the icons; each field once. They are written to game.yaml and the save answers
   `autoBound: [{type, style, design, bind, unboundSlots, unboundFields}]`. When a game is
   only read, the proposal is used in memory (the style's status says `autoBound`, with a
@@ -1233,7 +1234,8 @@ compiled template turns it into what a slot shows.
   they are). A value may carry an `icon` and any free attributes besides `label` and `color`.
 - **Koszt / ilości** (`kind: amounts`, `variable: <dictionary>`): a card value is a sparse map
   value key -> positive whole number (`cost: {coin: 1, wood: 2}`; zeros are left out). In a
-  row slot it becomes row items (`coin`, `wood|2`: a count of 1 is the bare icon); in a
+  row slot it becomes one icon per unit (`coin`, `wood`, `wood`; coins, and a value with
+  `display: number`, stay one icon with a number, `display: repeat` repeats it); in a
   richtext slot markup (`:coin: :wood|2:`). The icon of a key is its value's `icon`, else the
   key.
 - **Efekty** (`effects:` in game.yaml) define effect types: a label, parameters and a text.
@@ -1311,7 +1313,7 @@ A card of `budynek` in `decks/osada-budynek/deck.yaml`:
     - { type: points, points: 3 }
 ```
 
-It shows the cost row `coin`, `wood|2` and the text „Produkuje :stone: / :wood:.” and
+It shows the cost row `coin`, `wood`, `wood` and the text „Produkuje :stone: / :wood:.” and
 „Zdobądź **3** pkt.” as two paragraphs. The icons must exist in the design (`icons/`).
 
 Problems are Polish, in game.yaml (an unknown dictionary of a parameter, a `{placeholder}`
@@ -1319,6 +1321,57 @@ without a parameter, a wrong parameter kind, a default of the wrong kind, an amo
 without `variable`) and on cards (an unknown value key, a count that is not a whole number
 0–999, an unknown effect type or parameter, a parameter value of the wrong kind; a parameter
 without a value or default is reported as missing, the card is kept).
+
+### Grafika efektu
+
+To connect the sheet with a card's effect picture, bind the effects field to a picture slot
+of the design (`image` or `art`, e.g. a small square `effect: effects`) and give the effect
+types a `graphic` („Grafika na karcie” under „Efekty”). The compiled template replaces the
+slot with an `effects` layer in the same box: the picture is drawn from the card's data, so
+changing an effect in the sheet changes the graphic. The design's own pictures of that slot
+are not used any more. A design may also declare the layer itself
+(`{ id: effect, type: effects, field: effect, box: [...] }`, see docs/design.md).
+
+A `graphic` is a line of tokens separated by spaces:
+
+| Token | Draws |
+|---|---|
+| `{param}` | the value: `choice` / `choices` icons, `amounts` repeated icons (coins and `display: number` values: one icon with a number), `options` the same with `/` between alternatives, `number` / `text` as written, `flag` its label |
+| `:icon:` | an icon of the design (`icons/`) or a shared one |
+| `:icon\|3:`, `:icon\|{n}:` | the icon with a number on it |
+| `:icon*3:`, `:icon*{n}:` | the icon repeated (more than 10: one icon with the number) |
+| `{param}*{n}`, `{param}\|{n}` | the same for the icons of a parameter |
+| `<-`, `->`, `<->` (or `←`, `→`, `↔`) | arrows (shared icons `arrow-left`, `arrow-right`, `arrow-both`; a design may bring its own) |
+| `[param …]`, `[param=value …]` | the tokens inside only when the parameter is set / has that value (no nesting) |
+| anything else | as written, e.g. `+`, `×{n}` |
+
+```yaml
+effects:
+  produce: { label: Produkcja, params: [{ id: o, label: Warianty, kind: options, variable: zasob }], graphic: "{o}" }
+  shields: { label: Tarcze, params: [{ id: n, label: Siła, kind: number }], graphic: ":shield*{n}:" }
+  points: { label: Punkty, params: [{ id: p, label: Punkty, kind: number }], graphic: ":laurel|{p}:" }
+  coins: { label: Monety, params: [{ id: n, label: Ile, kind: number }], graphic: ":coin|{n}:" }
+  science: { label: Nauka, params: [{ id: s, label: Symbol, kind: choice, variable: symbol }], graphic: "{s}" }
+  discount:
+    label: Zniżka w handlu
+    params:
+      - { id: sides, label: Strony, kind: choices, variable: strona }   # values left, right
+      - { id: res, label: Zasoby, kind: choices, variable: zasob }
+    graphic: "[sides=left <-] {res} :coin|1: [sides=right ->]"
+  coins_per:
+    label: Monety za karty
+    params:
+      - { id: kind, label: Rodzaj karty, kind: choice, variable: rodzaj }
+      - { id: n, label: Monety, kind: number }
+    graphic: "<- {kind} -> :coin|{n}:"
+```
+
+Layout: icons are as large as the box allows; several icons and effects wrap onto more lines
+and shrink until they fit, so the same data works in a small square and in a wide strip. An
+effect without a `graphic` (or one that draws nothing for this card) shows its `text`, in
+smaller letters, in the same box. Words, numbers and arrows use the design's rules text style
+(its first richtext layer's, else its first style). Icons the design does not have are listed
+among the deck's problems as unknown icons.
 
 ### Zestawy
 

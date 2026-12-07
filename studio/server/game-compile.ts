@@ -19,6 +19,7 @@
  * template's directory.
  */
 import type { LoadedTemplate } from '../../src/loader.ts';
+import { NUMBERED_ICONS } from '../../src/structured.ts';
 import {
   amountsValue,
   bindingField,
@@ -41,7 +42,7 @@ import {
 } from '../../src/schema.ts';
 
 /** Bumped when compiled output changes, so every derived template is rebuilt once. */
-export const COMPILER_VERSION = 4;
+export const COMPILER_VERSION = 6;
 
 /** First line of every derived template; marks it as generated (never offered as a design). */
 export const GENERATED_MARK = '# card-forge: generated card type';
@@ -54,8 +55,9 @@ export const SLOT_ACCEPTS: Record<LayerType | 'badge-icon', readonly GameFieldKi
   'badge-icon': ['icons', 'choice'],
   icon: ['icons', 'choice'],
   row: ['icons', 'amounts'],
-  art: ['art'],
-  image: ['choice', 'value', 'number'],
+  art: ['art', 'effects'],
+  image: ['choice', 'value', 'number', 'effects'],
+  effects: ['effects'],
 };
 
 export const KIND_LABELS: Record<GameFieldKind, string> = {
@@ -101,6 +103,7 @@ function mainField(layer: Layer): string | undefined {
     case 'art':
     case 'row':
     case 'badge':
+    case 'effects':
       return layer.field;
     case 'icon':
       return layer.field;
@@ -279,6 +282,7 @@ const ROLES: { role: string; re: RegExp }[] = [
 export function slotRole(slot: Pick<DesignSlot, 'slot' | 'layer' | 'field' | 'type'>): string | null {
   if (slot.slot.endsWith(':icon') || slot.type === 'icon') return 'icon';
   if (slot.type === 'art') return 'art';
+  if (slot.type === 'effects') return 'body';
   const name = `${slot.layer} ${slot.field}`.toLowerCase();
   return ROLES.find((r) => r.re.test(name))?.role ?? null;
 }
@@ -330,7 +334,8 @@ export function autoBind(type: Pick<GameType, 'fields' | 'colorBy'>, slots: read
         take(slot, first(slot, (f) => f.kind === 'amounts', (f) => (f.kind === 'value' || f.kind === 'number') && /cost|koszt|cena|price/.test(f.id)));
         break;
       case 'body':
-        take(slot, first(slot, (f) => f.kind === 'effects', (f) => f.kind === 'richtext'));
+        // A picture slot takes effects only when no other slot did (below).
+        if (slot.type !== 'image') take(slot, first(slot, (f) => f.kind === 'effects', (f) => f.kind === 'richtext'));
         break;
       case 'value':
         take(slot, first(slot, (f) => f.kind === 'number', (f) => f.kind === 'value'));
@@ -342,6 +347,9 @@ export function autoBind(type: Pick<GameType, 'fields' | 'colorBy'>, slots: read
         take(slot, first(slot, (f) => f.kind === 'icons'));
         break;
     }
+  }
+  for (const slot of slots) {
+    if (slot.type === 'image' && slotRole(slot) === 'body') take(slot, first(slot, (f) => f.kind === 'effects'));
   }
   const colours = new Set(Object.values(type.colorBy));
   return {
@@ -398,6 +406,12 @@ export interface CompiledType {
   bindings: CompiledBinding[];
 }
 
+/** The design's text style for words of an effects layer: its rules text's, else its first usable. */
+function textStyleOf(design: Pick<LoadedTemplate, 'layers' | 'def'>): string | undefined {
+  for (const l of design.layers) if (l.type === 'richtext') return l.style;
+  return Object.entries(design.def.styles).find(([name, s]) => name !== 'keyword' && s.font !== undefined && s.size !== undefined)?.[0];
+}
+
 /**
  * The derived template of a card type in one style: the design's slots bound to the type's
  * fields by `bind` (default: the style's bindings, `type.bindings[style.id]`). The caller
@@ -450,7 +464,7 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
       views[name] =
         r.key !== undefined
           ? { kind: 'count', from: r.field.id, key: r.key }
-          : { kind: 'amounts', icons, from: r.field.id, ...(typeof r.binding !== 'string' && r.binding.only ? { only: r.binding.only } : {}), ...(typeof r.binding !== 'string' && r.binding.without ? { without: r.binding.without } : {}) };
+          : { kind: 'amounts', icons, ...numberedSpec(game.variables[r.field.variable!]), from: r.field.id, ...(typeof r.binding !== 'string' && r.binding.only ? { only: r.binding.only } : {}), ...(typeof r.binding !== 'string' && r.binding.without ? { without: r.binding.without } : {}) };
     }
     names.add(name);
     bound.set(i, [...(bound.get(i) ?? []), { name, icon: r.icon, field: r.field, required: r.field.required && name === r.field.id }]);
@@ -574,6 +588,17 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
     if (own && !own.required && r.when === undefined && layerFields(layer).length === 0) r.when = own.name;
   });
 
+  // A picture slot bound to an effects field becomes a layer that draws the effects.
+  const effectsStyle = textStyleOf(loaded);
+  layers.forEach((layer, i) => {
+    if (drop.has(i) || (layer.type !== 'image' && layer.type !== 'art')) return;
+    const own = bound.get(i)?.find((b) => !b.icon);
+    if (own?.field.kind !== 'effects') return;
+    const r = rawLayers[i]!;
+    const keep = Object.fromEntries(['id', 'box', 'rotate', 'opacity', 'when', 'optional', 'follow'].filter((k) => (r as Record<string, unknown>)[k] !== undefined).map((k) => [k, (r as Record<string, unknown>)[k]]));
+    rawLayers[i] = { ...keep, type: 'effects', field: own.name, ...(effectsStyle !== undefined ? { style: effectsStyle } : {}) };
+  });
+
   // Layer ids that were implicit (`<type>-<index>`) change with the index: make them explicit.
   layers.forEach((layer, i) => {
     if (!drop.has(i) && rawLayers[i]!.id === undefined) rawLayers[i]!.id = layer.id;
@@ -595,8 +620,10 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
   const vars: Record<string, string> = Object.fromEntries(Object.entries((raw.vars ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
   const varsBy: Record<string, Record<string, Record<string, string>>> = {};
   for (const [field, presets] of Object.entries((raw.varsBy ?? {}) as Record<string, Record<string, Record<string, unknown>>>)) {
-    if (!rename.has(field)) continue;
-    varsBy[rename.get(field)!] = Object.fromEntries(
+    // A field no slot shows still colours the card when the type has a field of that name.
+    const target = rename.get(field) ?? (fieldIds.has(field) ? field : undefined);
+    if (target === undefined) continue;
+    varsBy[target] = Object.fromEntries(
       Object.entries(presets).map(([value, set]) => [value, Object.fromEntries(Object.entries(set).map(([k, v]) => [k, String(v)]))]),
     );
   }
@@ -609,7 +636,7 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
     for (const [key, value] of Object.entries(variable.values)) {
       const set = (presets[key] ??= {});
       for (const [name, v] of Object.entries(value)) {
-        if (name === 'label' || name === 'color' || name === 'icon' || v === undefined) continue;
+        if (name === 'label' || name === 'color' || name === 'icon' || name === 'display' || v === undefined) continue;
         if (Object.hasOwn(vars, name)) set[name] = String(v);
         else undeclared.add(name);
       }
@@ -619,7 +646,7 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
 
   // colorBy: a design var, or a zone (its colour becomes a var of the same name).
   const zones = designZones(loaded);
-  for (const [target, variableId] of Object.entries(type.colorBy)) {
+  for (const [target, variableId] of Object.entries({ ...defaultColorBy(game, type), ...type.colorBy })) {
     const variable = game.variables[variableId];
     const field = type.fields.find((f) => f.kind === 'choice' && f.variable === variableId);
     if (!variable || !field) continue;
@@ -644,6 +671,12 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
     for (const [key, value] of Object.entries(variable.values)) {
       if (value.color !== undefined) (presets[key] ??= {})[cssVar] = value.color;
     }
+    // The accent's darker shade: the value's own `deep`, else derived from its colour.
+    if (target === 'accent' && Object.hasOwn(vars, 'deep') && !Object.hasOwn(type.colorBy, 'deep')) {
+      for (const [key, value] of Object.entries(variable.values)) {
+        if (value.color !== undefined) (presets[key] ??= {}).deep = typeof value.deep === 'string' ? value.deep : darken(value.color);
+      }
+    }
   }
 
   const template: Record<string, unknown> = {
@@ -665,6 +698,27 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
   return { template, warnings, dropped, bindings: keptBindings };
 }
 
+/**
+ * The implicit `colorBy.accent`: a choice dictionary with colours drives the design's accent
+ * (one already used in `colorBy` first, else the type's first such field).
+ */
+function defaultColorBy(game: Pick<GameDef, 'variables'>, type: Pick<GameType, 'fields' | 'colorBy'>): Record<string, string> {
+  const coloured = type.fields.flatMap((f) =>
+    f.kind === 'choice' && f.variable !== undefined && Object.values(game.variables[f.variable]?.values ?? {}).some((v) => v.color !== undefined) ? [f.variable] : [],
+  );
+  const used = Object.values(type.colorBy);
+  const pick = coloured.find((v) => used.includes(v)) ?? coloured[0];
+  return pick === undefined ? {} : { accent: pick };
+}
+
+/** A darker shade of a `#rgb` / `#rrggbb` colour (an alpha channel is kept). */
+export function darken(color: string, factor = 0.65): string {
+  let hex = color.slice(1);
+  if (hex.length < 6) hex = [...hex].map((c) => c + c).join('');
+  const rgb = [0, 2, 4].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * factor).toString(16).padStart(2, '0'));
+  return `#${rgb.join('')}${hex.slice(6)}`;
+}
+
 /* ------------------------------------------------------------------ structured fields */
 
 const ICON_NAME_RE = /^[a-z][a-z0-9_-]*$/;
@@ -677,6 +731,17 @@ export function variableIcons(variable: GameVariable | undefined): Record<string
     if (ICON_NAME_RE.test(icon)) out[key] = icon;
   }
   return out;
+}
+
+/** `numbered` of an amounts spec, only when a value says how to show itself (`display: number | repeat`). */
+export function numberedSpec(variable: GameVariable | undefined): { numbered?: string[] } {
+  if (!Object.values(variable?.values ?? {}).some((v) => v.display !== undefined)) return {};
+  const icons = variableIcons(variable);
+  const numbered = Object.entries(icons).filter(([key, icon]) => {
+    const display = variable!.values[key]!.display;
+    return display === 'number' || (display !== 'repeat' && NUMBERED_ICONS.includes(icon));
+  });
+  return { numbered: numbered.map(([, icon]) => icon) };
 }
 
 /** The text of an effect type: its own, else its label followed by every parameter. */
@@ -692,10 +757,17 @@ export function effectTypesSpec(game: Pick<GameDef, 'variables' | 'effects'>): R
       {
         label: e.label,
         text: effectText(e),
+        ...(e.graphic?.trim() ? { graphic: e.graphic } : {}),
         params: Object.fromEntries(
           e.params.map((p) => [
             p.id,
-            { kind: p.kind, label: p.label, ...(p.default !== undefined && p.default !== null ? { default: p.default } : {}), icons: p.variable === undefined ? {} : variableIcons(game.variables[p.variable]) },
+            {
+              kind: p.kind,
+              label: p.label,
+              ...(p.default !== undefined && p.default !== null ? { default: p.default } : {}),
+              icons: p.variable === undefined ? {} : variableIcons(game.variables[p.variable]),
+              ...(p.variable === undefined ? {} : numberedSpec(game.variables[p.variable])),
+            },
           ]),
         ),
       },
@@ -708,7 +780,7 @@ export function structuredSpec(game: Pick<GameDef, 'variables' | 'effects'>, typ
   const out: Record<string, StructuredField> = {};
   let effects: Record<string, StructuredEffect> | undefined;
   for (const f of type.fields) {
-    if (f.kind === 'amounts') out[f.id] = { kind: 'amounts', icons: variableIcons(game.variables[f.variable!]) };
+    if (f.kind === 'amounts') out[f.id] = { kind: 'amounts', icons: variableIcons(game.variables[f.variable!]), ...numberedSpec(game.variables[f.variable!]) };
     else if (f.kind === 'effects') out[f.id] = { kind: 'effects', types: (effects ??= effectTypesSpec(game)) };
   }
   return out;
