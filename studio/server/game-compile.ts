@@ -686,8 +686,15 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
   for (const key of ['size', 'bleed', 'safe', 'radius', 'fonts', 'styles']) if (raw[key] !== undefined) template[key] = raw[key];
   if (Object.keys(vars).length) template.vars = vars;
   if (Object.keys(varsBy).length) template.varsBy = varsBy;
-  // Amounts and effects fields, views of a part of a field, and the fields no slot shows (data).
+  // Amounts and effects fields, views of a part of a field, choice labels, and the fields no slot shows (data).
   const structured: Record<string, StructuredField> = { ...structuredSpec(game, type), ...views };
+  // A choice written on the card shows its dictionary label; the card keeps the key.
+  for (const f of type.fields) {
+    if (f.kind !== 'choice' || !kept.some((l) => (l.type === 'text' || l.type === 'richtext' || l.type === 'badge') && l.field === f.id)) continue;
+    const values = Object.entries(game.variables[f.variable!]?.values ?? {});
+    const labels = Object.fromEntries(values.flatMap(([key, v]) => (typeof v.label === 'string' && v.label !== key ? [[key, v.label]] : [])));
+    if (Object.keys(labels).length) structured[f.id] = { kind: 'choice', labels };
+  }
   for (const f of type.fields) if (!names.has(f.id) && !Object.hasOwn(structured, f.id) && !Object.hasOwn(varsBy, f.id)) structured[f.id] = { kind: 'data' };
   if (Object.keys(structured).length) template.structured = structured;
   template.layers = kept;

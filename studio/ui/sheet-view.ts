@@ -424,7 +424,7 @@ export async function sheetView(file: string, doc: DeckDocument, deck: LoadedDec
 
     // Amount maps, effect lists and other nested values have no one-line form.
     const structured = current.def.structured[column];
-    if ((structured && structured.kind !== 'data') || isNested(value ?? fallback)) {
+    if ((structured && structured.kind !== 'data' && structured.kind !== 'choice') || isNested(value ?? fallback)) {
       return h('td', {}, h('a', { href: `#/deck/${encodeURIComponent(id)}/form`, class: 'muted' }, value === undefined ? '—' : JSON.stringify(value)));
     }
 
