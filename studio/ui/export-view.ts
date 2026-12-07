@@ -8,12 +8,13 @@
  *   tap a card to open it, „Pobierz” saves it;
  * - TTS: Tabletop Simulator sheets (10 x 7 slots, the last one for the back) composed in the
  *   browser from those PNGs (src/export/layout.ts, ttsSheets);
- * - PDF: a print view with cards at their real size and crop marks on A4 or Letter
- *   (printPages); „Drukuj / zapisz PDF” opens the browser's print dialog;
+ * - PDF: a print view with cards at their real size and crop marks at the trim on A4 or Letter
+ *   (printPages), with the template's bleed unless „Spad” is unticked; „Drukuj / zapisz PDF”
+ *   opens the browser's print dialog;
  * - Dane dla silnika: the game bundle and its JSON Schema of the ticked sets (game-import.ts),
  *   also while no element has a look or cards yet.
  */
-import { expandCounts, PAPER, printLayout, printPages, ttsSheets, type Paper } from '../../src/export/layout.ts';
+import { expandCounts, PAPER, printPages, printSetup, ttsSheets, type Paper } from '../../src/export/layout.ts';
 import type { LoadedDeck, LoadedTemplate } from '../../src/loader.ts';
 import { cardSet, type GameSet } from '../../src/schema.ts';
 import { api } from './api.ts';
@@ -190,21 +191,29 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
 
   const paper = h('select', { ariaLabel: 'Papier' });
   for (const p of Object.keys(PAPER)) paper.append(h('option', { value: p, textContent: p }));
+  const bleed = h('input', { type: 'checkbox', checked: true });
   const printArea = h('div', { class: 'print-area' });
-  const renderPrint = async () => {
+  // Prepared pages no longer match the options: prepare them again before printing.
+  const resetPrint = () => {
     printArea.replaceChildren();
+    print.hidden = true;
+  };
+  paper.addEventListener('change', resetPrint);
+  bleed.addEventListener('change', resetPrint);
+  const renderPrint = async () => {
+    resetPrint();
     const size = PAPER[paper.value as Paper];
     document.documentElement.style.setProperty('--print-w', `${size.width}mm`);
     document.documentElement.style.setProperty('--print-h', `${size.height}mm`);
     const ready: Promise<unknown>[] = [];
     for (const t of chosen()) {
-      const layout = printLayout(t.template.def.size, paper.value as Paper, 0);
+      const { mode, layout } = printSetup(t.template.def, paper.value as Paper, bleed.checked);
       const cards = cardsOf(t);
       const byId = new Map(cards.map((c) => [c.id, c]));
       for (const page of printPages(expandCounts(cards), layout)) {
         const sheet = h('div', { class: 'print-page', style: `width:${layout.paper.width}mm;height:${layout.paper.height}mm` });
         for (const placed of page.cards) {
-          const el = cardElement(t.template, byId.get(placed.id)!, 'trim', t.deck.resolveAsset);
+          const el = cardElement(t.template, byId.get(placed.id)!, mode, t.deck.resolveAsset);
           el.classList.add('print-card');
           ready.push(el.ready);
           sheet.append(h('div', { class: 'print-cell', style: `left:${placed.x}mm;top:${placed.y}mm;width:${layout.cell.width}mm;height:${layout.cell.height}mm` }, el));
@@ -245,7 +254,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
     progress,
     h('section', { class: 'export-section' }, h('h2', {}, 'PNG kart'), h('p', { class: 'muted small' }, `Każda karta osobno, ${SNAP_WIDTH} px szerokości, bez spadu.`), button('Renderuj PNG', renderPng, { class: 'primary' }), pngBox),
     h('section', { class: 'export-section' }, h('h2', {}, 'Tabletop Simulator'), h('p', { class: 'muted small' }, 'Arkusze do „Custom Deck”: karty według liczby kopii, ostatnie pole na rewers.'), button('Zrób arkusze TTS', renderTts), ttsBox),
-    h('section', { class: 'export-section print-section' }, h('h2', {}, 'PDF do druku'), h('p', { class: 'muted small' }, 'Karty w prawdziwym rozmiarze z liniami cięcia.'), h('div', { class: 'controls' }, h('label', {}, 'Papier ', paper), button('Przygotuj strony', renderPrint), print), printArea),
+    h('section', { class: 'export-section print-section' }, h('h2', {}, 'PDF do druku'), h('p', { class: 'muted small' }, 'Karty w prawdziwym rozmiarze z liniami cięcia. Spad: tło wychodzi poza linię cięcia (mniej kart na stronie).'), h('div', { class: 'controls' }, h('label', {}, 'Papier ', paper), h('label', { class: 'check' }, bleed, ' Spad'), button('Przygotuj strony', renderPrint), print), printArea),
     engine,
     assistantPanel({ view: 'export', game: gameId, refresh: ctx.rerender }),
   );
