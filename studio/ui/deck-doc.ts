@@ -215,7 +215,7 @@ export function cardMatches(card: Record<string, unknown>, query: string): boole
  * Every text value of the deck file (cards, defaults, backs), with `{style}` also replaced by
  * each style id: a picture of the deck folder is used when its relative path is in this set.
  */
-export function usedPictures(doc: Document, styles: readonly string[] = []): Set<string> {
+export function usedPictures(doc: Pick<Document, 'toJS'>, styles: readonly string[] = []): Set<string> {
   const used = new Set<string>();
   const walk = (value: unknown): void => {
     if (typeof value === 'string') {

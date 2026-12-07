@@ -151,23 +151,22 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   „Zapisz” sends the whole game (`PUT /studio/api/games/<game>`, with `renames` for changed
   field ids); a removal that would drop card values asks first and then sends
   `confirmRemove`.
-- **Element, tab Dane: the card editor** (`#/game/<game>/element/<element>`, `cards-view.ts`, form in `type-form.ts`):
-  card thumbnails (tap to select; „Nowa karta” with the set it goes to, „Pracownia” unless
-  another is picked, kept per game while the studio is open; „Duplikuj”, ↑/↓, „Usuń”; a card
-  outside its element's set shows that set on its thumbnail), a form generated
-  from the type's fields (choices as colour buttons; „koszt / ilości” as one number input per
-  dictionary value with a count, zeros hidden, „+ dodaj” for another value; „lista efektów”
-  as a list editor: „+ dodaj efekt” by type, the parameters by kind, ↑/↓, „Usuń”, and the
-  effect's rendered text under it, live), the copies count, the card's set with
-  the moves to the other sets („Przenieś do gry”, „Przenieś do dodatku „…””, „Do pracowni”)
-  and the card id; every
-  keystroke updates the live preview and the card saves itself 0.6 s later through the games
-  API, whose Polish messages show under the fields. „Tabela”: one row per card, one column per
-  field, edited in place (amounts as `wood:2, ore:1`; effect lists read-only as their rendered
-  text, with „Edytuj w formularzu”); „Wklej wiele kart z arkusza” takes tab-, semicolon- or
-  comma-separated rows (an optional header row names the columns, „Kopie” included; choices
-  may be keys or labels; amounts as `wood:2, ore:1`; pasted cards go to the set picked for „Nowa karta”). Reordering edits `deck.yaml` through the file API. The assistant
-  panel carries the game and the type.
+- **Element, tab Dane: the sheet and the gallery** (`#/game/<game>/element/<element>` and
+  `…/gallery`, `element-view.ts`), the same pages as a plain deck (`sheet-view.ts`,
+  `deck-gallery.ts`). Columns are the element's fields with their labels, in the order of
+  `game.yaml`, then „Id”, „Kopie” and „Zestaw” (changing it moves the card between sets).
+  Choices are selects, graphics are file paths with a thumbnail, icons are separated by commas.
+  A „koszt / ilości” or „lista efektów” cell opens a popover with the editors (one number input
+  per dictionary value, „+ dodaj”; effects added by type with their parameters, ↑/↓, „Usuń”).
+  Rows have „Duplikuj”, ↑/↓ and „Usuń”; „Nowa karta” adds to the set picked next to it
+  („Pracownia” unless another is picked, kept per game while the studio is open). The preview
+  follows every change; a finished edit saves the card through the games API, which checks the
+  values, and its Polish messages mark the cells. „Wklej wiele kart z arkusza” takes tab-,
+  semicolon- or comma-separated rows (an optional header row names the columns, „Kopie”
+  included; choices may be keys or labels; amounts as `wood:2, ore:1`). The gallery's picture
+  panel uploads into the element's `art/` folder; dragging a picture onto a card (or tapping
+  both) writes the element's graphic field. Reordering edits `deck.yaml` through the file API.
+  The assistant panel carries the game and the type.
 - **Game, tab Eksport** (`#/game/<game>/export`, `export-view.ts`), without publishing, the
   cards of the ticked sets (the same „Zestawy” checkboxes as Galeria; the base game at
   first) and the ticked elements: PNG of each card

@@ -10,7 +10,8 @@
  * | `#/game/<g>/export` | game: PNG, TTS, PDF |
  * | `#/game/<g>/settings` | game: name, variables, publishing |
  * | `#/game/<g>/new-element` (`?design=<id>`, `&set=<set>`) | new element: kind, name, set (default: the workshop), look, fields |
- * | `#/game/<g>/element/<e>` | element: Dane (the card editor) |
+ * | `#/game/<g>/element/<e>` | element: Dane (the sheet) |
+ * | `#/game/<g>/element/<e>/gallery` | element: Dane as a gallery with the art panel |
  * | `#/game/<g>/element/<e>/fields` | element: Pola |
  * | `#/game/<g>/element/<e>/look` | element: Wygląd |
  * | `#/decks`, `#/deck/<id>` | decks; a deck opens as a sheet |
@@ -34,7 +35,7 @@ export type Route =
   | { view: 'designs'; generate?: Generate; style?: string }
   | { view: 'game'; game: string; tab: GameTab }
   | { view: 'new-element'; game: string; design?: string; set?: string }
-  | { view: 'element'; game: string; element: string; tab: ElementTab }
+  | { view: 'element'; game: string; element: string; tab: ElementTab; gallery?: true }
   | { view: 'decks' }
   | { view: 'deck'; deck: string; form?: true; gallery?: true }
   | { view: 'templates' }
@@ -66,7 +67,7 @@ export function parseHash(hash: string): { route: Route; redirect?: string } {
       if (b === 'new-type' || b === 'new-element') return { view: 'new-element', game: a, ...(design ? { design } : {}), ...(set ? { set } : {}) };
       if ((b === 'type' || b === 'element') && c) {
         const tab: ElementTab = b === 'type' ? (d === 'cards' ? 'data' : 'fields') : (ELEMENT_TABS[d ?? ''] ?? 'data');
-        return { view: 'element', game: a, element: c, tab };
+        return { view: 'element', game: a, element: c, tab, ...(b === 'element' && d === 'gallery' ? { gallery: true as const } : {}) };
       }
       return { view: 'game', game: a, tab: GAME_TABS.find((t) => t === b) ?? 'elements' };
     }
@@ -97,7 +98,7 @@ export function routeHash(route: Route): string {
     case 'new-element':
       return newElementHash(route.game, route.design, route.set);
     case 'element':
-      return elementHash(route.game, route.element, route.tab);
+      return route.gallery ? `${elementHash(route.game, route.element)}/gallery` : elementHash(route.game, route.element, route.tab);
     case 'decks':
       return '#/decks';
     case 'deck':
