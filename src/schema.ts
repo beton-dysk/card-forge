@@ -299,7 +299,8 @@ const varName = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/, 'must be a CSS cust
  * Derived entries are not card fields but views of one (the studio binds design slots to
  * them, docs/studio.md „Wiązania miejsc”): `amounts` with `from` (and `only` or `without`)
  * shows part of another field's amounts, `count` one count of it as a number. `data` marks a
- * card field that no layer shows (game data), so a card may carry it.
+ * card field that no layer shows (game data), so a card may carry it. `choice` maps the value
+ * keys of a dictionary field to the labels that text and badge layers show.
  */
 
 /** Kinds of an effect parameter (game.yaml `effects`, and the compiled `structured` block). */
@@ -350,10 +351,12 @@ export const StructuredFieldSchema = z.discriminatedUnion(
     z.strictObject({ kind: z.literal('effects'), types: z.record(z.string(), StructuredEffectSchema).default({}) }),
     /** One count of another field's amounts (`from`, value key `key`): a number, absent when 0. */
     z.strictObject({ kind: z.literal('count'), from: fieldName, key: z.string().min(1) }),
+    /** A dictionary value: the card keeps the key (varsBy, image paths), text and badge layers show its label. */
+    z.strictObject({ kind: z.literal('choice'), labels: z.record(z.string(), z.string()) }),
     /** A card field the template knows but does not show (game data): never an unknown field. */
     z.strictObject({ kind: z.literal('data') }),
   ],
-  { error: () => 'unknown structured kind; expected amounts, effects, count or data' },
+  { error: () => 'unknown structured kind; expected amounts, effects, count, choice or data' },
 );
 
 export const TemplateSchema = z

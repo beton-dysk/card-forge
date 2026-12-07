@@ -16,7 +16,8 @@
  *
  * Views (keys that are not card fields): `amounts` with `from` shows part of another field's
  * amounts (`only` / `without` keys), `count` one count of it as a number (absent when 0).
- * `data` fields are left as they are (no layer shows them).
+ * `data` fields are left as they are (no layer shows them). `choice` fields keep their key
+ * too; the renderer writes the label (`choiceLabel`) where the field is shown as text.
  *
  * An `effects` layer draws the list itself (`effectParts`): each effect type's `graphic`
  * becomes icons and numbers, an effect without one shows its text. Tokens of a graphic,
@@ -299,6 +300,15 @@ export function flattenCard(
   }
   return { card: out ?? card, warnings };
 }
+
+/** The label a `choice` field shows for its value; undefined: show the value as written. */
+export function choiceLabel(spec: StructuredField | undefined, value: unknown): string | undefined {
+  if (spec?.kind !== 'choice' || (typeof value !== 'string' && typeof value !== 'number')) return undefined;
+  return Object.hasOwn(spec.labels, String(value)) ? spec.labels[String(value)] : undefined;
+}
+
+/** A choice label as rich text markup that stays as written. */
+export const labelMarkup = (label: string) => literal(label);
 
 /** Part of an amount map: `only` these keys, or every key `without` these; undefined when nothing is left. */
 export function pickAmounts(value: unknown, only?: readonly string[], without?: readonly string[]): Record<string, number> | undefined {
