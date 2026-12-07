@@ -37,7 +37,10 @@ export async function deckGalleryView(file: string, doc: DeckDocument, deck: Loa
   const save = (): Promise<void> =>
     (queue = queue.then(async () => {
       const text = doc.toString();
-      if (text === saved) return;
+      if (text === saved) {
+        state.textContent = 'Zapisano.';
+        return;
+      }
       try {
         await api.write(file, text);
         saved = text;
