@@ -6,7 +6,7 @@ import { growAnchors, growBox, layoutBoxes, sameBox } from './grow.ts';
 import { ensureFonts } from './fonts.ts';
 import type { Icon, LoadedTemplate, ResolvedLayer } from './loader.ts';
 import { parseFlow, type FlowItem, type Piece } from './markup.ts';
-import { effectParts, flattenCard } from './structured.ts';
+import { choiceLabel, effectParts, flattenCard, labelMarkup } from './structured.ts';
 import { srcPlaceholders, type Box, type CardData, type ImageLayer, type RowLayer, type Zone } from './schema.ts';
 import { preserveAspectRatioFor, prefixSvgIds, setSvgRootAttributes } from './svg.ts';
 import { mm, modeGeometry, round, type RenderMode } from './units.ts';
@@ -263,9 +263,10 @@ function renderLayer(ctx: Ctx, layer: ResolvedLayer, fitJobs: FitJob[]): HTMLEle
       if (layer.align) el.style.textAlign = layer.align;
       const inner = doc.createElement('div');
       inner.className = 'cf-text-inner';
-      if (layer.type === 'text') inner.textContent = valueText(value);
+      const label = choiceLabel(template.def.structured[layer.field], value);
+      if (layer.type === 'text') inner.textContent = label ?? valueText(value);
       else {
-        for (const para of parseFlow(valueText(value)).paragraphs) {
+        for (const para of parseFlow(label === undefined ? valueText(value) : labelMarkup(label)).paragraphs) {
           const p = doc.createElement('p');
           renderFlowItems(ctx, para, p);
           inner.append(p);
@@ -316,7 +317,7 @@ function renderLayer(ctx: Ctx, layer: ResolvedLayer, fitJobs: FitJob[]): HTMLEle
       if (layer.color) el.style.color = cssValue(layer.color);
       const v = doc.createElement('span');
       v.className = `cf-badge-value cf-s-${layer.style}`;
-      v.textContent = valueText(value);
+      v.textContent = choiceLabel(template.def.structured[layer.field], value) ?? valueText(value);
       el.append(v);
       el.dataset.field = layer.field;
       return el;

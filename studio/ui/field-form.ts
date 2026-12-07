@@ -118,7 +118,7 @@ export function buildCardForm(opts: CardFormOptions): CardForm {
 
     // Amount maps and effect lists (template `structured`) are edited in the game's card editor.
     const structured = template.def.structured[name];
-    if (structured && structured.kind !== 'data') {
+    if (structured && structured.kind !== 'data' && structured.kind !== 'choice') {
       const from = structured.kind === 'count' || structured.kind === 'amounts' ? structured.from : undefined;
       if (from !== undefined) {
         row(name, name, `wyliczane z pola „${from}”`, h('code', { class: 'structured-value' }, '—'), false);
