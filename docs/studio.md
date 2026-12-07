@@ -82,6 +82,7 @@ Hash routes live in `routes.ts` (pure, unit-tested). In the UI a card type is ca
 | `#/game/<game>/element/<element>/fields`, `/look` | element, tabs Pola and Wygląd |
 | `#/decks`, `#/deck/<id>` | decks; a deck opens as a sheet |
 | `#/deck/<id>/form` | the same deck in the card form |
+| `#/deck/<id>/gallery` | the same deck as a gallery with the art panel |
 | `#/templates`, `#/template/<id>` | Zaawansowane |
 
 Hashes of the earlier studio still work and are rewritten in place (`history.replaceState`):
@@ -196,6 +197,11 @@ Raw views („Zaawansowane”):
   selected row has a live preview with a style switcher. A finished cell edit saves `deck.yaml`
   (comments survive); an invalid deck is not written until fixed. The home page lists the decks
   under „Talie”. Nested values (amount maps, effect lists) are read-only in the sheet.
+- **Deck gallery** (`#/deck/<id>/gallery`): every card rendered in a grid, with a side panel of
+  the pictures in the deck's `art/` folder: thumbnails, file names, a „użyta” mark, the filter
+  „Tylko nieużywane” and upload (several files at once). Dragging a picture onto a card, or
+  tapping a picture and then a card, sets the card's image field (`art` by default; a select
+  when the template has several) to `art/<file>` and saves `deck.yaml`.
 - **Deck form** (`#/deck/<id>/form`):
   - a card list (add, duplicate, delete);
   - a form generated from the template's fields (`templateFields`, `src/fields.ts`), with

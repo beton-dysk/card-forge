@@ -334,6 +334,7 @@ export async function sheetView(file: string, doc: DeckDocument, deck: LoadedDec
       h(
         'div',
         { class: 'controls' },
+        h('a', { href: `#/deck/${encodeURIComponent(id)}/gallery` }, 'Galeria'),
         h('a', { href: `#/deck/${encodeURIComponent(id)}/form` }, 'Formularz'),
         state,
         button('Zapisz', () => save(), { class: 'primary' }),

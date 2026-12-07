@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { templateFields } from '../src/fields.ts';
 import { DeckSchema, TemplateSchema } from '../src/schema.ts';
 import { parseYaml } from '../src/yaml.ts';
-import { addCard, cardIds, deleteCard, duplicateCard, listToText, mergedCard, newDeckYaml, parseDeck, sampleCard, setCardValue, textToList, uniqueCardId, cardMatches, isNested, cellValue, sheetColumns } from '../studio/ui/deck-doc.ts';
+import { addCard, cardIds, deleteCard, duplicateCard, listToText, mergedCard, newDeckYaml, parseDeck, sampleCard, setCardValue, textToList, uniqueCardId, cardMatches, isNested, cellValue, sheetColumns, usedPictures } from '../studio/ui/deck-doc.ts';
 
 const TEXT = `# Moja talia
 name: Test
@@ -134,5 +134,19 @@ cards:
     const card = mergedCard(parseDeck(text), 0);
     expect(cardMatches(card, 'ała BOLT')).toBe(true);
     expect(cardMatches(card, 'ała wire')).toBe(false);
+  });
+});
+
+describe('deck art', () => {
+  it('lists the pictures the deck uses, per style, and follows an assignment', () => {
+    const doc = parseDeck('# talia\ntemplate: t\nback: art/rewers.png\ndefaults:\n  frame: ./art/rama.png\ncards:\n  - id: a\n    art: art/{style}/smok.png\n  - id: b\n');
+    const used = usedPictures(doc, ['neo']);
+    expect(used.has('art/rewers.png')).toBe(true);
+    expect(used.has('art/rama.png')).toBe(true);
+    expect(used.has('art/neo/smok.png')).toBe(true);
+    expect(used.has('art/kot.png')).toBe(false);
+    setCardValue(doc, 1, 'art', 'art/kot.png');
+    expect(usedPictures(doc).has('art/kot.png')).toBe(true);
+    expect(doc.toString()).toContain('# talia');
   });
 });

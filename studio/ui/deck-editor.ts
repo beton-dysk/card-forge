@@ -26,6 +26,7 @@ import {
   type DeckDocument,
 } from './deck-doc.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
+import { deckGalleryView } from './deck-gallery.ts';
 import { buildCardForm } from './field-form.ts';
 import { loadStudioLibrary, type StudioLibrary } from './library.ts';
 import { publishDeck, sheetView } from './sheet-view.ts';
@@ -38,7 +39,7 @@ const MODES: { mode: RenderMode; label: string }[] = [
   { mode: 'debug', label: 'Debug' },
 ];
 
-export async function deckView(id: string, ctx: ViewContext, form?: boolean): Promise<HTMLElement> {
+export async function deckView(id: string, ctx: ViewContext, mode: 'sheet' | 'form' | 'gallery' = 'sheet'): Promise<HTMLElement> {
   const lib = await loadStudioLibrary();
   const file = `decks/${id}/deck.yaml`;
   const source = lib.sourceOf('decks', id);
@@ -61,7 +62,8 @@ export async function deckView(id: string, ctx: ViewContext, form?: boolean): Pr
   } catch (err) {
     return rawEditor(file, text, err, ctx);
   }
-  return form ? editor(id, file, doc, deck, template, lib, ctx) : sheetView(file, doc, deck, template, lib, ctx);
+  if (mode === 'form') return editor(id, file, doc, deck, template, lib, ctx);
+  return (mode === 'gallery' ? deckGalleryView : sheetView)(file, doc, deck, template, lib, ctx);
 }
 
 /** Fallback when the file does not parse or its template does not load: edit the YAML directly. */
@@ -270,7 +272,7 @@ function editor(id: string, file: string, doc: DeckDocument, deck: LoadedDeck, t
       'div',
       { class: 'editor-head' },
       h('div', {}, h('h1', {}, title), h('p', { class: 'muted' }, `${id} · szablon `, templateLink, ` · ${cardsLabel(cardCount(doc))}`)),
-      h('div', { class: 'controls' }, h('a', { href: `#/deck/${encodeURIComponent(id)}` }, 'Arkusz'), state, save, publish),
+      h('div', { class: 'controls' }, h('a', { href: `#/deck/${encodeURIComponent(id)}` }, 'Arkusz'), h('a', { href: `#/deck/${encodeURIComponent(id)}/gallery` }, 'Galeria'), state, save, publish),
     ),
     deckErrors,
     h(

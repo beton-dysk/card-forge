@@ -10,7 +10,8 @@
  * - `#/game/<game>/element/<element>` with tabs Dane (the card editor, cards-view.ts), Pola and
  *   Wygląd (both type-wizard.ts),
  * - `#/decks` (studio decks and „Nowa talia z szablonu”), `#/deck/<id>` (the deck sheet,
- *   sheet-view.ts), `#/deck/<id>/form` (the card form, deck-editor.ts),
+ *   sheet-view.ts), `#/deck/<id>/form` (the card form, deck-editor.ts), `#/deck/<id>/gallery`
+ *   (the card gallery with the art panel, deck-gallery.ts),
  * - „Zaawansowane”: `#/templates`, `#/template/<id>` (template editor).
  *
  * Hashes of the earlier studio (`#/games`, `.../new-type`, `.../type/<t>[/cards]`) are rewritten
@@ -272,7 +273,7 @@ function routeView(route: Route): Promise<HTMLElement> {
     case 'decks':
       return decksView();
     case 'deck':
-      return deckView(route.deck, ctx, route.form);
+      return deckView(route.deck, ctx, route.form ? 'form' : route.gallery ? 'gallery' : 'sheet');
     case 'templates':
       return templatesView(ctx);
     case 'template':

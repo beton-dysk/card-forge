@@ -210,3 +210,20 @@ export function cardMatches(card: Record<string, unknown>, query: string): boole
     .toLocaleLowerCase('pl');
   return query.toLocaleLowerCase('pl').split(/\s+/).every((word) => text.includes(word));
 }
+
+/**
+ * Every text value of the deck file (cards, defaults, backs), with `{style}` also replaced by
+ * each style id: a picture of the deck folder is used when its relative path is in this set.
+ */
+export function usedPictures(doc: Document, styles: readonly string[] = []): Set<string> {
+  const used = new Set<string>();
+  const walk = (value: unknown): void => {
+    if (typeof value === 'string') {
+      const path = value.trim().replace(/^\.\//, '');
+      used.add(path);
+      for (const style of styles) used.add(path.split('{style}').join(style));
+    } else if (value && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  walk(doc.toJS());
+  return used;
+}

@@ -353,6 +353,8 @@ describe('studio routes', () => {
     expect(parseHash('#/deck/moja%20talia')).toEqual({ route: { view: 'deck', deck: 'moja talia' } });
     expect(parseHash('#/deck/demo/form')).toEqual({ route: { view: 'deck', deck: 'demo', form: true } });
     expect(routeHash({ view: 'deck', deck: 'demo', form: true })).toBe('#/deck/demo/form');
+    expect(parseHash('#/deck/demo/gallery')).toEqual({ route: { view: 'deck', deck: 'demo', gallery: true } });
+    expect(routeHash({ view: 'deck', deck: 'demo', gallery: true })).toBe('#/deck/demo/gallery');
     expect(parseHash('#/deck/%E0')).toEqual({ route: { view: 'deck', deck: '%E0' } });
     expect(parseHash('#/templates')).toEqual({ route: { view: 'templates' } });
     expect(parseHash('#/template/ramka')).toEqual({ route: { view: 'template', template: 'ramka' } });
