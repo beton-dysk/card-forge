@@ -412,6 +412,7 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await expect(switcher.getByLabel('Styl gry')).toHaveValue('podstawowy');
   await expect(switcher.getByRole('button', { name: 'Usuń styl' })).toBeDisabled();
   await page.locator('nav.tabs').getByRole('link', { name: 'Galeria' }).click();
+  await expect(page.locator('.gallery-element')).toHaveCount(2);
   await switcher.getByRole('button', { name: 'Nowy styl' }).click();
   const styleDialog = page.locator('dialog.style-dialog');
   await styleDialog.getByLabel('Nazwa stylu').fill('Anime');

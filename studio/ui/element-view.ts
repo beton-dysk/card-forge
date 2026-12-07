@@ -172,7 +172,21 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
     try {
       const hadDeck = deck !== null;
       const { view, select } = await action();
+      // Edits typed while the server was answering carry over to the reloaded rows.
+      const edited = rows.filter(pending);
       rows = view.cards.map(toRow);
+      for (const old of edited) {
+        const row = rows.find((r) => r.saved === old.saved);
+        if (!row) continue;
+        row.patch = old.patch;
+        row.id = old.patch.id ?? row.id;
+        row.set = old.patch.set ?? row.set;
+        if (old.patch.count !== undefined) row.count = old.patch.count ?? 1;
+        for (const [k, v] of Object.entries(old.patch.values ?? {})) {
+          if (v === null) delete row.values[k];
+          else row.values[k] = v;
+        }
+      }
       showDeckProblems(view.deckProblems);
       showTotal();
       // The first card created the deck: load it (art paths resolve against it).
@@ -263,7 +277,9 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
           placeholder: '1',
           edit,
           set: (text) => {
-            const n = text.trim() === '' ? 1 : Math.max(0, Math.round(Number(text) || 0));
+            // A typo must not turn into zero copies: only whole numbers (or empty, one copy) count.
+            if (!/^\s*\d*\s*$/.test(text)) return;
+            const n = text.trim() === '' ? 1 : Number(text);
             row.count = n;
             row.patch.count = n === 1 ? null : n;
           },
@@ -361,8 +377,13 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
         if (!confirm(`Usunąć kartę „${id}”?`)) return null;
         const next = rows[i + 1]?.saved ?? rows[i - 1]?.saved;
         // Unsaved (maybe refused) changes of a deleted card must not block deleting it.
-        rows[i]!.patch = {};
-        return restructure(async () => ({ view: await api.deleteCard(gameId, type.id, id), select: next }), `Usunięto kartę ${id}.`);
+        const row = rows[i]!;
+        const patch = row.patch;
+        row.patch = {};
+        const result = await restructure(async () => ({ view: await api.deleteCard(gameId, type.id, id), select: next }), `Usunięto kartę ${id}.`);
+        // The card stayed: so do its unsaved changes.
+        if (result === null) row.patch = patch;
+        return result;
       },
       move: async (i, delta) => {
         if (i + delta < 0 || i + delta >= rows.length) return null;
