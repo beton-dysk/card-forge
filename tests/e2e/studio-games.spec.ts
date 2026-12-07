@@ -6,7 +6,7 @@
  *   `/` redirects to the studio -> login -> game Bomb Busters, its settings: variable kolor
  *   (niebieski, żółty, czerwony) -> element Kabel (karty) from the fixture design (numer,
  *   kolor) -> element Wyposażenie (żetony; nazwa, numer, efekt) -> a Kabel card: kolor changes
- *   the preview's colour -> a Wyposażenie card with a long name widens its plate -> table view
+ *   the preview's colour -> a Wyposażenie card with a long name widens its plate -> pasted rows
  *   -> element tabs Pola and Wygląd, old hashes -> assistant adds cards, „Zachowaj i otwórz”
  *   opens them -> the game's Galeria -> export PNG
  *
@@ -144,7 +144,7 @@ async function assignSlot(page: Page, slot: string, label: string, kind?: string
 
 test('Bomb Busters: game, card types from a design, cards with live preview, export', async ({ page }) => {
   test.setTimeout(300_000);
-  page.on('dialog', (d) => void d.accept());
+  page.on('dialog', (d) => void (d.type() === 'prompt' || d.accept()));
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await serveSite(page);
@@ -180,9 +180,9 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   // Settings: variable kolor with three values; colours come from the names, the picker can change them.
   await gameTabs.getByRole('link', { name: 'Ustawienia' }).click();
   await expect(page).toHaveURL(/#\/game\/bomb-busters\/settings$/);
-  await page.getByLabel('Nowa zmienna').fill('Kolor');
-  await page.getByLabel('Wartości nowej zmiennej').fill('Niebieski, Żółty, Czerwony');
-  await page.getByRole('button', { name: 'Dodaj zmienną' }).click();
+  await page.getByLabel('Nowy słownik').fill('Kolor');
+  await page.getByLabel('Wartości nowego słownika').fill('Niebieski, Żółty, Czerwony');
+  await page.getByRole('button', { name: 'Dodaj słownik' }).click();
   const kolor = page.locator('.variable[data-variable="kolor"]');
   await expect(kolor.locator('li[data-value="zolty"] input[type="color"]')).toHaveValue('#e6b800');
   await kolor.getByLabel('Kod koloru: Czerwony').fill('#c62828');
@@ -192,7 +192,7 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
 
   // Element Kabel (kind: karty, the default): number in the title slot (grows sideways), the band zone coloured by kolor.
   await page.locator('nav.tabs').getByRole('link', { name: 'Elementy' }).click();
-  await page.getByRole('link', { name: 'Nowy element' }).click();
+  await page.getByRole('link', { name: 'Nowy element', exact: true }).click();
   await expect(page).toHaveURL(/#\/game\/bomb-busters\/new-element$/);
   await expect(page.getByRole('heading', { name: 'Nowy element' })).toBeVisible();
   await expect(page.getByRole('radio', { name: 'Karty' })).toHaveAttribute('aria-checked', 'true');
@@ -242,19 +242,20 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await expect(page.getByLabel('Nowa karta w zestawie')).toHaveValue('draft');
   await page.getByLabel('Nowa karta w zestawie').selectOption('base');
   await page.getByRole('button', { name: 'Nowa karta' }).click();
-  await expect(page.locator('.thumbs li')).toHaveCount(2);
+  await expect(page.locator('.sheet tbody tr')).toHaveCount(2);
   const zone = preview.locator('.cf-zone').first();
   await expect(zone).toHaveCSS('background-color', 'rgb(30, 91, 184)');
-  await page.locator('.field[data-field="kolor"]').getByRole('radio', { name: 'Czerwony' }).click();
+  await page.getByLabel('Kolor, wiersz 2').selectOption({ label: 'Czerwony' });
   await expect(zone).toHaveCSS('background-color', 'rgb(198, 40, 40)');
-  await page.locator('.field[data-field="numer"] input').fill('7');
+  await page.getByLabel('Numer, wiersz 2').fill('7');
+  await page.getByLabel('Numer, wiersz 2').press('Tab');
   await expect(preview).toContainText('7');
-  await expect(page.locator('.save-state')).toHaveText('Zapisano.');
+  await expect(page.locator('.sheet-state')).toHaveText('Zapisano.');
   expect(deckFile('kabel').cards.some((c) => c.numer === 7 && c.kolor === 'czerwony')).toBe(true);
 
   // Element Wyposażenie (kind: żetony): name (grows), number, optional effect text.
   await page.locator('nav.crumb').getByRole('link', { name: 'Bomb Busters' }).click();
-  await page.getByRole('link', { name: 'Nowy element' }).click();
+  await page.getByRole('link', { name: 'Nowy element', exact: true }).click();
   await page.getByRole('radio', { name: 'Żetony' }).click();
   await page.getByLabel('Nazwa elementu').fill('Wyposażenie');
   await page.getByLabel('Zestaw', { exact: true }).selectOption('base');
@@ -278,31 +279,29 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
 
   // A Wyposażenie card with a long name: the plate behind the name widens with it.
   await page.getByRole('button', { name: 'Nowa karta' }).click();
-  await expect(page.locator('.thumbs li')).toHaveCount(2);
+  await expect(page.locator('.sheet tbody tr')).toHaveCount(2);
   const plate = preview.locator('[data-layer="plate"]').first();
-  const name = page.locator('.field[data-field="nazwa"] input');
+  const name = page.getByLabel('Nazwa, wiersz 2');
   await name.fill('Klucz');
   await expect(preview).toContainText('Klucz');
   const narrow = (await plate.boundingBox())!.width;
   await name.fill('Bardzo długie nożyce saperskie');
   await expect(preview).toContainText('Bardzo długie nożyce saperskie');
   await expect.poll(async () => (await plate.boundingBox())!.width).toBeGreaterThan(narrow * 1.5);
-  await page.locator('.field[data-field="efekt"] textarea').fill('Przetnij **dowolny** kabel.');
-  await expect(page.locator('.save-state')).toHaveText('Zapisano.');
+  await page.getByLabel('Efekt, wiersz 2').fill('Przetnij **dowolny** kabel.');
+  await page.getByLabel('Efekt, wiersz 2').press('Tab');
+  await expect(page.locator('.sheet-state')).toHaveText('Zapisano.');
   if (process.env.CF_E2E_SHOTS) await page.screenshot({ path: join(ROOT, 'out/e2e/studio-cards.png'), fullPage: true });
   expect(deckFile('wyposazenie').cards.find((c) => c.nazwa === 'Bardzo długie nożyce saperskie')).toMatchObject({ efekt: 'Przetnij **dowolny** kabel.' });
 
-  // Duplicate, then the table: inline editing and pasting rows.
-  await page.getByRole('button', { name: 'Duplikuj' }).click();
-  await expect(page.locator('.thumbs li')).toHaveCount(3);
-  await page.getByRole('button', { name: 'Tabela' }).click();
-  await expect(page.locator('.cards-table tbody tr')).toHaveCount(3);
+  // Duplicate a row, then paste rows.
+  await page.getByRole('button', { name: 'Duplikuj' }).nth(1).click();
+  await expect(page.locator('.sheet tbody tr')).toHaveCount(3);
   await page.locator('.paste summary').click();
   await page.getByLabel('Wklej wiersze').fill('Nazwa\tNumer\tKopie\nDetektor\t5\t2\nLatarka\t6\t1\n');
   await page.getByRole('button', { name: 'Dodaj wiersze jako karty' }).click();
-  await expect(page.locator('.cards-table tbody tr')).toHaveCount(5);
+  await expect(page.locator('.sheet tbody tr')).toHaveCount(5);
   expect(deckFile('wyposazenie').cards.find((c) => c.nazwa === 'Detektor')).toMatchObject({ numer: 5, count: 2 });
-  await page.getByRole('button', { name: 'Formularz' }).click();
 
   // The assistant works in the type: it sees the game and the type.
   const panel = page.locator('aside.assistant[data-view="cards"]');
@@ -325,7 +324,7 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   // Hashes of the earlier studio open the same views under their new hashes.
   await page.goto(`${ORIGIN}/studio/#/game/bomb-busters/type/kabel/cards`);
   await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/kabel$/);
-  await expect(page.locator('.thumbs li')).toHaveCount(2);
+  await expect(page.locator('.sheet tbody tr')).toHaveCount(2);
   await page.goto(`${ORIGIN}/studio/#/game/bomb-busters/type/kabel`);
   await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/kabel\/fields$/);
   await expect(page.locator('.slot-layer .slot[data-slot="title"]')).toHaveText('Numer');
@@ -349,7 +348,37 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await expect(gamePanel.locator('.job').getByRole('heading', { name: 'Wynik' })).toBeVisible({ timeout: 120_000 });
   await gamePanel.getByRole('button', { name: 'Zachowaj i otwórz karty' }).click();
   await expect(page).toHaveURL(/#\/game\/bomb-busters\/element\/wyposazenie$/);
-  await expect(page.locator('.thumbs li')).toHaveCount(7);
+  await expect(page.locator('.sheet tbody tr')).toHaveCount(7);
+
+  // Cost and effects are edited from a cell popover; a new art field takes a dragged picture.
+  const raw = gameFile() as { variables: Record<string, unknown>; effects?: Record<string, unknown>; types: { fields: unknown[] }[] };
+  raw.variables.zasob = { values: { drewno: { label: 'Drewno' } } };
+  raw.effects = { dobierz: { label: 'Dobierz', text: 'Dobierz {ile}.', params: [{ id: 'ile', label: 'Ile', kind: 'number', default: 1 }] } };
+  raw.types[1]!.fields.push({ id: 'koszt', label: 'Koszt', kind: 'amounts', variable: 'zasob' }, { id: 'akcje', label: 'Akcje', kind: 'effects' }, { id: 'obraz', label: 'Obraz', kind: 'art' });
+  const saved = await page.evaluate(async (game) => (await fetch('/studio/api/games/bomb-busters', { method: 'PUT', headers: { 'content-type': 'application/json', 'X-CF-Studio': '1' }, body: JSON.stringify({ game }) })).status, raw);
+  expect(saved).toBe(200);
+  await page.reload();
+  await expect(page.locator('.sheet thead th')).toHaveText(['Nazwa *', 'Numer *', 'Efekt', 'Koszt', 'Akcje', 'Obraz', 'Id', 'Kopie', 'Zestaw', '']);
+  await page.getByRole('button', { name: 'Koszt, wiersz 1' }).click();
+  await page.getByRole('button', { name: '+ dodaj' }).click();
+  await page.getByRole('button', { name: 'Gotowe' }).click();
+  await expect(page.getByRole('button', { name: 'Koszt, wiersz 1' })).toContainText('Drewno: 1');
+  await page.getByRole('button', { name: 'Akcje, wiersz 1' }).click();
+  await page.getByRole('button', { name: '+ dodaj efekt' }).click();
+  await page.getByRole('button', { name: 'Gotowe' }).click();
+  await expect(page.getByRole('button', { name: 'Akcje, wiersz 1' })).toContainText('Dobierz 1.');
+  await expect(page.locator('.sheet-state')).toHaveText('Zapisano.');
+  expect(deckFile('wyposazenie').cards[0]).toMatchObject({ koszt: { drewno: 1 }, akcje: [{ type: 'dobierz' }] });
+
+  await page.getByRole('link', { name: 'Galeria' }).last().click();
+  await expect(page).toHaveURL(/element\/wyposazenie\/gallery$/);
+  await page.locator('.art-panel input[type="file"]').setInputFiles({ name: 'kwadrat.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(RECT('#336699')) });
+  await expect(page.locator('.art-item')).toHaveCount(1);
+  await page.locator('.art-item').dragTo(page.locator('.art-target').first());
+  await expect(page.locator('.art-item .badge')).toHaveText('użyta');
+  await expect.poll(() => deckFile('wyposazenie').cards[0]!.obraz).toMatch(/^art\/kwadrat.*\.svg$/);
+  await page.getByRole('link', { name: 'Arkusz' }).click();
+  await expect(page.getByLabel('Obraz, wiersz 1')).toHaveValue(/^art\/kwadrat/);
 
   // Galeria: every card of every element, grouped by element; a tap enlarges a card.
   await page.locator('nav.crumb').getByRole('link', { name: 'Bomb Busters' }).click();
@@ -393,7 +422,7 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   // Rename (the label; the id stays).
   page.once('dialog', (d) => void d.accept('Anime 2'));
   await page.locator('.style-switcher').getByRole('button', { name: 'Zmień nazwę' }).click();
-  await expect(page.locator('.style-switcher option[value="anime"]')).toHaveText('Anime 2');
+  await expect(page.getByLabel('Styl gry').locator('option[value="anime"]')).toHaveText('Anime 2');
   // A style without looks: each element offers to pick a design or open the generator.
   await page.locator('.style-switcher').getByRole('button', { name: 'Nowy styl' }).click();
   await styleDialog.getByLabel('Nazwa stylu').fill('Pusty');
@@ -409,9 +438,9 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
   await page.locator('.style-switcher').getByLabel('Styl gry').selectOption('podstawowy');
   await expect(page.locator('.gallery-element[data-element="kabel"] .gallery-card')).toHaveCount(2);
   await page.locator('.style-switcher').getByLabel('Styl gry').selectOption('pusty');
-  page.once('dialog', (d) => void d.accept());
+  await expect(page.locator('.gallery-element .missing-style')).toHaveCount(2);
   await page.locator('.style-switcher').getByRole('button', { name: 'Usuń styl' }).click();
-  await expect(page.locator('.style-switcher option')).toHaveText(['Podstawowy', 'Anime 2']);
+  await expect(page.getByLabel('Styl gry').locator('option')).toHaveText(['Podstawowy', 'Anime 2']);
   await expect(page.locator('.style-switcher').getByLabel('Styl gry')).toHaveValue('podstawowy');
 
   expect(errors).toEqual([]);
