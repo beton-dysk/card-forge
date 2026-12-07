@@ -9,8 +9,10 @@
  * - `#/game/<game>/new-element`: a new element (type-wizard.ts),
  * - `#/game/<game>/element/<element>` with tabs Dane (the card editor, cards-view.ts), Pola and
  *   Wygląd (both type-wizard.ts),
- * - „Zaawansowane”: `#/decks` (studio decks and „Nowa talia z szablonu”), `#/deck/<id>` (deck
- *   editor, deck-editor.ts), `#/templates`, `#/template/<id>` (template editor).
+ * - `#/decks` (studio decks and „Nowa talia z szablonu”), `#/deck/<id>` (the deck sheet,
+ *   sheet-view.ts), `#/deck/<id>/form` (the card form, deck-editor.ts), `#/deck/<id>/gallery`
+ *   (the card gallery with the art panel, deck-gallery.ts),
+ * - „Zaawansowane”: `#/templates`, `#/template/<id>` (template editor).
  *
  * Hashes of the earlier studio (`#/games`, `.../new-type`, `.../type/<t>[/cards]`) are rewritten
  * to the current ones. Without a session the login page is shown instead. UI strings are
@@ -123,7 +125,8 @@ function header(route: Route): HTMLElement {
       h('strong', {}, 'card-forge studio'),
       nav('#/', 'Gry', ['home', 'game', 'new-element', 'element'].includes(route.view)),
       nav('#/designs', 'Wygląd kart', route.view === 'designs'),
-      h('span', { class: 'nav-group' }, h('span', { class: 'muted small' }, 'Zaawansowane:'), nav('#/decks', 'Talie', route.view === 'decks' || route.view === 'deck'), nav('#/templates', 'Szablony', route.view === 'templates' || route.view === 'template')),
+      nav('#/decks', 'Talie', route.view === 'decks' || route.view === 'deck'),
+      h('span', { class: 'nav-group' }, h('span', { class: 'muted small' }, 'Zaawansowane:'), nav('#/templates', 'Szablony', route.view === 'templates' || route.view === 'template')),
     ),
     h('span', { class: 'grow' }),
     spend,
@@ -270,7 +273,7 @@ function routeView(route: Route): Promise<HTMLElement> {
     case 'decks':
       return decksView();
     case 'deck':
-      return deckView(route.deck, ctx);
+      return deckView(route.deck, ctx, route.form ? 'form' : route.gallery ? 'gallery' : 'sheet');
     case 'templates':
       return templatesView(ctx);
     case 'template':

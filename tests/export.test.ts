@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCli, USAGE } from '../src/export/args.ts';
-import { CROP_MARK, expandCounts, exportStyles, formatDir, pixelSize, printLayout, printPages, ttsSheets } from '../src/export/layout.ts';
+import { CROP_MARK, expandCounts, exportStyles, formatDir, pixelSize, printLayout, printPages, printSetup, ttsSheets } from '../src/export/layout.ts';
 import { exportPageUrl, pageLibraryBase, type CellReport, type DeckInfo } from '../src/export/protocol.ts';
 import { ExportFailed, openRenderSession, problemsOf, snapPlan, UsageError, warningsOf } from '../src/export/session.ts';
 
@@ -77,6 +77,12 @@ describe('print layout', () => {
     const [page] = printPages(['a', 'b'], layout);
     const xs = [...new Set(page!.marks.filter((m) => m.x1 === m.x2).map((m) => m.x1))];
     expect(xs).toEqual([39, 102, 108, 171]);
+  });
+
+  it('uses the template bleed in bleed mode, or trims without it', () => {
+    const template = { size: { width: 63, height: 88 }, bleed: 3 };
+    expect(printSetup(template, 'A4', true)).toMatchObject({ mode: 'bleed', layout: { cell: { width: 69, height: 94 }, inset: 3 } });
+    expect(printSetup(template, 'A4', false)).toMatchObject({ mode: 'trim', layout: { cell: { width: 63, height: 88 }, inset: 0 } });
   });
 
   it('paginates', () => {
