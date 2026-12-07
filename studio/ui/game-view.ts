@@ -17,7 +17,7 @@
 import { parse } from 'yaml';
 import { parseGame } from '../../src/schema.ts';
 import { effectMarkup, graphicMarkup } from '../../src/structured.ts';
-import { variableIcons } from '../server/game-compile.ts';
+import { numberedSpec, variableIcons } from '../server/game-compile.ts';
 import { api, ApiError, type GameView } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { presetAssistant } from './assistant-panel.ts';
@@ -434,9 +434,8 @@ function page(
         graphic: effect.graphic,
         params: Object.fromEntries(
           params.map((p) => {
-            const variable = p.variable === undefined ? undefined : variables[p.variable];
-            const valueIcons = variableIcons(variable as Parameters<typeof variableIcons>[0]);
-            return [p.id, { kind: p.kind, label: p.label, icons: valueIcons, ...(p.default !== undefined && p.default !== null ? { default: p.default } : {}) }];
+            const variable = (p.variable === undefined ? undefined : variables[p.variable]) as Parameters<typeof variableIcons>[0];
+            return [p.id, { kind: p.kind, label: p.label, icons: variableIcons(variable), ...numberedSpec(variable), ...(p.default !== undefined && p.default !== null ? { default: p.default } : {}) }];
           }),
         ),
       };

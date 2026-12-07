@@ -734,7 +734,7 @@ export function variableIcons(variable: GameVariable | undefined): Record<string
 }
 
 /** `numbered` of an amounts spec, only when a value says how to show itself (`display: number | repeat`). */
-function numberedSpec(variable: GameVariable | undefined): { numbered?: string[] } {
+export function numberedSpec(variable: GameVariable | undefined): { numbered?: string[] } {
   if (!Object.values(variable?.values ?? {}).some((v) => v.display !== undefined)) return {};
   const icons = variableIcons(variable);
   const numbered = Object.entries(icons).filter(([key, icon]) => {
