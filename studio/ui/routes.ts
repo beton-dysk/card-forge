@@ -13,7 +13,9 @@
  * | `#/game/<g>/element/<e>` | element: Dane (the card editor) |
  * | `#/game/<g>/element/<e>/fields` | element: Pola |
  * | `#/game/<g>/element/<e>/look` | element: Wygląd |
- * | `#/decks`, `#/deck/<id>`, `#/templates`, `#/template/<id>` | Zaawansowane |
+ * | `#/decks`, `#/deck/<id>` | decks; a deck opens as a sheet |
+ * | `#/deck/<id>/form` | the same deck in the card form |
+ * | `#/templates`, `#/template/<id>` | Zaawansowane |
  *
  * An element is a card type of game.yaml (`types[]`). Hashes of the earlier studio still
  * work; they are rewritten to the current ones (see `redirect`):
@@ -33,7 +35,7 @@ export type Route =
   | { view: 'new-element'; game: string; design?: string; set?: string }
   | { view: 'element'; game: string; element: string; tab: ElementTab }
   | { view: 'decks' }
-  | { view: 'deck'; deck: string }
+  | { view: 'deck'; deck: string; form?: true }
   | { view: 'templates' }
   | { view: 'template'; template: string };
 
@@ -73,7 +75,7 @@ export function parseHash(hash: string): { route: Route; redirect?: string } {
       return { view: 'designs', ...(generate === 'photo' || generate === 'description' ? { generate } : {}), ...(generate && style ? { style } : {}) };
     }
     if (head === 'decks') return { view: 'decks' };
-    if (head === 'deck' && a) return { view: 'deck', deck: a };
+    if (head === 'deck' && a) return { view: 'deck', deck: a, ...(b === 'form' ? { form: true as const } : {}) };
     if (head === 'templates') return { view: 'templates' };
     if (head === 'template' && a) return { view: 'template', template: a };
     return { view: 'home', ...(design ? { design } : {}) };
@@ -98,7 +100,7 @@ export function routeHash(route: Route): string {
     case 'decks':
       return '#/decks';
     case 'deck':
-      return `#/deck/${enc(route.deck)}`;
+      return `#/deck/${enc(route.deck)}${route.form ? '/form' : ''}`;
     case 'templates':
       return '#/templates';
     case 'template':

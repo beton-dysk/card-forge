@@ -61,8 +61,18 @@ export function setCardValue(doc: Document, index: number, key: string, value: u
     return;
   }
   const node = card.get(key, true);
-  if (isScalar(node) && (typeof value !== 'object' || value === null)) node.value = value;
-  else card.set(key, doc.createNode(value));
+  if (isScalar(node) && (typeof value !== 'object' || value === null)) {
+    node.value = value;
+    return;
+  }
+  const next = doc.createNode(value);
+  // A rewritten list keeps its flow style (`[a, b]`) and comments.
+  if (isSeq(node) && isSeq(next)) {
+    next.flow = node.flow;
+    next.comment = node.comment;
+    next.commentBefore = node.commentBefore;
+  }
+  card.set(key, next);
 }
 
 /** A card id not used yet: `base`, `base-2`, `base-3`, ... */
@@ -161,4 +171,35 @@ export function textToList(text: string): (string | number)[] {
     .map((s) => s.trim())
     .filter(Boolean)
     .map((s) => (/^-?\d+(\.\d+)?$/.test(s) ? Number(s) : s));
+}
+
+/**
+ * Columns of the deck sheet: `id`, `count`, the fields of the deck's templates (all styles), then
+ * any other key the cards or the deck `defaults` use, so nothing in the file is hidden.
+ */
+export function sheetColumns(doc: Document, templateFieldNames: Iterable<string>): string[] {
+  const columns = new Set<string>(['id', 'count', ...templateFieldNames]);
+  const defaults = (doc.toJS() as { defaults?: Record<string, unknown> } | null)?.defaults ?? {};
+  for (const key of Object.keys(defaults)) if (key !== 'vars') columns.add(key);
+  for (let i = 0; i < cardCount(doc); i++) for (const key of Object.keys(cardRaw(doc, i))) if (key !== 'vars') columns.add(key);
+  return [...columns];
+}
+
+/** The value a sheet cell's text stands for; `undefined` removes the key from the card. */
+export function cellValue(text: string, column: { list?: boolean; numeric?: boolean }): unknown {
+  if (column.list) {
+    const items = textToList(text);
+    return items.length ? items : undefined;
+  }
+  if (text.trim() === '') return undefined;
+  return column.numeric && /^-?\d+(\.\d+)?$/.test(text.trim()) ? Number(text) : text;
+}
+
+/** True when every word of `query` occurs in some value of the card (case-insensitive). */
+export function cardMatches(card: Record<string, unknown>, query: string): boolean {
+  const text = Object.values(card)
+    .map((v) => (Array.isArray(v) ? listToText(v) : v && typeof v === 'object' ? JSON.stringify(v) : String(v ?? '')))
+    .join('\n')
+    .toLocaleLowerCase('pl');
+  return query.toLocaleLowerCase('pl').split(/\s+/).every((word) => text.includes(word));
 }

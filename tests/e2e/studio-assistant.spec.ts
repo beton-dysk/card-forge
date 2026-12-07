@@ -162,7 +162,7 @@ test('assistant: plan -> run -> diff -> accept with the fake provider', async ({
   expect(saved).toContain('# Talia do testu asystenta');
   expect((parse(saved) as { cards: { id: string }[] }).cards.map((c) => c.id)).toEqual(['kabel', 'nowa-1', 'nowa-2']);
   // The editor reloaded with the new cards.
-  await expect(page.locator('.card-list')).toContainText('nowa-2');
+  await expect(page.locator('.sheet tr[data-card="nowa-2"]')).toBeVisible();
 
   // „Cofnij ostatnią zmianę” takes the assistant's change back.
   await page.getByRole('button', { name: 'Cofnij ostatnią zmianę' }).click();
