@@ -171,7 +171,8 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   first) and the ticked elements: PNG of each card
   (`POST /studio/api/render/snap`, 600 px; tap to open, „Pobierz”), Tabletop Simulator
   sheets composed in the browser from those PNGs (`ttsSheets`; the last slot is a plain
-  back), and a print view at real size with crop marks on A4 or Letter (`printPages`;
+  back), and a print view at real size with crop marks at the trim on A4 or Letter (`printPages`;
+  cards carry the template's bleed unless „Spad” is unticked, `printSetup`;
   „Drukuj / zapisz PDF” opens the print dialog). The render page reads the workspace once, so
   the snap route reloads it when the workspace index changed since (`RenderPool.useFresh`).
   „Dane dla silnika” downloads the [game bundle](#pakiet-gry) and its JSON Schema of the

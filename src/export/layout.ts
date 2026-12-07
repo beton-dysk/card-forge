@@ -130,6 +130,15 @@ export function printLayout(size: { width: number; height: number }, paper: Pape
   return { paper: { ...page }, cell, inset: bleed, columns, rows, perPage: columns * rows };
 }
 
+/** Page layout and card render mode of a print run: with the template's bleed, or trimmed. */
+export function printSetup(
+  template: { size: { width: number; height: number }; bleed: number },
+  paper: Paper,
+  withBleed: boolean,
+): { mode: 'trim' | 'bleed'; layout: PrintLayout } {
+  return { mode: withBleed ? 'bleed' : 'trim', layout: printLayout(template.size, paper, withBleed ? template.bleed : 0) };
+}
+
 export interface PlacedCard {
   id: string;
   /** Top-left of the cell on the page, mm. */
