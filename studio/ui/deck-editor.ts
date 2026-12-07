@@ -1,5 +1,5 @@
 /**
- * Deck editor (`#/deck/<id>`): card list, a form generated from the template's fields, live
+ * Deck form editor (`#/deck/<id>/form`; `#/deck/<id>` is the sheet, sheet-view.ts): card list, a form generated from the template's fields, live
  * errors (checkCard, DeckSchema) and a live <cf-card> preview. Saves deck.yaml through the
  * yaml Document API (comments survive) and publishes the deck.
  */
@@ -8,7 +8,7 @@ import { loadDeck, loadTemplate, type LoadedDeck, type LoadedTemplate } from '..
 import { DeckSchema } from '../../src/schema.ts';
 import { zodProblems } from '../../src/errors.ts';
 import type { RenderMode } from '../../src/units.ts';
-import { api, ApiError } from './api.ts';
+import { api } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import {
   addCard,
@@ -28,6 +28,7 @@ import {
 import { button, cardsLabel, errorText, h } from './dom.ts';
 import { buildCardForm } from './field-form.ts';
 import { loadStudioLibrary, type StudioLibrary } from './library.ts';
+import { publishDeck, sheetView } from './sheet-view.ts';
 import type { ViewContext } from './view.ts';
 
 const PICTURE = /\.(png|jpe?g|webp|avif|gif|svg)$/i;
@@ -37,7 +38,7 @@ const MODES: { mode: RenderMode; label: string }[] = [
   { mode: 'debug', label: 'Debug' },
 ];
 
-export async function deckView(id: string, ctx: ViewContext): Promise<HTMLElement> {
+export async function deckView(id: string, ctx: ViewContext, form?: boolean): Promise<HTMLElement> {
   const lib = await loadStudioLibrary();
   const file = `decks/${id}/deck.yaml`;
   const source = lib.sourceOf('decks', id);
@@ -60,7 +61,7 @@ export async function deckView(id: string, ctx: ViewContext): Promise<HTMLElemen
   } catch (err) {
     return rawEditor(file, text, err, ctx);
   }
-  return editor(id, file, doc, deck, template, lib, ctx);
+  return form ? editor(id, file, doc, deck, template, lib, ctx) : sheetView(file, doc, deck, template, lib, ctx);
 }
 
 /** Fallback when the file does not parse or its template does not load: edit the YAML directly. */
@@ -132,14 +133,7 @@ function editor(id: string, file: string, doc: DeckDocument, deck: LoadedDeck, t
 
   const publish = button('Publikuj', async () => {
     if (dirty && !(await saveDeck())) return;
-    if (!confirm(`Opublikować talię „${id}”? Będzie publiczna w opublikowanej bibliotece (dla innych aplikacji, np. boardgame-studio), bez obrazów referencyjnych i uploads/.`)) return;
-    try {
-      const result = await api.publish(id);
-      ctx.status(`Opublikowano talię ${result.deck} (${result.files.length} plików). Widoczna w opublikowanej bibliotece w ciągu 30 s.`, 'ok');
-    } catch (err) {
-      const details = err instanceof ApiError ? err.details : [];
-      ctx.status(`Nie opublikowano: ${errorText(err)}${details.length ? `\n${details.join('\n')}` : ''}`, 'error');
-    }
+    await publishDeck(id, ctx);
   });
 
   const renderList = () => {
@@ -276,7 +270,7 @@ function editor(id: string, file: string, doc: DeckDocument, deck: LoadedDeck, t
       'div',
       { class: 'editor-head' },
       h('div', {}, h('h1', {}, title), h('p', { class: 'muted' }, `${id} · szablon `, templateLink, ` · ${cardsLabel(cardCount(doc))}`)),
-      h('div', { class: 'controls' }, state, save, publish),
+      h('div', { class: 'controls' }, h('a', { href: `#/deck/${encodeURIComponent(id)}` }, 'Arkusz'), state, save, publish),
     ),
     deckErrors,
     h(

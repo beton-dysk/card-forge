@@ -80,7 +80,9 @@ Hash routes live in `routes.ts` (pure, unit-tested). In the UI a card type is ca
 | `#/game/<game>/new-element` | new element (`?design=<id>` picks the design) |
 | `#/game/<game>/element/<element>` | element, tab Dane (the card editor) |
 | `#/game/<game>/element/<element>/fields`, `/look` | element, tabs Pola and Wygląd |
-| `#/decks`, `#/deck/<id>`, `#/templates`, `#/template/<id>` | Zaawansowane |
+| `#/decks`, `#/deck/<id>` | decks; a deck opens as a sheet |
+| `#/deck/<id>/form` | the same deck in the card form |
+| `#/templates`, `#/template/<id>` | Zaawansowane |
 
 Hashes of the earlier studio still work and are rewritten in place (`history.replaceState`):
 `#/games` → `#/`, `#/game/<g>/new-type` → `new-element`, `#/game/<g>/type/<t>` →
@@ -97,11 +99,10 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
 
 - **Home** (`#/`, `home.ts`): „Gry” (each game with its element and card counts and a preview
   card; „Nowa gra”; „Importuj grę”, which reads a [game bundle](#pakiet-gry), shows what it
-  changes and applies it on „Zastosuj zmiany” / „Utwórz grę”), then two secondary sections: „Wygląd kart” (design thumbnails; „Nowy
+  changes and applies it on „Zastosuj zmiany” / „Utwórz grę”), then „Talie” (the studio decks, each opening as a sheet), „Wygląd kart” (design thumbnails; „Nowy
   wygląd ze zdjęcia” and „Nowy wygląd z opisu”, the design generator, fill the assistant's
-  prompt for that intent, the first also opens the picture picker) and „Zaawansowane” (links
-  to the raw views below). The header has „Gry”, „Wygląd kart” and „Zaawansowane: Talie,
-  Szablony”.
+  prompt for that intent, the first also opens the picture picker) and „Zaawansowane” (the
+  template editor). The header has „Gry”, „Wygląd kart”, „Talie” and „Zaawansowane: Szablony”.
 - **Game, tab Elementy** (`#/game/<game>`, `game-view.ts`): the elements grouped by set
   ([Zestawy](#zestawy)): „Gra podstawowa”, one section per „Dodatek: <nazwa>” and
   „Pracownia”, each headed by its counts (elements in it, cards in it). Each element has a
@@ -188,7 +189,14 @@ Raw views („Zaawansowane”):
 - **Talie** (`#/decks`): the studio decks, and „Nowa talia z szablonu”, which creates a deck from
   any bundled, published or studio template. The new deck gets one sample card with
   placeholders for the required fields.
-- **Deck editor** (`#/deck/<id>`):
+- **Deck sheet** (`#/deck/<id>`, the default view of a deck): one table, a row per card and a
+  column per field of the deck's templates (plus any other key in the file). Cells are edited in
+  place; lists such as a cost are comma-separated (`bolt, bolt, wire|2`); image fields take a file
+  path and show a thumbnail. Rows can be added, duplicated, deleted and filtered by text. The
+  selected row has a live preview with a style switcher. A finished cell edit saves `deck.yaml`
+  (comments survive); an invalid deck is not written until fixed. The home page lists the decks
+  under „Talie”. Nested values (amount maps, effect lists) are read-only in the sheet.
+- **Deck form** (`#/deck/<id>/form`):
   - a card list (add, duplicate, delete);
   - a form generated from the template's fields (`templateFields`, `src/fields.ts`), with
     live errors from `checkCard` and `DeckSchema`. Each field kind gets its own control:
@@ -218,7 +226,7 @@ Raw views („Zaawansowane”):
   shows the home page with a banner: one „<gra>: nowy element” button per game, which opens
   the new element with that design already picked (`#/game/<game>/new-element?design=<id>`).
 - **Header**:
-  - „Gry”, „Wygląd kart”, „Zaawansowane: Talie, Szablony”;
+  - „Gry”, „Wygląd kart”, „Talie”, „Zaawansowane: Szablony”;
   - the spend meter (`GET /studio/api/spend`): USD spent of the monthly budget (Claude plan
     usage separately, only when the optional `claude-code` provider is in use), and a warning
     when `pipeline.yaml` is invalid;

@@ -77,7 +77,7 @@ test('login, new deck, edit with live preview, save, publish', async ({ page }) 
   await expect(page.locator('.login .error')).toHaveText('Nieprawidłowe hasło.');
   await page.getByLabel('Hasło').fill(PASSWORD);
   await page.getByRole('button', { name: 'Zaloguj' }).click();
-  // Home: games and designs; the raw decks are under „Zaawansowane”.
+  // Home: games, decks and designs.
   await expect(page.getByRole('heading', { name: 'Gry', exact: true })).toBeVisible();
   await page.locator('header.top').getByRole('link', { name: 'Talie' }).click();
   await expect(page.getByRole('heading', { name: 'Talie studia' })).toBeVisible();
@@ -92,9 +92,27 @@ test('login, new deck, edit with live preview, save, publish', async ({ page }) 
   await expect(page).toHaveURL(/#\/deck\/e2e-talia$/);
   await expect(page.getByRole('heading', { name: 'Talia E2E' })).toBeVisible();
 
+  // The sheet: a cell edit updates the preview and saves; rows are duplicated and deleted.
+  const deckFile = join(WORKSPACE, 'decks/e2e-talia/deck.yaml');
+  const names = () => (parse(readFileSync(deckFile, 'utf8')) as { cards: { name: string }[] }).cards.map((c) => c.name);
+  const cell = page.locator('.sheet tbody tr').first().locator('[data-column="name"] input');
+  await cell.fill('Z arkusza');
+  await expect(page.locator('.preview cf-card')).toContainText('Z arkusza');
+  await cell.press('Tab');
+  await expect.poll(names).toEqual(['Z arkusza']);
+  await page.getByRole('button', { name: 'Duplikuj' }).click();
+  await expect.poll(names).toEqual(['Z arkusza', 'Z arkusza']);
+  await page.getByRole('button', { name: 'Dodaj kartę' }).click();
+  await expect.poll(names).toEqual(['Z arkusza', 'Z arkusza', 'Nowa karta']);
+  await page.getByRole('button', { name: 'Usuń' }).last().click();
+  await page.getByRole('button', { name: 'Usuń' }).last().click();
+  await expect.poll(names).toEqual(['Z arkusza']);
+  if (process.env.CF_E2E_SHOTS) await page.screenshot({ path: join(ROOT, 'out/e2e/studio-sheet.png'), fullPage: true });
+  await page.locator('.editor-head').getByRole('link', { name: 'Formularz' }).click();
+
   // Edit a text field: the preview follows every keystroke.
   const preview = page.locator('.preview cf-card');
-  await expect(preview).toContainText('Nowa karta');
+  await expect(preview).toContainText('Z arkusza');
   const name = page.locator('.field[data-field="name"] input');
   await name.fill('');
   await expect(page.locator('.field[data-field="name"] .field-errors')).toHaveText('Wymagane pole jest puste.');

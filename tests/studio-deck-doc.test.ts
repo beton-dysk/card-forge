@@ -2,20 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { templateFields } from '../src/fields.ts';
 import { DeckSchema, TemplateSchema } from '../src/schema.ts';
 import { parseYaml } from '../src/yaml.ts';
-import {
-  addCard,
-  cardIds,
-  deleteCard,
-  duplicateCard,
-  listToText,
-  mergedCard,
-  newDeckYaml,
-  parseDeck,
-  sampleCard,
-  setCardValue,
-  textToList,
-  uniqueCardId,
-} from '../studio/ui/deck-doc.ts';
+import { addCard, cardIds, deleteCard, duplicateCard, listToText, mergedCard, newDeckYaml, parseDeck, sampleCard, setCardValue, textToList, uniqueCardId, cardMatches, isNested, cellValue, sheetColumns } from '../studio/ui/deck-doc.ts';
 
 const TEXT = `# Moja talia
 name: Test
@@ -99,5 +86,53 @@ describe('new deck from a template', () => {
     expect(text.startsWith('# Talia utworzona w studiu')).toBe(true);
     const deck = DeckSchema.parse(parseYaml('deck.yaml', text));
     expect(deck).toMatchObject({ name: 'Moja talia', template: 'x', lang: 'pl', cards: [{ id: 'karta-1', name: 'Nowa karta' }] });
+  });
+});
+
+describe('deck sheet', () => {
+  const text = `# keep me
+template: t
+defaults:
+  kind: eye
+cards:
+  # first card
+  - id: a
+    name: Ała
+    cost: [bolt] # price
+    vars: { x: red }
+  - id: b
+    extra: 1
+`;
+
+  it('has a column for every template field and every key of the file', () => {
+    expect(sheetColumns(parseDeck(text), ['name', 'art'])).toEqual(['id', 'count', 'name', 'art', 'kind', 'cost', 'extra']);
+  });
+
+  it('saves a list with repeated items, keeping flow style and comments', () => {
+    const doc = parseDeck(text);
+    setCardValue(doc, 0, 'cost', cellValue('bolt, bolt, wire|2', { list: true }));
+    const out = doc.toString();
+    expect(out).toContain('cost: [ bolt, bolt, wire|2 ] # price');
+    expect(out).toContain('# keep me');
+    expect(out).toContain('# first card');
+  });
+
+  it('turns cell text into values', () => {
+    expect(cellValue('', { list: true })).toBeUndefined();
+    expect(cellValue('  ', {})).toBeUndefined();
+    expect(cellValue('3', { numeric: true })).toBe(3);
+    expect(cellValue('3', {})).toBe('3');
+  });
+
+  it('keeps nested values out of the text cells', () => {
+    expect(isNested(['bolt', { icon: 'wire', value: 2 }])).toBe(false);
+    expect(isNested([{ effect: 'draw', amount: 2 }])).toBe(true);
+    expect(isNested({ wire: 1 })).toBe(true);
+  });
+
+  it('filters cards by every word', () => {
+    const card = mergedCard(parseDeck(text), 0);
+    expect(cardMatches(card, 'ała BOLT')).toBe(true);
+    expect(cardMatches(card, 'ała wire')).toBe(false);
   });
 });
