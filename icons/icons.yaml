@@ -8,6 +8,15 @@ wire:
 cable:
   scale: 1.12
   baseline: -0.12
+mission-stand:
+  scale: 1.4
+  keepColors: true
+mission-mark:
+  scale: 1.4
+  keepColors: true
+mission-helper:
+  scale: 1.4
+  keepColors: true
 bolt:
   scale: 1.05
 arrow-left:

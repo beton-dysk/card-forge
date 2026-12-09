@@ -15,12 +15,12 @@ fonts:
   - { family: Source Sans 3, weight: 700 }
 
 vars:
-  accent: "#e65c3d"
+  accent: "#486674"
   paper: "#f3eddf"
   ink: "#202b35"
 
 styles:
-  number: { font: Oswald, weight: 700, size: 16, color: "#fff9ec", align: center }
+  number: { font: Oswald, weight: 700, size: 24, color: "#252c2e", align: center }
   title: { font: Oswald, weight: 600, size: 8.5, color: "#fff9ec", transform: uppercase, letterSpacing: 0.02 }
   body: { font: Source Sans 3, weight: 400, size: 7.2, lineHeight: 1.16, color: "var(--ink)", paragraphSpacing: 0.2 }
   keyword: { font: Source Sans 3, weight: 700, color: "var(--accent)", transform: uppercase }
@@ -31,7 +31,7 @@ layers:
     type: text
     field: number
     style: number
-    box: [3, 7.4, 12, 8]
+    box: [50, 5.2, 13.5, 10.4]
     align: center
     valign: middle
     fit: { mode: shrink, min: 12 }
@@ -40,7 +40,7 @@ layers:
     type: text
     field: title
     style: title
-    box: [20, 10.8, 40, 5.2]
+    box: [4, 14.7, 52, 5.2]
     valign: middle
     fit: { mode: shrink, min: 6 }
     maxLines: 1
@@ -49,5 +49,5 @@ layers:
     type: richtext
     field: rules
     style: body
-    box: [7, 26, 51, 65]
+    box: [5, 25.8, 55, 66]
     fit: { mode: shrink, min: 5.8 }

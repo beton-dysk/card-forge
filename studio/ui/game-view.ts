@@ -754,8 +754,8 @@ function page(
             'div',
             { class: 'controls game-actions' },
              h('a', { class: 'button primary', href: newElementHash(gameId) }, 'Nowy element'),
-             gameId === 'bomba' && !view.types.some((type) => type.id === 'missions')
-               ? button('Dodaj przykładową misję', async () => {
+             gameId === 'bomba' && (!view.types.some((type) => type.id === 'wires') || !game.types.find((type) => type.id === 'missions')?.fields.some((field) => field.id === 'diagram'))
+               ? button('Dodaj zestaw startowy misji i kabli', async () => {
                    if (dirty()) return ctx.status('Najpierw zapisz zmiany gry.', 'error');
                    try {
                      await api.installSampleMission();
