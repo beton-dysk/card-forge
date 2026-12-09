@@ -295,7 +295,7 @@ function wizard(
     }
     selectedSlot = null;
     for (const b of designGrid.querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.design === id));
-    missingBox.replaceChildren();
+    renderInheritance();
     if (lost.length) ctx.status(`Nowy wygląd nie ma miejsc dla pól: ${lost.join(', ')}. Przypisz je ponownie albo usuń.`, 'info');
     await renderLayout();
   };
@@ -730,12 +730,27 @@ function wizard(
   const assetNote = existing
     ? h('p', { class: 'muted small' }, `Karty (wspólne dla stylów): decks/${typeAssetId(gameId, existing.id)}/deck.yaml · zbudowany szablon stylu „${style.label}”: templates/${typeStyleAssetId(gameId, existing.id, style.id)}/`)
     : null;
-  // On the tab Wygląd: the element has no design in the shown style yet (pick one below, or make one).
-  const missingBox = h('div', {}, existing && !designOf()
-    ? inheritedDesign()
-      ? h('p', { class: 'muted' }, 'Ten element dziedziczy wygląd domyślny. Wybierz inny wygląd poniżej, żeby zmienić go tylko w tym stylu.')
-      : missingDesign(gameId, existing.id, style, { pick: false })
-    : null);
+  const missingBox = h('div', {});
+  const renderInheritance = () => {
+    missingBox.replaceChildren();
+    if (!existing) return;
+    if (inheritedDesign()) {
+      if (!designOf()) {
+        missingBox.append(h('p', { class: 'muted' }, 'Ten element dziedziczy wygląd domyślny. Wybierz inny wygląd poniżej, żeby zmienić go tylko w tym stylu.'));
+        return;
+      }
+      missingBox.append(button('Przywróć wygląd domyślny', async () => {
+        setTypeDesign(t, style.id, null);
+        slotStyle = defaultStyle;
+        slotsFromBindings(t, slotStyle);
+        selectedSlot = null;
+        for (const choice of designGrid.querySelectorAll('button')) choice.setAttribute('aria-checked', 'false');
+        renderInheritance();
+        await renderLayout();
+      }, { class: 'small' }));
+    } else if (!designOf()) missingBox.append(missingDesign(gameId, existing.id, style, { pick: false }));
+  };
+  renderInheritance();
   const nameRow = h('div', { class: 'row' }, h('label', {}, 'Nazwa elementu ', nameInput), h('label', {}, 'Id ', idInput));
   const kindRow = h('div', { class: 'field-row' }, h('span', { class: 'label' }, 'Rodzaj: '), kindGroup);
   // The design generator: the assistant on „Wygląd kart”, preset for a photo or a description.
