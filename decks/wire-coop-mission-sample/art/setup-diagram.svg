@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 220" role="img" aria-labelledby="title desc">
+  <title id="title">Four numbered table stand markers</title>
+  <desc id="desc">A row of four original slate-blue stand markers, each with a number and a distinct abstract symbol.</desc>
+  <defs>
+    <linearGradient id="marker" x2="0" y2="1">
+      <stop stop-color="#8298ac"/>
+      <stop offset="1" stop-color="#687f95"/>
+    </linearGradient>
+    <g id="stand">
+      <path d="M0 0h112v112a12 12 0 0 1-12 12H12A12 12 0 0 1 0 112Z" fill="url(#marker)" stroke="#485e72" stroke-width="2"/>
+      <path d="M10 11h92v96a9 9 0 0 1-9 9H19a9 9 0 0 1-9-9Z" fill="none" stroke="#aab8c2" stroke-width="1.5" opacity=".75"/>
+      <path d="M42 124h28l7 15H35Z" fill="#52697d" stroke="#3f5365" stroke-width="2" stroke-linejoin="round"/>
+      <path d="M21 140h70" stroke="#52697d" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="56" cy="22" r="13" fill="#263541"/>
+      <circle cx="56" cy="22" r="10" fill="#e9e7dc"/>
+    </g>
+  </defs>
+
+  <path d="M74 187h652" stroke="#a9b8b5" stroke-width="2" stroke-linecap="round"/>
+  <path d="M110 187h580" stroke="#d7ddd5" stroke-width="1" stroke-dasharray="2 10" stroke-linecap="round"/>
+
+  <!-- Four matching stand silhouettes; the center emblems are intentionally distinct. -->
+  <g transform="translate(82 27)">
+    <use href="#stand"/>
+    <text x="56" y="26" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="800" fill="#273641">1</text>
+    <circle cx="56" cy="72" r="24" fill="#263541"/>
+    <path d="m56 53 5.5 12.5L75 72l-13.5 6.5L56 91l-5.5-12.5L37 72l13.5-6.5Z" fill="#c6d6cc" stroke="#e2e8dc" stroke-width="1.5" stroke-linejoin="round"/>
+    <circle cx="56" cy="72" r="4" fill="#8eb58c"/>
+  </g>
+  <g transform="translate(262 27)">
+    <use href="#stand"/>
+    <text x="56" y="26" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="800" fill="#273641">2</text>
+    <circle cx="56" cy="72" r="24" fill="#263541"/>
+    <path d="M39 69c5-6 10-6 17 0s12 6 17 0M39 77c5-6 10-6 17 0s12 6 17 0" fill="none" stroke="#c6d6cc" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="56" cy="59" r="2.5" fill="#8eb58c"/>
+  </g>
+  <g transform="translate(442 27)">
+    <use href="#stand"/>
+    <text x="56" y="26" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="800" fill="#273641">3</text>
+    <circle cx="56" cy="72" r="24" fill="#263541"/>
+    <path d="m38 83 11-17 8 11 7-9 10 15Z" fill="#c6d6cc" stroke="#e2e8dc" stroke-width="1.5" stroke-linejoin="round"/>
+    <circle cx="49" cy="66" r="2" fill="#8eb58c"/>
+  </g>
+  <g transform="translate(622 27)">
+    <use href="#stand"/>
+    <text x="56" y="26" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="800" fill="#273641">4</text>
+    <circle cx="56" cy="72" r="24" fill="#263541"/>
+    <ellipse cx="56" cy="72" rx="16" ry="7" fill="none" stroke="#c6d6cc" stroke-width="2.5" transform="rotate(-35 56 72)"/>
+    <ellipse cx="56" cy="72" rx="16" ry="7" fill="none" stroke="#c6d6cc" stroke-width="2.5" transform="rotate(35 56 72)"/>
+    <circle cx="56" cy="72" r="3.5" fill="#8eb58c"/>
+  </g>
+</svg>

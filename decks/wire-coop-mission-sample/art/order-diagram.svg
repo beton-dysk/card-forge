@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 200" role="img" aria-labelledby="title desc">
+  <title id="title">Numbered card order diagram</title>
+   <desc id="desc">Five slate-blue cable cards in increasing order, with green indicator cards and arrows at either end.</desc>
+  <defs>
+    <linearGradient id="card" x2="0" y2="1">
+      <stop stop-color="#8196aa"/>
+      <stop offset="1" stop-color="#687f95"/>
+    </linearGradient>
+    <linearGradient id="green" x2="0" y2="1">
+      <stop stop-color="#8eb58c"/>
+      <stop offset="1" stop-color="#6f9975"/>
+    </linearGradient>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#536b80"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#78967b"/>
+    </marker>
+    <g id="socket">
+      <circle r="8.5" fill="#263541"/>
+      <circle r="5.1" fill="#111b23"/>
+      <circle r="2.1" fill="#718493"/>
+    </g>
+  </defs>
+
+  <!-- Two light, opposing sweeps bracket the ordered row. -->
+  <path d="M132 53 C330 8 668 8 866 53" fill="none" stroke="#536b80" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow-blue)"/>
+  <path d="M868 150 C670 194 330 194 132 150" fill="none" stroke="#78967b" stroke-width="3" stroke-linecap="round" marker-end="url(#arrow-green)"/>
+
+  <!-- Green end indicators. -->
+  <g transform="translate(56 67)">
+    <rect width="62" height="68" rx="14" fill="url(#green)" stroke="#4e7058" stroke-width="2"/>
+    <circle cx="31" cy="34" r="15" fill="#243b32"/>
+    <circle cx="31" cy="34" r="9" fill="#a7d09b"/>
+    <circle cx="31" cy="34" r="4" fill="#e1efbd"/>
+    <path d="M13 12h8M41 56h8" stroke="#d8e6c9" stroke-width="2" stroke-linecap="round" opacity=".8"/>
+  </g>
+  <g transform="translate(882 67)">
+    <rect width="62" height="68" rx="14" fill="url(#green)" stroke="#4e7058" stroke-width="2"/>
+    <circle cx="31" cy="34" r="15" fill="#243b32"/>
+    <path d="m23 34 5.2 5.2L39 27.5" fill="none" stroke="#c4e2ad" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M13 12h8M41 56h8" stroke="#d8e6c9" stroke-width="2" stroke-linecap="round" opacity=".8"/>
+  </g>
+
+  <!-- Original numbered cable cards, with recessed contacts at opposite corners. -->
+  <g font-family="system-ui, sans-serif" font-size="34" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="#f2f0e8">
+    <g transform="translate(144 62)">
+      <rect width="124" height="78" rx="13" fill="url(#card)" stroke="#485e72" stroke-width="2"/>
+      <path d="M8 8 24 8 8 24Z" fill="#52697d" opacity=".75"/>
+      <path d="M100 70 116 54 116 70Z" fill="#52697d" opacity=".75"/>
+      <path d="M8 8 17 17" stroke="#263541" stroke-width="4" stroke-linecap="round"/>
+      <path d="M107 61 116 70" stroke="#263541" stroke-width="4" stroke-linecap="round"/>
+      <use href="#socket" x="20" y="20"/>
+      <use href="#socket" x="104" y="58"/>
+      <text x="62" y="40">1</text>
+    </g>
+    <g transform="translate(284 62)">
+      <rect width="124" height="78" rx="13" fill="url(#card)" stroke="#485e72" stroke-width="2"/>
+      <path d="M8 8 24 8 8 24Z" fill="#52697d" opacity=".75"/>
+      <path d="M100 70 116 54 116 70Z" fill="#52697d" opacity=".75"/>
+      <path d="M8 8 17 17" stroke="#263541" stroke-width="4" stroke-linecap="round"/>
+      <path d="M107 61 116 70" stroke="#263541" stroke-width="4" stroke-linecap="round"/>
+      <use href="#socket" x="20" y="20"/>
+      <use href="#socket" x="104" y="58"/>
+      <text x="62" y="40">2</text>
+    </g>
+    <g transform="translate(424 62)">
+      <rect width="124" height="78" rx="13" fill="url(#card)" stroke="#485e72" stroke-width="2"/>
+      <path d="M8 8 24 8 8 24Z" fill="#52697d" opacity=".75"/>
+      <path d="M100 70 116 54 116 70Z" fill="#52697d" opacity=".75"/>
+      <path d="M8 8 17 17" stroke="#263541" stroke-width="4" stroke-linecap="round"/>
+      <path d="M107 61 116 70" stroke="#263541" stroke-width="4" stroke-linecap="round"/>
+      <use href="#socket" x="20" y="20"/>
+      <use href="#socket" x="104" y="58"/>
+      <text x="62" y="40">5</text>
+    </g>
+    <g transform="translate(564 62)">
+      <rect width="124" height="78" rx="13" fill="url(#card)" stroke="#485e72" stroke-width="2"/>
+      <path d="M8 8 24 8 8 24Z" fill="#52697d" opacity=".75"/>
+      <path d="M100 70 116 54 116 70Z" fill="#52697d" opacity=".75"/>
+      <path d="M8 8 17 17" stroke="#263541" stroke-width="4" stroke-linecap="round"/>
+      <path d="M107 61 116 70" stroke="#263541" stroke-width="4" stroke-linecap="round"/>
+      <use href="#socket" x="20" y="20"/>
+      <use href="#socket" x="104" y="58"/>
+      <text x="62" y="40">8</text>
+    </g>
+    <g transform="translate(704 62)">
+      <rect width="124" height="78" rx="13" fill="url(#card)" stroke="#485e72" stroke-width="2"/>
+      <path d="M8 8 24 8 8 24Z" fill="#52697d" opacity=".75"/>
+      <path d="M100 70 116 54 116 70Z" fill="#52697d" opacity=".75"/>
+      <path d="M8 8 17 17" stroke="#263541" stroke-width="4" stroke-linecap="round"/>
+      <path d="M107 61 116 70" stroke="#263541" stroke-width="4" stroke-linecap="round"/>
+      <use href="#socket" x="20" y="20"/>
+      <use href="#socket" x="104" y="58"/>
+      <text x="62" y="40">10</text>
+    </g>
+  </g>
+</svg>

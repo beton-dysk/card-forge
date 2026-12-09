@@ -1,81 +1,76 @@
-# Original compact mission card front for Wire Co-op.
+# Mission briefing: angled headline, illustrated supply strip, setup and two-player footer.
 name: Wire Co-op mission front
-description: "A compact mission brief with its number, story, components and setup."
-
 size: { width: 65, height: 100 }
 bleed: 3
 safe: 3
 radius: 3
-
 fonts:
-  - { family: Oswald, weight: 400 }
   - { family: Oswald, weight: 600 }
   - { family: Oswald, weight: 700 }
   - { family: Source Sans 3, weight: 400 }
+  - { family: Source Sans 3, weight: 600, style: italic }
   - { family: Source Sans 3, weight: 700 }
-
 vars:
-  accent: "#e65c3d"
-  paper: "#f3eddf"
-  ink: "#202b35"
-
+  ink: "#252c2e"
+  badge-text: "#fffdf2"
 styles:
-  number: { font: Oswald, weight: 700, size: 20, color: "#fff9ec", align: center }
-  title: { font: Oswald, weight: 600, size: 8.5, color: "#fff9ec", transform: uppercase, letterSpacing: 0.02 }
-  story: { font: Source Sans 3, weight: 400, size: 8, lineHeight: 1.18, color: "var(--ink)", italic: true }
-  body: { font: Source Sans 3, weight: 400, size: 7.5, lineHeight: 1.2, color: "var(--ink)", paragraphSpacing: 0.25 }
-  keyword: { font: Source Sans 3, weight: 700, color: "var(--accent)", transform: uppercase }
-
-# Back-only rules and mechanics carried to the game engine are deliberately data-only here.
+  title: { font: Oswald, weight: 600, size: 11, lineHeight: 1.05, color: "#fffbef", transform: uppercase, letterSpacing: 0.045 }
+  number: { font: Oswald, weight: 700, size: 24, color: "var(--ink)", align: center }
+  story: { font: Source Sans 3, weight: 600, italic: true, size: 9, lineHeight: 1.12, color: "var(--ink)" }
+  supplies: { font: Source Sans 3, weight: 700, size: 13, lineHeight: 1.08, color: "#345768", align: center }
+  body: { font: Source Sans 3, weight: 400, size: 8.8, lineHeight: 1.14, color: "var(--ink)", paragraphSpacing: 0.28 }
+  footer: { font: Source Sans 3, weight: 700, size: 8.3, lineHeight: 1.1, color: "#222c32" }
+  keyword: { font: Source Sans 3, weight: 700, color: "#365b6b" }
 structured:
   rules: { kind: data }
   min_players: { kind: data }
   max_players: { kind: data }
   wire_copies: { kind: data }
   failure_limit: { kind: data }
-
 layers:
   - { id: frame, type: image, src: frame.svg, box: [-3, -3, 71, 106], fit: fill }
-  - id: number
-    type: text
-    field: number
-    style: number
-    box: [3, 7.1, 12, 9.2]
-    align: center
-    valign: middle
-    fit: { mode: shrink, min: 15 }
-    maxLines: 1
   - id: title
     type: text
     field: title
     style: title
-    box: [20, 10.8, 40, 5.2]
+    box: [4, 1, 38, 9]
     valign: middle
-    fit: { mode: shrink, min: 6 }
+    maxLines: 2
+    fit: { mode: shrink, min: 8 }
+  - id: number
+    type: text
+    field: number
+    style: number
+    box: [50, 5.2, 13.5, 10.4]
+    valign: middle
     maxLines: 1
-    optional: true
+    fit: { mode: shrink, min: 17 }
   - id: story
     type: text
     field: story
     style: story
-    box: [7, 27.6, 51, 10]
-    fit: { mode: shrink, min: 6.5 }
+    box: [4, 15.2, 57, 12]
+    valign: middle
+    fit: { mode: shrink, min: 7 }
   - id: components
     type: richtext
     field: components
-    style: body
-    box: [7, 45, 51, 12]
-    fit: { mode: shrink, min: 6 }
+    style: supplies
+    box: [4, 36.3, 57, 10.8]
+    valign: middle
+    fit: { mode: shrink, min: 7 }
   - id: setup
     type: richtext
     field: setup
     style: body
-    box: [7, 62, 51, 15.5]
-    fit: { mode: shrink, min: 6 }
+    box: [4, 50.1, 57, 21]
+    fit: { mode: shrink, min: 7 }
+  - { id: diagram, type: art, field: diagram, box: [4, 72, 57, 15.5], fit: contain, optional: true }
   - id: two-players
     type: richtext
     field: two_players
-    style: body
-    box: [8, 84, 49, 11]
-    fit: { mode: shrink, min: 6 }
+    style: footer
+    box: [5, 91.1, 55, 8.2]
+    valign: middle
+    fit: { mode: shrink, min: 7 }
     when: two_players

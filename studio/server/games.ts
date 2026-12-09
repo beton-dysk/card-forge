@@ -528,22 +528,23 @@ export class Games {
     return this.lock(() => this.view(id, true));
   }
 
-  /** Adds the Bomba sample as an editable base element without touching existing types or cards. */
+  /** Installs the editable Bomba starter set, keeping any existing types and card data. */
   installSampleMission(): Promise<GameView> {
     const id = 'bomba';
     const typeId = 'missions';
     return this.lock(() => this.workspace.group(async () => {
       const { game, raw, text } = await this.readValid(id);
-      if (game.types.some((type) => type.id === typeId)) return this.view(id, true);
       const { lib } = await this.library();
       const sample = await loadDeck(lib, 'wire-coop-mission-sample');
       const defaultStyle = Object.keys(game.styles)[0]!;
+      const diagramField = { id: 'diagram', label: 'Diagram przygotowania', kind: 'art' };
       const fields = [
         { id: 'number', label: 'Numer misji', kind: 'number', required: true, range: [1, 999] },
         { id: 'title', label: 'Tytuł', kind: 'text' },
         { id: 'story', label: 'Wprowadzenie fabularne', kind: 'text', required: true },
         { id: 'components', label: 'Potrzebne elementy', kind: 'richtext', required: true },
         { id: 'setup', label: 'Przygotowanie', kind: 'richtext', required: true },
+        diagramField,
         { id: 'two_players', label: 'Zmiany dla dwóch osób', kind: 'richtext' },
         { id: 'rules', label: 'Zasady (rewers)', kind: 'richtext', required: true },
         { id: 'min_players', label: 'Silnik: minimum graczy', kind: 'number', required: true, range: [2, 5] },
@@ -551,27 +552,71 @@ export class Games {
         { id: 'wire_copies', label: 'Silnik: liczba kabli na wartość', kind: 'number', required: true, range: [1, 4] },
         { id: 'failure_limit', label: 'Silnik: limit błędów', kind: 'number', required: true, range: [1, 999] },
       ];
-      const next = {
-        ...(isPlain(raw) ? raw : {}),
-        types: [...(isPlain(raw) && Array.isArray(raw.types) ? raw.types : []), {
+      const migrated = migrateGameRaw(raw).raw;
+      const base = isPlain(migrated) ? migrated : {};
+      const types = Array.isArray(base.types) ? [...base.types] : [];
+      const existing = types.find((type) => isPlain(type) && type.id === typeId);
+      if (!existing) {
+        types.push({
           id: typeId, name: 'Karty misji', back: 'wire-coop-mission-back', fields,
           designs: { [defaultStyle]: { design: 'wire-coop-mission-front', bind: {
-            number: 'number', title: 'title', story: 'story', components: 'components', setup: 'setup', 'two-players': 'two_players',
+            number: 'number', title: 'title', story: 'story', components: 'components', setup: 'setup', diagram: 'diagram', 'two-players': 'two_players',
           } } },
-        }],
-      };
+        });
+      } else if (isPlain(existing) && Array.isArray(existing.fields) && isPlain(existing.designs)) {
+        const bound = Object.entries(existing.designs).filter(([, value]) => designRef(value).design === 'wire-coop-mission-front');
+        if (bound.length && !existing.fields.some((field) => isPlain(field) && field.id === diagramField.id)) {
+          existing.fields.push(diagramField);
+          for (const [style, value] of bound) {
+            const design = designRef(value);
+            existing.designs[style] = { design: design.design, bind: { ...design.bind, diagram: 'diagram' } };
+          }
+        }
+      }
+      if (!game.types.some((type) => type.id === 'wires')) types.push({
+        id: 'wires', name: 'Kable numerowane',
+        fields: [{ id: 'number', label: 'Numer kabla', kind: 'number', required: true, range: [1, 12] }],
+        designs: { [defaultStyle]: { design: 'wire-coop-numbered-wire', bind: { number: 'number' } } },
+      });
+      const next = { ...base, types };
       const parsed = parseGame(next);
       if (!parsed.ok) throw new StudioError(422, 'Nie da się dodać przykładowej misji.', parsed.problems);
       const problems = await this.checkDesigns(lib, parsed.game);
       if (problems.length) throw new StudioError(422, 'Przykładowa misja nie pasuje do wyglądu.', problems);
       const type = this.typeOf(parsed.game, id, typeId);
       const file = typeDeckFile(id, typeId);
-      const seed = typeDeckYaml(id, parsed.game, type, sample.cards.map((card) => Object.fromEntries([
-        ['id', card.id],
-        ...fields.map(({ id: field }) => [field, card[field]]).filter(([, value]) => value !== undefined),
-      ])));
-      if (!(await this.workspace.has(file))) await this.workspace.write(file, seed);
-      else if (await this.workspace.readText(file) !== seed) throw new StudioError(409, 'Istnieją już dane kart misji. Zachowano je bez zmian.');
+      const saved = await this.deckDoc(id, type);
+      const compatible = fields.filter((field) => 'required' in field && field.required)
+        .every((field) => type.fields.some((own) => own.id === field.id && own.kind === field.kind));
+      if (compatible && typeStyles(parsed.game, type).length) {
+        const rows = sample.cards.map((card) => Object.fromEntries([
+          ['id', card.id],
+          ...type.fields.map(({ id: field }) => [field, card[field]]).filter(([, value]) => value !== undefined),
+        ]));
+        const doc = saved ?? parseDeck(typeDeckYaml(id, parsed.game, type, []));
+        for (const row of rows) {
+          const index = cardIds(doc).indexOf(String(row.id));
+          if (index >= 0) {
+            if (row.diagram && !cardRaw(doc, index).diagram) setCardValue(doc, index, 'diagram', row.diagram);
+            continue;
+          }
+          if (!cardIds(doc).some((_, i) => Number(cardRaw(doc, i).number) === row.number)) appendCard(doc, row);
+        }
+        for (const row of rows) {
+          if (typeof row.diagram !== 'string') continue;
+          const dest = `decks/${typeAssetId(id, typeId)}/${row.diagram}`;
+          if (!(await this.workspace.has(dest))) await this.workspace.write(dest, await this.fileBytes(lib, `${sample.dir}/${row.diagram}`));
+        }
+        const deck = doc.toString();
+        if (!saved || deck !== await this.workspace.readText(file)) await this.workspace.write(file, deck);
+      }
+      const wires = this.typeOf(parsed.game, id, 'wires');
+      const wireFile = typeDeckFile(id, wires.id);
+      const wireDesign = Object.values(wires.designs).includes('wire-coop-numbered-wire');
+      if (wireDesign && !(await this.workspace.has(wireFile))) {
+        const cards = Array.from({ length: 12 }, (_, i) => ({ id: `wire-${i + 1}`, number: i + 1, count: 4 }));
+        await this.workspace.write(wireFile, typeDeckYaml(id, parsed.game, wires, cards));
+      }
       await this.workspace.write(gameFile(id), gameYaml(next, text));
       return this.view(id, true);
     }));

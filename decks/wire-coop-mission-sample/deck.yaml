@@ -14,12 +14,12 @@ cards:
     failure_limit: 3
     story: "W ciemnej rozdzielni słychać tylko trzask przekaźników. Zespół musi zaufać sobie nawzajem."
     components: |
-      **Kable:** od :cable|1: do :cable|12:, po 4 sztuki każdej wartości.
-      **Na stole:** 4 stojaki (5 przy 5 graczach), po 2 żetony każdej wartości i po 1 karcie pomocnika na gracza.
+      :cable|1: – :cable|12: ×4   :mission-stand|4:   :mission-mark|2:   :mission-helper|1:
     setup: |
       Rozdajcie kable zakryte na 4 stojaki (5 przy 5 graczach), po kolei od kapitana. Każdy układa swoje rosnąco i widzi tylko własne. Każdy bierze kartę pomocnika i oznacza żetonem jeden swój kabel.
     two_players: |
-      Przy 2 graczach każdy prowadzi 2 stojaki: kapitan 1 i 3, drugi gracz 2 i 4.
+      :mission-helper|2: **2 graczy:** kapitan ma stojaki 1 i 3, drugi gracz 2 i 4.
+    diagram: art/setup-diagram.svg
     rules: |
       **CEL**
       Wspólnie przetnijcie wszystkie kable, zanim popełnicie trzeci błąd.
@@ -36,3 +36,30 @@ cards:
 
       **KONIEC GRY**
       Wygrywacie po przecięciu wszystkich kabli. Przegrywacie po trzecim błędzie albo gdy nikt nie może wykonać akcji.
+  - id: tight-margin
+    number: 2
+    title: Zapas na jeden błąd
+    min_players: 2
+    max_players: 4
+    wire_copies: 4
+    failure_limit: 2
+    story: Zapasowy układ zasilania trzyma się na słowo honoru. Możecie sobie pozwolić na jeden fałszywy ruch; potem zgaśnie cała rozdzielnia.
+    components: ":cable|1: – :cable|12: ×4   :mission-stand|4:   :mission-mark|2:   :mission-helper|1:"
+    setup: |
+      • Rozdajcie 48 kabli na cztery stojaki i posortujcie je rosnąco.
+
+      • Przy trzech graczach kapitan bierze stojaki 1 i 4. Każdy oznacza swój kabel i dostaje pomocnika.
+    diagram: art/order-diagram.svg
+    two_players: ":mission-helper|2: **2 graczy:** kapitan ma stojaki 1 i 3, drugi gracz 2 i 4."
+    rules: |
+      **CEL**
+
+      Przetnijcie wszystkie kable. Drugi błąd kończy misję porażką.
+
+      **TURA**
+
+      Wybierz strzał, cięcie solo albo jednorazową akcję pomocnika. Przy pudle dolicz błąd, ujawnij własny wskazany kabel i oznacz cel, jeśli został żeton jego wartości.
+
+      **PRZYKŁAD**
+
+      Jeśli znasz pozycję cudzego kabla :cable|5: i masz własny :cable|5:, wskaż je razem, żeby przeciąć parę.
