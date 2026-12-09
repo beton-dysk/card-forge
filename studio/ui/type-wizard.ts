@@ -98,6 +98,7 @@ function wizard(
   const variables: Record<string, RawVariable> = (raw.variables ?? {}) as Record<string, RawVariable>;
   /** The style whose design the wizard picks (the style switcher's). */
   const style = shownStyle(gameId, game.styles);
+  const defaultStyle = Object.keys(game.styles)[0]!;
   const t: RawType = existing
     ? structuredClone(existing)
     : { id: '', name: '', kind: 'cards', set: DRAFT_SET, fields: [], ...(preset && designs.some((d) => d.id === preset) ? { designs: { [style.id]: preset } } : {}) };
@@ -138,7 +139,8 @@ function wizard(
    * The design whose slots the fields map to: the shown style's; on the tab Pola, when the
    * shown style has none yet, the first style's that has one (slots are shared by every style).
    */
-  const layoutDesign = () => designOf() ?? (part === 'fields' ? designIdOf(t.designs?.[slotStyle]) : undefined);
+  const inheritedDesign = () => style.id !== defaultStyle ? designIdOf(t.designs?.[defaultStyle]) : undefined;
+  const layoutDesign = () => designOf() ?? inheritedDesign() ?? (part === 'fields' ? designIdOf(t.designs?.[slotStyle]) : undefined);
   const info = () => designs.find((d) => d.id === layoutDesign());
   let selectedSlot: string | null = null;
   let sample: Record<string, unknown> = {};
@@ -729,7 +731,11 @@ function wizard(
     ? h('p', { class: 'muted small' }, `Karty (wspólne dla stylów): decks/${typeAssetId(gameId, existing.id)}/deck.yaml · zbudowany szablon stylu „${style.label}”: templates/${typeStyleAssetId(gameId, existing.id, style.id)}/`)
     : null;
   // On the tab Wygląd: the element has no design in the shown style yet (pick one below, or make one).
-  const missingBox = h('div', {}, existing && !designOf() ? missingDesign(gameId, existing.id, style, { pick: false }) : null);
+  const missingBox = h('div', {}, existing && !designOf()
+    ? inheritedDesign()
+      ? h('p', { class: 'muted' }, 'Ten element dziedziczy wygląd domyślny. Wybierz inny wygląd poniżej, żeby zmienić go tylko w tym stylu.')
+      : missingDesign(gameId, existing.id, style, { pick: false })
+    : null);
   const nameRow = h('div', { class: 'row' }, h('label', {}, 'Nazwa elementu ', nameInput), h('label', {}, 'Id ', idInput));
   const kindRow = h('div', { class: 'field-row' }, h('span', { class: 'label' }, 'Rodzaj: '), kindGroup);
   // The design generator: the assistant on „Wygląd kart”, preset for a photo or a description.

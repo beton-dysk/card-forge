@@ -94,6 +94,7 @@ export interface SheetPageOptions {
   lang: string;
   /** Template and art of the preview; template null: `missing` is shown instead. */
   look: () => { template: LoadedTemplate | null; resolveAsset: (path: string) => string };
+  backLook?: (i: number) => LoadedTemplate | null;
   missing?: () => HTMLElement;
   addLabel: string;
   index?: number;
@@ -132,16 +133,26 @@ export function sheetPage(opts: SheetPageOptions): SheetPage {
   const previewTitle = h('h2', {});
   const previewBox = h('div', { class: 'preview' });
   const reportBox = h('div', { class: 'report' });
+  let showBack = false;
+  const flip = button('Pokaż rewers', () => {
+    showBack = !showBack;
+    updatePreview();
+  }, { class: 'small' });
+  flip.hidden = true;
 
   const updatePreview = () => {
     const { template, resolveAsset } = opts.look();
+    const back = model.count() ? opts.backLook?.(index) : null;
+    flip.hidden = !back;
+    flip.textContent = showBack && back ? 'Pokaż awers' : 'Pokaż rewers';
     if (!template || !model.count()) {
       previewTitle.textContent = 'Podgląd';
       previewBox.replaceChildren(...(!template && opts.missing ? [opts.missing()] : []));
       reportBox.replaceChildren();
       return;
     }
-    if (card.template !== template) card.template = template;
+    card.template = showBack && back ? back : template;
+    card.back = showBack && !!back;
     if (card.resolveAsset !== resolveAsset) card.resolveAsset = resolveAsset;
     const shown = model.card(index);
     card.card = shown;
@@ -284,7 +295,7 @@ export function sheetPage(opts: SheetPageOptions): SheetPage {
     add,
     count,
     table: h('div', { class: 'sheet-scroll' }, h('table', { class: 'sheet' }, h('thead', {}, h('tr', {}, ...head, h('th', {}, ''))), body)),
-    preview: h('section', { class: 'preview-pane' }, previewTitle, previewBox, reportBox),
+    preview: h('section', { class: 'preview-pane' }, previewTitle, flip, previewBox, reportBox),
     save,
     selected: () => index,
     reload,

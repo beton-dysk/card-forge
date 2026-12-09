@@ -7,7 +7,7 @@
  * element's tab Dane.
  */
 import type { LoadedDeck, LoadedTemplate } from '../../src/loader.ts';
-import { cardSet, type CardData } from '../../src/schema.ts';
+import { selectedCards, type CardData } from '../../src/schema.ts';
 import { api, type TypeStatus } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { button, cardsLabel, h } from './dom.ts';
@@ -28,7 +28,8 @@ interface Shown {
 }
 
 export async function gameGalleryView(gameId: string, ctx: ViewContext): Promise<HTMLElement> {
-  const [view, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
+  const view = await api.game(gameId);
+  const lib = await loadStudioLibrary();
   const head = gameHead({ id: gameId, name: view.game?.name ?? gameId, private: view.game?.private }, 'gallery', styleSwitcher(gameId, view, ctx));
   const style = shownStyle(gameId, view.game?.styles ?? {});
   const all: Shown[] = [];
@@ -80,7 +81,7 @@ export async function gameGalleryView(gameId: string, ctx: ViewContext): Promise
     all.length = 0;
     const sections: HTMLElement[] = [];
     for (const { t, template, deck } of loaded) {
-      const cards = (deck?.cards ?? []).filter((c) => picked.has(cardSet(t, c)));
+      const cards = view.game ? selectedCards(view.game, t, deck?.cards ?? [], picked) : [];
       // An element with nothing in the ticked sets is left out (it may have cards elsewhere).
       if (!picked.has(t.set) && !cards.length) continue;
       const title = h('h2', {}, h('a', { href: elementHash(gameId, t.id) }, t.name), h('span', { class: 'badge kind' }, elementKindLabel(t.kind)));

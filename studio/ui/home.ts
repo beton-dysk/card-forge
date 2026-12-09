@@ -1,14 +1,10 @@
 /**
- * Studio home (`#/`): „Gry” (each game with a preview card and its elements and cards, plus
- * „Nowa gra” and „Importuj grę”, a game bundle), then „Talie” (each opens as a sheet), „Wygląd kart”
- * (design thumbnails; „Nowy wygląd ze zdjęcia / z opisu” opens the assistant ready for that request, the design generator) and
- * „Zaawansowane” (the raw deck and template views). `#/designs` shows „Wygląd kart” alone.
+ * Studio home lists games. Standalone deck and design tools remain available off the main path.
  */
 import { api, ApiError, type DesignInfo, type GameSummary } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { presetAssistant } from './assistant-panel.ts';
 import { button, cardsLabel, errorText, h, plural } from './dom.ts';
-import { loadDeck } from '../../src/loader.ts';
 import { cardPlaceholder, designCard, loadDesign, typePreview } from './game-render.ts';
 import { importGameSection } from './game-import.ts';
 import { currentStyle } from './game-style.ts';
@@ -28,7 +24,7 @@ type Lib = Awaited<ReturnType<typeof loadStudioLibrary>>;
 
 /** `design`: a design chosen for a game („Użyj w grze” after the assistant made it). */
 export async function homeView(ctx: ViewContext, design?: string): Promise<HTMLElement> {
-  const [games, designs, lib] = await Promise.all([api.games(), api.designs().catch((): DesignInfo[] => []), loadStudioLibrary()]);
+  const [games, lib] = await Promise.all([api.games(), loadStudioLibrary()]);
 
   /* ------------------------------------------------------------ games */
 
@@ -82,13 +78,15 @@ export async function homeView(ctx: ViewContext, design?: string): Promise<HTMLE
         h('form', { class: 'new-item', onsubmit: (e: Event) => e.preventDefault() }, h('h2', {}, 'Nowa gra'), h('label', {}, 'Nazwa ', name), h('label', { class: 'check' }, priv, ' Cudza gra (prywatna)'), create, message),
         importGameSection(),
       ),
-      await decksSection(lib),
-      designsSection(designs, lib, 'h2'),
       h(
-        'section',
+        'details',
         { class: 'home-section advanced' },
-        h('h2', {}, 'Zaawansowane'),
-        h('ul', { class: 'links' }, h('li', {}, h('a', { href: '#/templates' }, 'Szablony'), h('span', { class: 'muted' }, ' – edytor template.yaml'))),
+        h('summary', {}, 'Narzędzia zaawansowane'),
+        h('ul', { class: 'links' },
+          h('li', {}, h('a', { href: '#/decks' }, 'Samodzielne talie')),
+          h('li', {}, h('a', { href: '#/designs' }, 'Biblioteka wyglądów')),
+          h('li', {}, h('a', { href: '#/templates' }, 'Edytor szablonów')),
+        ),
       ),
     ),
     assistantPanel({ view: 'home', refresh: ctx.rerender }),
@@ -104,31 +102,11 @@ export async function designsView(ctx: ViewContext, generate?: Generate, style?:
   // After the view is on the page: the assistant panel must exist to take the request.
   const photo = style ? `${PHOTO_PROMPT} Styl: „${style}”.` : PHOTO_PROMPT;
   if (generate) setTimeout(() => (generate === 'photo' ? presetAssistant(photo, { attach: true }) : presetAssistant(descriptionPrompt(style))), 0);
-  return h('main', { class: 'page with-assistant home' }, h('div', {}, designsSection(designs, lib, 'h1')), assistantPanel({ view: 'home', refresh: ctx.rerender }));
-}
-
-/** The studio decks, each opening as a sheet. */
-async function decksSection(lib: Lib): Promise<HTMLElement> {
-  const ids = lib.library.deckIds().filter((d) => lib.sourceOf('decks', d) === 'studio');
-  const items = await Promise.all(
-    ids.map(async (id) => {
-      const deck = await loadDeck(lib.library, id).catch(() => null);
-      const meta = deck ? cardsLabel(deck.cards.length) : 'błąd w pliku talii';
-      return h('li', {}, h('a', { href: `#/deck/${enc(id)}` }, h('span', { class: 'deck-name' }, deck?.def.name ?? id), h('span', { class: 'deck-meta' }, `${id} · ${meta}`)));
-    }),
-  );
-  return h(
-    'section',
-    { class: 'home-section home-decks' },
-    h('h2', {}, 'Talie'),
-    h('p', { class: 'muted' }, 'Talia otwiera się jako arkusz: wiersz to karta, kolumna to pole.'),
-    items.length ? h('ul', { class: 'decks' }, ...items) : h('p', { class: 'muted' }, 'Brak talii.'),
-    h('p', {}, h('a', { href: '#/decks' }, 'Nowa talia z szablonu')),
-  );
+  return h('main', { class: 'page with-assistant home' }, h('div', {}, designsSection(designs, lib)), assistantPanel({ view: 'home', refresh: ctx.rerender }));
 }
 
 /** Design thumbnails with the generator buttons. */
-function designsSection(designs: DesignInfo[], lib: Lib, heading: 'h1' | 'h2'): HTMLElement {
+function designsSection(designs: DesignInfo[], lib: Lib): HTMLElement {
   const designList = h('ul', { class: 'design-list' });
   for (const d of designs) {
     const holder = h('div', { class: 'thumb-card' }, cardPlaceholder('…'));
@@ -147,7 +125,7 @@ function designsSection(designs: DesignInfo[], lib: Lib, heading: 'h1' | 'h2'): 
   return h(
     'section',
     { class: 'home-section' },
-    h(heading, {}, 'Wygląd kart'),
+    h('h1', {}, 'Biblioteka wyglądów'),
     h('p', { class: 'muted' }, 'Sam wygląd: ramka, miejsca na tekst, strefy koloru. Element gry przypisuje do nich pola.'),
     h(
       'div',

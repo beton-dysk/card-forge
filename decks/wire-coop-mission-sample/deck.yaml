@@ -1,0 +1,34 @@
+# Original demo mission demonstrating front fields, a cable badge and a template back.
+name: Wire Co-op — misje
+template: wire-coop-mission-front
+back: wire-coop-mission-back
+lang: pl
+
+cards:
+  - id: first-cut
+    number: 1
+    title: Pierwsze cięcie
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    failure_limit: 3
+    story: "W ciemnej rozdzielni słychać tylko trzask przekaźników. Zespół musi zaufać sobie nawzajem."
+    components: |
+      **Kable:** wartości 1–12, po :cable|4: każdego numeru (:cable|48:).
+      **Na stole:** 4 stojaki (5 przy 5 graczach), po 2 żetony każdej wartości i po 1 karcie pomocnika na gracza.
+    setup: |
+      Rozdajcie kable zakryte na 4 stojaki (5 przy 5 graczach), po kolei od kapitana. Każdy układa swoje rosnąco i widzi tylko własne. Każdy bierze kartę pomocnika i oznacza żetonem jeden swój kabel.
+    two_players: |
+      Przy 2 graczach każdy prowadzi 2 stojaki: kapitan 1 i 3, drugi gracz 2 i 4.
+    rules: |
+      **CEL**
+      Wspólnie przetnijcie wszystkie kable, zanim popełnicie trzeci błąd.
+
+      **PRZYGOTOWANIE**
+      Weźcie :cable|48: kabli (po 4 o wartościach 1–12), 24 żetony wartości (po 2 na wartość) i karty pomocników. Rozdajcie kable zakryte na 4 stojaki (5 przy 5 graczach), po kolei od kapitana. Każdy układa swoje rosnąco i widzi tylko własne. Przy 3 graczach kapitan ma stojaki 1 i 4; pozostali po jednym. Przy 4–5 graczach każdy ma po jednym stojaku. Przy 2 graczach użyjcie układu z przodu karty. Przed pierwszą turą każdy oznacza żetonem jeden swój zakryty kabel.
+
+      **TURA**
+      Wykonaj jedną akcję. **Strzał:** wskaż zakryty kabel na cudzym stojaku i jeden swój nieprzecięty. Jeśli wartości są równe, przetnij oba; w przeciwnym razie dodaj błąd, ujawnij swój kabel i oznacz cel żetonem jego wartości, o ile taki żeton został. **Cięcie solo:** jeśli masz wszystkie pozostałe kable jednej wartości, przetnij je wszystkie. **Pomocnik (raz w grze):** wskaż dwa kable na jednym cudzym stojaku i jeden swój. Przetnij pasującą parę; gdy pasują oba, wybierz ten bliżej początku stojaka. Gdy żaden nie pasuje, dodaj błąd, ujawnij swój kabel i oznacz pierwszy cel, jeśli został żeton jego wartości.
+
+      **KONIEC GRY**
+      Wygrywacie po przecięciu wszystkich kabli. Przegrywacie po trzecim błędzie albo gdy nikt nie może wykonać akcji.

@@ -370,9 +370,11 @@ details.more summary, details.sample summary, details.paste summary { cursor: po
 @media print {
   .top, .status, aside.assistant, .export-page > :not(.print-section), .print-section > :not(.print-area) { display: none !important; }
   :root, body { background: #fff; }
-  .page { padding: 0; max-width: none; }
+  .page.export-page { padding: 0; max-width: none; }
+  .export-page .print-section { margin: 0; }
   .print-area { zoom: 1; margin: 0; }
-  .print-page { margin: 0; box-shadow: none; break-after: page; }
+  .print-page { margin: 0; box-shadow: none; break-inside: avoid; break-after: page; print-color-adjust: exact; }
+  .print-page:last-child { break-after: auto; }
   @page { margin: 0; }
 }
 

@@ -1,0 +1,53 @@
+# Original compact mission card back for Wire Co-op.
+name: Wire Co-op mission rules
+description: "The shared rules side of a mission card, numbered to match its front."
+
+size: { width: 65, height: 100 }
+bleed: 3
+safe: 3
+radius: 3
+
+fonts:
+  - { family: Oswald, weight: 400 }
+  - { family: Oswald, weight: 600 }
+  - { family: Oswald, weight: 700 }
+  - { family: Source Sans 3, weight: 400 }
+  - { family: Source Sans 3, weight: 700 }
+
+vars:
+  accent: "#e65c3d"
+  paper: "#f3eddf"
+  ink: "#202b35"
+
+styles:
+  number: { font: Oswald, weight: 700, size: 16, color: "#fff9ec", align: center }
+  title: { font: Oswald, weight: 600, size: 8.5, color: "#fff9ec", transform: uppercase, letterSpacing: 0.02 }
+  body: { font: Source Sans 3, weight: 400, size: 7.2, lineHeight: 1.16, color: "var(--ink)", paragraphSpacing: 0.2 }
+  keyword: { font: Source Sans 3, weight: 700, color: "var(--accent)", transform: uppercase }
+
+layers:
+  - { id: frame, type: image, src: frame.svg, box: [-3, -3, 71, 106], fit: fill }
+  - id: number
+    type: text
+    field: number
+    style: number
+    box: [5.5, 7.4, 13, 8]
+    align: center
+    valign: middle
+    fit: { mode: shrink, min: 12 }
+    maxLines: 1
+  - id: title
+    type: text
+    field: title
+    style: title
+    box: [23, 13.2, 37, 5.2]
+    valign: middle
+    fit: { mode: shrink, min: 6 }
+    maxLines: 1
+    optional: true
+  - id: rules
+    type: richtext
+    field: rules
+    style: body
+    box: [7, 26.5, 51, 69.5]
+    fit: { mode: shrink, min: 5.8 }

@@ -859,7 +859,36 @@ export function cardSet(type: { set?: GameSet }, card: object): GameSet {
 /** An expansion of a game (its label is shown as „Dodatek: <label>”). */
 export const GameExpansionSchema = z.strictObject({
   label: gameLabel.optional(),
+  variants: z.array(z.strictObject({ element: GameIdSchema, base: z.string().min(1), card: z.string().min(1) })).optional(),
 });
+
+/** Selected cards with valid, selected expansion variants replacing base rows of this element. */
+export function selectedCards<T extends { id: string; set?: unknown }>(
+  game: Pick<GameDef, 'expansions'>,
+  element: { id: string; set?: GameSet },
+  rows: readonly T[],
+  sets: ReadonlySet<string>,
+): T[] {
+  const selected = rows.filter((row) => sets.has(cardSet(element, row)));
+  const byId = new Map(selected.map((row) => [row.id, row]));
+  const replacements = new Map<string, string>();
+  const alternatives = new Set<string>();
+  for (const [id, expansion] of Object.entries(game.expansions)) {
+    const set = expansionSet(id);
+    if (!sets.has(set)) continue;
+    for (const variant of expansion.variants ?? []) {
+      if (variant.element !== element.id) continue;
+      const base = byId.get(variant.base);
+      const card = byId.get(variant.card);
+      if (base && card && cardSet(element, base) === BASE_SET && cardSet(element, card) === set) {
+        replacements.set(base.id, card.id);
+        alternatives.add(card.id);
+      }
+    }
+  }
+  const active = new Set(replacements.values());
+  return selected.filter((row) => !replacements.has(row.id) && (!alternatives.has(row.id) || active.has(row.id)));
+}
 
 /** What a type (an „element” in the studio) is; display only, every kind compiles the same. */
 export const GAME_TYPE_KINDS = ['cards', 'tokens', 'board', 'other'] as const;
@@ -1072,7 +1101,7 @@ export const GameSchema = z
         bindings: Object.fromEntries(all.map(([s, r]) => [s, withLegacySlots(r.bind ?? {}, t.fields)])),
       };
     });
-    const expansions = Object.fromEntries(Object.entries(g.expansions).map(([id, e]) => [id, { label: e.label ?? id }]));
+    const expansions = Object.fromEntries(Object.entries(g.expansions).map(([id, e]) => [id, { ...e, label: e.label ?? id }]));
     return { name: g.name, ...(g.description !== undefined ? { description: g.description } : {}), private: g.private, styles, expansions, variables: g.variables, effects: g.effects, types };
   });
 
@@ -1107,7 +1136,7 @@ export interface GameDef {
   private: boolean;
   styles: Record<string, GameStyle>;
   /** Expansion id -> label (the type and card set `expansion:<id>`). */
-  expansions: Record<string, { label: string }>;
+  expansions: Record<string, { label: string; variants?: NonNullable<z.output<typeof GameExpansionSchema>['variants']> }>;
   variables: Record<string, GameVariable>;
   /** Effect types (empty when the game has none). */
   effects: Record<string, GameEffect>;

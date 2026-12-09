@@ -5,6 +5,9 @@
 wire:
   scale: 1.15
   baseline: -0.2
+cable:
+  scale: 1.12
+  baseline: -0.12
 bolt:
   scale: 1.05
 arrow-left:

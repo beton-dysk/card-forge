@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 71 106">
+  <!-- Mission rules frame, including the print bleed. -->
+  <defs>
+    <pattern id="dots" width="2.8" height="2.8" patternUnits="userSpaceOnUse">
+      <circle cx="0.55" cy="0.55" r="0.35" fill="#283641" opacity="0.2"/>
+    </pattern>
+    <pattern id="caution" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="5" height="5" fill="#e65c3d"/>
+      <rect width="1.5" height="5" fill="#202b35"/>
+    </pattern>
+  </defs>
+
+  <!-- Matching original frame with a rules-first header and a quiet reading field. -->
+  <rect width="71" height="106" fill="#202b35"/>
+  <rect x="3.3" y="3.3" width="64.4" height="99.4" rx="4" fill="#f3eddf" stroke="#111c25" stroke-width="0.7"/>
+  <rect x="4.5" y="4.5" width="62" height="17.5" rx="2.8" fill="#263843"/>
+  <path d="M4.5 18.8h62v3.2h-62z" fill="url(#caution)"/>
+  <path d="M4.5 21.8h62v77.5H4.5z" fill="url(#dots)" opacity="0.4"/>
+
+  <path d="M6.2 24.8h53.5" stroke="#202b35" stroke-width="0.4" opacity="0.38"/>
+  <path d="M6.2 97h53.5" stroke="#202b35" stroke-width="0.4" opacity="0.38"/>
+  <path d="M6.2 25.5v70.5" stroke="#e65c3d" stroke-width="0.5" opacity="0.45"/>
+
+  <path d="M12 5.8 18.2 9.4v7.2L12 20.2l-6.2-3.6V9.4z" fill="#e65c3d" stroke="#fff5e8" stroke-width="0.55"/>
+  <text x="12" y="9.1" text-anchor="middle" font-family="Oswald, sans-serif" font-size="2.35" font-weight="600" letter-spacing=".18" fill="#fff5e8">MISJA</text>
+
+  <text x="23" y="11.3" font-family="Oswald, sans-serif" font-size="3.2" font-weight="700" letter-spacing=".45" fill="#fff5e8">ZASADY</text>
+
+  <rect x="5.5" y="26.4" width="60" height="70" rx="2" fill="#f7f1e5" stroke="#d7cfbd" stroke-width=".35"/>
+  <path d="M5.5 26.4h1.2v70H5.5z" fill="#e65c3d"/>
+  <circle cx="7.5" cy="25" r=".55" fill="#e65c3d"/>
+  <circle cx="59.5" cy="25" r=".55" fill="#e65c3d"/>
+  <path d="M56 29v8M56 40v8M56 51v8M56 62v8M56 73v8M56 84v8" stroke="#e65c3d" stroke-width=".55" opacity=".5"/>
+</svg>

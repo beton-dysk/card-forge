@@ -69,6 +69,7 @@ export function gameRoutes(api: Hono, games: Games): void {
   });
 
   api.post('/games/:game/publish', async (c) => json(c, await games.publish(c.req.param('game'))));
+  api.post('/games/bomba/sample-mission', async (c) => json(c, await games.installSampleMission()));
 
   api.get('/games/:game/types/:type/cards', async (c) => json(c, await games.cards(c.req.param('game'), c.req.param('type'))));
 

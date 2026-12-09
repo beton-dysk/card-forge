@@ -377,11 +377,26 @@ export function gameYaml(value: unknown, previous?: string): string {
     return fresh.toString();
   }
   doc.contents = syncNode(doc, doc.contents, value) as typeof doc.contents;
+  const styles = doc.get('styles', true);
+  if (isMap(styles) && isPlain(value) && isPlain(value.styles)) {
+    // Unlike other YAML maps, style order selects the game's default.
+    const order = new Map(Object.keys(value.styles).map((id, i) => [id, i]));
+    styles.items.sort((a, b) => order.get(String(pairKey(a)))! - order.get(String(pairKey(b)))!);
+  }
   return doc.toString();
 }
 
-/** The styles of a type that have a design, in the game's order. */
-export const typeStyles = (game: GameDef, type: GameType): string[] => Object.keys(game.styles).filter((s) => type.designs[s] !== undefined);
+/** The first declared style is the default. Its look and bindings are inherited together. */
+function designStyle(game: GameDef, type: GameType, style: string): string {
+  return type.designs[style] === undefined ? Object.keys(game.styles)[0]! : style;
+}
+
+function effectiveDesigns(game: GameDef, type: GameType): Record<string, string> {
+  return Object.fromEntries(typeStyles(game, type).map((style) => [style, type.designs[designStyle(game, type, style)]!]));
+}
+
+/** The styles of a type with a local or inherited design, in the game's order. */
+export const typeStyles = (game: GameDef, type: GameType): string[] => Object.keys(game.styles).filter((s) => type.designs[designStyle(game, type, s)] !== undefined);
 
 /** The engine's deck `styles` block of a type: each style's derived template and label. */
 export function deckStylesBlock(gameId: string, game: GameDef, type: GameType, styles: readonly string[]): Record<string, { template: string; label: string }> {
@@ -483,7 +498,7 @@ export class Games {
       const types = [];
       for (const t of r.game?.types ?? []) {
         const { cards, counts } = await this.cardCounts(id, t);
-        types.push({ id: t.id, name: t.name, kind: t.kind, set: t.set, designs: t.designs, deck: typeAssetId(id, t.id), cards, counts });
+        types.push({ id: t.id, name: t.name, kind: t.kind, set: t.set, designs: effectiveDesigns(r.game!, t), deck: typeAssetId(id, t.id), cards, counts });
       }
       const name = r.game?.name ?? (isPlain(r.raw) && typeof r.raw.name === 'string' ? r.raw.name : id);
       const styles = Object.fromEntries(Object.entries(r.game?.styles ?? {}).map(([s, v]) => [s, v.label]));
@@ -511,6 +526,55 @@ export class Games {
   /** The game with the state of each type; stale derived templates are rebuilt first. */
   get(id: string): Promise<GameView> {
     return this.lock(() => this.view(id, true));
+  }
+
+  /** Adds the Bomba sample as an editable base element without touching existing types or cards. */
+  installSampleMission(): Promise<GameView> {
+    const id = 'bomba';
+    const typeId = 'missions';
+    return this.lock(() => this.workspace.group(async () => {
+      const { game, raw, text } = await this.readValid(id);
+      if (game.types.some((type) => type.id === typeId)) return this.view(id, true);
+      const { lib } = await this.library();
+      const sample = await loadDeck(lib, 'wire-coop-mission-sample');
+      const defaultStyle = Object.keys(game.styles)[0]!;
+      const fields = [
+        { id: 'number', label: 'Numer misji', kind: 'number', required: true, range: [1, 999] },
+        { id: 'title', label: 'Tytuł', kind: 'text' },
+        { id: 'story', label: 'Wprowadzenie fabularne', kind: 'text', required: true },
+        { id: 'components', label: 'Potrzebne elementy', kind: 'richtext', required: true },
+        { id: 'setup', label: 'Przygotowanie', kind: 'richtext', required: true },
+        { id: 'two_players', label: 'Zmiany dla dwóch osób', kind: 'richtext' },
+        { id: 'rules', label: 'Zasady (rewers)', kind: 'richtext', required: true },
+        { id: 'min_players', label: 'Silnik: minimum graczy', kind: 'number', required: true, range: [2, 5] },
+        { id: 'max_players', label: 'Silnik: maksimum graczy', kind: 'number', required: true, range: [2, 5] },
+        { id: 'wire_copies', label: 'Silnik: liczba kabli na wartość', kind: 'number', required: true, range: [1, 4] },
+        { id: 'failure_limit', label: 'Silnik: limit błędów', kind: 'number', required: true, range: [1, 999] },
+      ];
+      const next = {
+        ...(isPlain(raw) ? raw : {}),
+        types: [...(isPlain(raw) && Array.isArray(raw.types) ? raw.types : []), {
+          id: typeId, name: 'Karty misji', back: 'wire-coop-mission-back', fields,
+          designs: { [defaultStyle]: { design: 'wire-coop-mission-front', bind: {
+            number: 'number', title: 'title', story: 'story', components: 'components', setup: 'setup', 'two-players': 'two_players',
+          } } },
+        }],
+      };
+      const parsed = parseGame(next);
+      if (!parsed.ok) throw new StudioError(422, 'Nie da się dodać przykładowej misji.', parsed.problems);
+      const problems = await this.checkDesigns(lib, parsed.game);
+      if (problems.length) throw new StudioError(422, 'Przykładowa misja nie pasuje do wyglądu.', problems);
+      const type = this.typeOf(parsed.game, id, typeId);
+      const file = typeDeckFile(id, typeId);
+      const seed = typeDeckYaml(id, parsed.game, type, sample.cards.map((card) => Object.fromEntries([
+        ['id', card.id],
+        ...fields.map(({ id: field }) => [field, card[field]]).filter(([, value]) => value !== undefined),
+      ])));
+      if (!(await this.workspace.has(file))) await this.workspace.write(file, seed);
+      else if (await this.workspace.readText(file) !== seed) throw new StudioError(409, 'Istnieją już dane kart misji. Zachowano je bez zmian.');
+      await this.workspace.write(gameFile(id), gameYaml(next, text));
+      return this.view(id, true);
+    }));
   }
 
   private async view(id: string, refresh: boolean): Promise<GameView> {
@@ -628,7 +692,7 @@ export class Games {
       name: type.name,
       kind: type.kind,
       set: type.set,
-      designs: { ...type.designs },
+      designs: effectiveDesigns(game, type),
       deck: typeAssetId(gameId, type.id),
       ...(await this.cardCounts(gameId, type)),
       styles: [],
@@ -663,7 +727,8 @@ export class Games {
   /** Builds the derived template of a type in one style (when it has a design there). */
   private async compileStyle(lib: Library, gameId: string, game: GameDef, type: GameType, style: { id: string; label: string }, opts: { write: boolean }): Promise<StyleStatus> {
     const template = typeStyleAssetId(gameId, type.id, style.id);
-    const designId = type.designs[style.id] ?? null;
+    const sourceStyle = designStyle(game, type, style.id);
+    const designId = type.designs[sourceStyle] ?? null;
     const status: StyleStatus = { style: style.id, label: style.label, design: designId, template, compiled: false, problems: [], warnings: [], dropped: [], bind: {}, autoBound: false, unbound: [] };
     if (designId === null) return status;
     let design;
@@ -673,7 +738,7 @@ export class Games {
       status.problems.push(...problemsOf(err));
       return status;
     }
-    const { bind, auto } = bindingsOf(type, style.id, design);
+    const { bind, auto } = bindingsOf(type, sourceStyle, design);
     status.bind = bind;
     status.autoBound = auto !== null;
     const problems = checkTypeAgainstDesign(type, design, bind);
@@ -738,7 +803,7 @@ export class Games {
       if (!from || !type) continue;
       if (from.style === null) {
         if (id === typeAssetId(gameId, type.id)) stale.add(id);
-      } else if (id === typeStyleAssetId(gameId, type.id, from.style) && (!Object.hasOwn(game.styles, from.style) || type.designs[from.style] === undefined)) {
+      } else if (id === typeStyleAssetId(gameId, type.id, from.style) && (!Object.hasOwn(game.styles, from.style) || type.designs[designStyle(game, type, from.style)] === undefined)) {
         stale.add(id);
       }
     }
@@ -1194,12 +1259,13 @@ export class Games {
     if (typeof style !== 'string' || !Object.hasOwn(game.styles, style)) {
       throw new StudioError(400, `Gra nie ma stylu „${String(style)}” (style: ${Object.keys(game.styles).join(', ')}).`);
     }
-    const designId = type.designs[style];
+    const sourceStyle = designStyle(game, type, style);
+    const designId = type.designs[sourceStyle];
     if (designId === undefined) throw new StudioError(409, `Typ „${type.name}” nie ma wyglądu w stylu „${game.styles[style]!.label}”.`);
     const { lib } = await this.library();
     const design = await this.design(lib, designId);
     let bind: Record<string, Binding>;
-    if (input.bind === undefined || input.bind === null) bind = bindingsOf(type, style, design).bind;
+    if (input.bind === undefined || input.bind === null) bind = bindingsOf(type, sourceStyle, design).bind;
     else {
       if (!isPlain(input.bind)) throw new StudioError(400, 'bind: podaj {miejsce: wiązanie}.');
       bind = {};
