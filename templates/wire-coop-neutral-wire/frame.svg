@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 82">
+  <defs>
+    <linearGradient id="yellow" x2="0" y2="1">
+      <stop stop-color="#dfbf59"/>
+      <stop offset=".5" stop-color="#f2e8bc"/>
+      <stop offset="1" stop-color="#c89d39"/>
+    </linearGradient>
+    <pattern id="dot" width="3" height="3" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r=".35" fill="#665632" opacity=".36"/>
+    </pattern>
+  </defs>
+  <rect width="28" height="82" fill="#263235"/>
+  <rect x="2" y="2" width="24" height="78" rx="2" fill="url(#yellow)" stroke="#f3eee2" stroke-width=".7"/>
+  <rect x="4" y="14" width="20" height="54" fill="url(#dot)"/>
+  <path d="M5 7h18M5 75h18" stroke="#53666a" stroke-width=".7"/>
+  <circle cx="14" cy="12" r="2.2" fill="#f0e4b7" stroke="#53666a" stroke-width=".55"/>
+  <circle cx="14" cy="70" r="2.2" fill="#f0e4b7" stroke="#53666a" stroke-width=".55"/>
+</svg>

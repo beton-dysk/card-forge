@@ -1,0 +1,22 @@
+name: Wire Co-op cable stand aid
+description: "Printable organizer strip for one numbered cable stand."
+size: { width: 180, height: 74 }
+bleed: 2
+safe: 2
+radius: 1.5
+fonts:
+  - { family: Oswald, weight: 600 }
+  - { family: Oswald, weight: 700 }
+styles:
+  heading: { font: Oswald, weight: 700, size: 13, color: "#f5f0e4", align: center }
+  number: { font: Oswald, weight: 600, size: 7.5, color: "#34464c", align: center }
+layers:
+  - { id: frame, type: image, src: frame.svg, box: [-2, -2, 184, 78], fit: fill }
+  - id: number
+    type: text
+    field: number
+    style: heading
+    box: [4, 3, 20, 11]
+    valign: middle
+    maxLines: 1
+  - { id: label, type: text, field: label, style: heading, box: [28, 4, 175, 9], valign: middle, maxLines: 1 }

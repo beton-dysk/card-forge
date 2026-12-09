@@ -1,0 +1,20 @@
+name: Wire Co-op cut progress track
+description: "Printable 12-value strip for tracking cable cuts."
+size: { width: 180, height: 42 }
+bleed: 2
+safe: 2
+radius: 1.5
+fonts:
+  - { family: Oswald, weight: 600 }
+styles:
+  title: { font: Oswald, weight: 600, size: 10, color: "#f5f1e6", transform: uppercase, letterSpacing: 0.06 }
+layers:
+  - { id: frame, type: image, src: frame.svg, box: [-2, -2, 184, 46], fit: fill }
+  - id: title
+    type: text
+    field: title
+    style: title
+    box: [5, 2, 150, 8]
+    valign: middle
+    fit: { mode: shrink, min: 7 }
+    maxLines: 1

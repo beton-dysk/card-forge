@@ -224,7 +224,8 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
         const cards = cardsOf(t);
         const byId = new Map(cards.map((c) => [c.id, c]));
         const fronts = printPages(expandCounts(cards), layout);
-        const backPages = duplex.checked ? duplexBackPages(fronts, layout, (id) => id) : [];
+        const hasBacks = cards.some((card) => t.deck.backOf(card) !== undefined);
+        const backPages = duplex.checked && hasBacks ? duplexBackPages(fronts, layout, (id) => id) : [];
         const pages = fronts.flatMap((page, i) => [{ page, back: false }, ...(backPages[i] ? [{ page: backPages[i]!, back: true }] : [])]);
         const templates = new Map<string, LoadedTemplate>();
         for (const { page, back } of pages) {

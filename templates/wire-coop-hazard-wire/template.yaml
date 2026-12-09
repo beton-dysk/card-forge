@@ -1,0 +1,20 @@
+name: Wire Co-op hazard wire
+description: A red fatal wire token from the standard registry.
+size: { width: 24, height: 78 }
+bleed: 2
+safe: 2.5
+radius: 2
+fonts:
+  - { family: Oswald, weight: 700 }
+styles:
+  number: { font: Oswald, weight: 700, size: 25, align: center, color: "#fff4df" }
+layers:
+  - { id: frame, type: image, src: frame.svg, box: [-2, -2, 28, 82], fit: fill }
+  - id: label
+    type: text
+    field: label
+    style: number
+    box: [2, 30, 20, 16]
+    valign: middle
+    maxLines: 1
+    fit: { mode: shrink, min: 17 }
