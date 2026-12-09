@@ -1,0 +1,9 @@
+# Shared helper back: all labeling is artwork, so no card data is required.
+name: Wire Co-op helper back
+description: Shared, field-free helper back marked USED.
+size: { width: 63, height: 88 }
+bleed: 3
+safe: 3
+radius: 3
+layers:
+  - { id: back, type: image, src: frame.svg, box: [-3, -3, 69, 94], fit: fill }

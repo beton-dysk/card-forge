@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 230">
+  <g stroke="#26343a" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <!-- clipboard -->
+    <path d="M35 116h87v105H35z" fill="#c9d2cf"/>
+    <path d="M48 144h61M48 160h49M48 176h56M48 192h37" fill="none" stroke="#718c97" stroke-width="5"/>
+    <path d="M60 116v-8h37v8" fill="#e6e1d5"/>
+    <!-- coat -->
+    <path d="M91 222c3-44 23-67 59-73h52c34 8 53 32 58 73Z" fill="#647e83"/>
+    <path d="M124 163l25 21 26-20M149 184v37" fill="none" stroke="#d9e0dc" stroke-width="6"/>
+    <!-- face -->
+    <path d="M116 82c0-37 23-59 59-59s59 22 59 59v39c0 31-24 50-59 50s-59-19-59-50Z" fill="#e9d4b5"/>
+    <path d="M112 72c9-35 28-51 63-51 35 0 54 17 63 51l-20-7-14-14-28 8-29-8-15 14Z" fill="#7c8e8d"/>
+    <path d="M153 103v3M193 103v3" fill="none" stroke="#26343a" stroke-width="10"/>
+    <path d="M157 130c10 8 21 8 31 0" fill="none" stroke="#bf715e" stroke-width="6"/>
+    <!-- magnifying glass, held prominently -->
+    <circle cx="276" cy="107" r="43" fill="#dbe4e2"/>
+    <circle cx="276" cy="107" r="32" fill="#aabfc1" stroke="#557482" stroke-width="5"/>
+    <path d="M306 137l31 36" fill="none" stroke="#26343a" stroke-width="17"/>
+    <path d="M306 137l31 36" fill="none" stroke="#c56a58" stroke-width="9"/>
+    <path d="M259 100q11-15 25-10" fill="none" stroke="#f5f0e7" stroke-width="5"/>
+    <!-- small holding hand -->
+    <path d="M239 166l21-8 18 11-9 16-25 2-14-9Z" fill="#d2a47f"/>
+    <circle cx="261" cy="187" r="4" fill="#c56a58" stroke="none"/>
+  </g>
+  <path d="M56 88l-7-9m18 3-3-12m188-8 8-9m-17 6 2-13" stroke="#c98762" stroke-width="5" stroke-linecap="round"/>
+</svg>

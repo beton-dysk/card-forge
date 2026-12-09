@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240">
+  <g stroke="#26343a" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <!-- insulated ends and glass cartridge -->
+    <path d="M48 95h55v50H48q-15 0-15-25t15-25ZM217 95h55q15 0 15 25t-15 25h-55Z" fill="#607f8b"/>
+    <path d="M92 103h136v34H92Z" fill="#dce3dd"/>
+    <path d="M104 110h112v20H104Z" fill="#eddfb7" stroke-width="4"/>
+    <path d="M123 111l17 18m5-18 17 18m5-18 17 18" stroke="#c56a58" stroke-width="5"/>
+    <path d="M58 108h26m152 0h26M58 132h26m152 0h26" stroke="#d9e0dc" stroke-width="4"/>
+    <circle cx="48" cy="120" r="5" fill="#d8c27d" stroke-width="3"/>
+    <circle cx="272" cy="120" r="5" fill="#d8c27d" stroke-width="3"/>
+    <!-- little warning tab -->
+    <path d="M139 75l21-28 21 28Z" fill="#d8c27d"/>
+    <path d="M160 57v9m0 4v1" stroke="#26343a" stroke-width="4"/>
+  </g>
+  <path d="M51 174h218" stroke="#a4b4b4" stroke-width="3" stroke-dasharray="3 8"/>
+  <circle cx="76" cy="174" r="4" fill="#c56a58"/>
+  <circle cx="244" cy="174" r="4" fill="#c56a58"/>
+</svg>

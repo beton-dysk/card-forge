@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 230">
+  <g stroke="#26343a" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <!-- map board -->
+    <path d="M27 123h99v82H27z" fill="#d8ddd7"/>
+    <path d="M42 139l22 12 19-14 25 16-20 15-20-7-24 16" fill="none" stroke="#718c97" stroke-width="5"/>
+    <circle cx="65" cy="151" r="5" fill="#c56a58" stroke="none"/>
+    <path d="M88 172l12-13" stroke="#c56a58" stroke-width="5"/>
+    <!-- uniform -->
+    <path d="M92 223c4-42 23-65 57-72h52c32 7 53 32 57 72Z" fill="#607f8b"/>
+    <path d="M122 164l26 19 27-18M148 184l1 39" fill="none" stroke="#d9e0dc" stroke-width="6"/>
+    <!-- head and headset -->
+    <path d="M118 87c0-36 22-58 58-58s58 22 58 58v34c0 31-24 51-58 51s-58-20-58-51Z" fill="#e9d4b5"/>
+    <path d="M114 91c-3-45 22-71 63-71 41 0 66 28 62 72l-13-8c-2-31-19-47-49-47s-47 17-50 48Z" fill="#647d84"/>
+    <path d="M120 81c-14 0-22 9-22 24s8 24 22 24M232 81c14 0 22 9 22 24s-8 24-22 24" fill="none" stroke="#26343a" stroke-width="8"/>
+    <circle cx="100" cy="106" r="11" fill="#c56a58"/>
+    <circle cx="252" cy="106" r="11" fill="#c56a58"/>
+    <path d="M248 126c9 11 6 22-8 25l-20 6" fill="none" stroke="#26343a" stroke-width="5"/>
+    <path d="M153 103v3M194 103v3" fill="none" stroke="#26343a" stroke-width="10"/>
+    <path d="M157 128c10 8 21 8 31 0" fill="none" stroke="#bf715e" stroke-width="6"/>
+    <!-- hand holding a compact signal tablet -->
+    <path d="M224 168l21-18 24 7 10 19-23 17-23-7" fill="#d2a47f"/>
+    <rect x="268" y="139" width="69" height="68" rx="8" fill="#405963"/>
+    <rect x="277" y="148" width="51" height="48" rx="4" fill="#aebfc0" stroke-width="4"/>
+    <circle cx="302.5" cy="171.5" r="15" fill="none" stroke="#557482" stroke-width="3"/>
+    <circle cx="302.5" cy="171.5" r="7" fill="none" stroke="#557482" stroke-width="3"/>
+    <path d="M302 156v31m-15-15h31" fill="none" stroke="#557482" stroke-width="2"/>
+    <circle cx="322" cy="203" r="2.5" fill="#d9e0dc" stroke="none"/>
+  </g>
+  <path d="M301 128v-15m-8 15v-7m16 7v-7" stroke="#718c97" stroke-width="4" stroke-linecap="round"/>
+  <path d="M273 103q29-29 58 0M282 112q20-19 40 0" fill="none" stroke="#c98762" stroke-width="3" stroke-linecap="round"/>
+</svg>

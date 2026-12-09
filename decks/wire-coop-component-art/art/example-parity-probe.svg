@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240">
+  <g stroke="#26343a" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <!-- leads -->
+    <path d="M91 159C57 174 50 195 34 213" fill="none" stroke="#c56a58" stroke-width="8"/>
+    <path d="M222 157c29 17 38 33 63 51" fill="none" stroke="#607f8b" stroke-width="8"/>
+    <path d="M30 216l-4 11m4-11 11 4M285 209l10 5m-10-5 3-11" fill="none" stroke="#26343a" stroke-width="6"/>
+    <!-- tester body -->
+    <path d="M91 63q0-12 12-12h114q12 0 12 12v107q0 13-12 13H103q-12 0-12-13Z" fill="#718c97"/>
+    <path d="M105 73h110v60H105z" fill="#dce4de" stroke-width="5"/>
+    <path d="M118 118l17-22 17 13 20-23 23 25" fill="none" stroke="#557482" stroke-width="5"/>
+    <circle cx="129" cy="151" r="8" fill="#c56a58"/>
+    <circle cx="159" cy="151" r="8" fill="#d8c27d"/>
+    <circle cx="189" cy="151" r="8" fill="#557482"/>
+    <path d="M127 171h52" stroke="#d9e0dc" stroke-width="5"/>
+    <!-- probe forks -->
+    <path d="M87 167l-38 33m184-33 38 33" fill="none" stroke="#26343a" stroke-width="8"/>
+    <path d="M49 200l-10-14m10 14 15 2m172-2 10-14m-10 14-15 2" fill="none" stroke="#d8e0dc" stroke-width="5"/>
+    <circle cx="160" cy="57" r="7" fill="#d8c27d"/>
+  </g>
+  <path d="M67 46q93-34 186 0" fill="none" stroke="#a4b4b4" stroke-width="3" stroke-dasharray="3 8"/>
+</svg>

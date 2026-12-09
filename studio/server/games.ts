@@ -62,6 +62,7 @@ import {
   type DeckDocument,
 } from '../ui/deck-doc.ts';
 import { flattenCard } from '../../src/structured.ts';
+import { BOMBA_COMPONENTS } from './bomba-components.ts';
 import {
   autoBind,
   bindingLabel,
@@ -578,6 +579,14 @@ export class Games {
         fields: [{ id: 'number', label: 'Numer kabla', kind: 'number', required: true, range: [1, 12] }],
         designs: { [defaultStyle]: { design: 'wire-coop-numbered-wire', bind: { number: 'number' } } },
       });
+      for (const component of BOMBA_COMPONENTS) {
+        if (game.types.some((type) => type.id === component.id)) continue;
+        types.push({
+          id: component.id, name: component.name, fields: component.fields,
+          ...('back' in component ? { back: component.back } : {}),
+          designs: { [defaultStyle]: { design: component.design, bind: Object.fromEntries(component.fields.map(({ id: field }) => [field, field])) } },
+        });
+      }
       const next = { ...base, types };
       const parsed = parseGame(next);
       if (!parsed.ok) throw new StudioError(422, 'Nie da się dodać przykładowej misji.', parsed.problems);
@@ -616,6 +625,19 @@ export class Games {
       if (wireDesign && !(await this.workspace.has(wireFile))) {
         const cards = Array.from({ length: 12 }, (_, i) => ({ id: `wire-${i + 1}`, number: i + 1, count: 4 }));
         await this.workspace.write(wireFile, typeDeckYaml(id, parsed.game, wires, cards));
+      }
+      for (const component of BOMBA_COMPONENTS) {
+        const type = this.typeOf(parsed.game, id, component.id);
+        if (!Object.values(type.designs).includes(component.design)) continue;
+        const file = typeDeckFile(id, type.id);
+        if (await this.workspace.has(file)) continue;
+        for (const card of component.cards) {
+          const asset = `decks/${typeAssetId(id, type.id)}/${card.art}`;
+          if (!(await this.workspace.has(asset))) {
+            await this.workspace.write(asset, await this.fileBytes(lib, `decks/wire-coop-component-art/${card.art}`));
+          }
+        }
+        await this.workspace.write(file, typeDeckYaml(id, parsed.game, type, [...component.cards]));
       }
       await this.workspace.write(gameFile(id), gameYaml(next, text));
       return this.view(id, true);
