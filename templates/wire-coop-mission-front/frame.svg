@@ -17,16 +17,10 @@
   <path d="M4.5 18.8h62v3.2h-62z" fill="url(#caution)"/>
   <path d="M4.5 21.8h62v77.5H4.5z" fill="url(#dots)" opacity="0.5"/>
 
-  <path d="M6.2 24.8h53.5" stroke="#202b35" stroke-width="0.4" opacity="0.45"/>
-  <path d="M6.2 41.2h53.5" stroke="#202b35" stroke-width="0.4" opacity="0.32"/>
-  <path d="M6.2 59.2h53.5" stroke="#202b35" stroke-width="0.4" opacity="0.32"/>
-  <path d="M6.2 81.2h53.5" stroke="#202b35" stroke-width="0.4" opacity="0.32"/>
-
   <path d="M12 5.8 18.2 9.4v7.2L12 20.2l-6.2-3.6V9.4z" fill="#202b35" stroke="#fff5e8" stroke-width="0.55"/>
   <text x="12" y="9.1" text-anchor="middle" font-family="Oswald, sans-serif" font-size="2.35" font-weight="600" letter-spacing=".18" fill="#fff5e8">MISJA</text>
 
   <text x="23" y="11.2" font-family="Oswald, sans-serif" font-size="2.5" font-weight="600" letter-spacing=".3" fill="#fff5e8" opacity=".78">KARTA OPERACYJNA</text>
-  <path d="M23 13.2h35" stroke="#fff5e8" stroke-width="0.35" opacity=".42"/>
 
   <text x="7" y="27.1" font-family="Oswald, sans-serif" font-size="2.7" font-weight="600" letter-spacing=".28" fill="#e65c3d">SYGNAŁ Z MIEJSCA</text>
   <text x="7" y="43.5" font-family="Oswald, sans-serif" font-size="2.7" font-weight="600" letter-spacing=".28" fill="#e65c3d">ELEMENTY MISJI</text>
@@ -36,8 +30,4 @@
   <path d="M5.5 82.4h1.2v16.9H5.5z" fill="#e65c3d"/>
   <text x="8" y="86.6" font-family="Oswald, sans-serif" font-size="2.7" font-weight="600" letter-spacing=".2" fill="#e65c3d">TRYB DLA 2 GRACZY</text>
 
-  <circle cx="7.5" cy="25" r=".55" fill="#e65c3d"/>
-  <circle cx="59.5" cy="25" r=".55" fill="#e65c3d"/>
-  <circle cx="7.5" cy="41.4" r=".55" fill="#e65c3d"/>
-  <circle cx="59.5" cy="41.4" r=".55" fill="#e65c3d"/>
 </svg>

@@ -40,7 +40,7 @@ layers:
     type: text
     field: number
     style: number
-    box: [5.2, 7.1, 13.6, 9.2]
+    box: [3, 7.1, 12, 9.2]
     align: center
     valign: middle
     fit: { mode: shrink, min: 15 }
@@ -49,7 +49,7 @@ layers:
     type: text
     field: title
     style: title
-    box: [23, 13.2, 37, 5.2]
+    box: [20, 10.8, 40, 5.2]
     valign: middle
     fit: { mode: shrink, min: 6 }
     maxLines: 1
@@ -58,7 +58,7 @@ layers:
     type: text
     field: story
     style: story
-    box: [7, 28.5, 51, 10]
+    box: [7, 27.6, 51, 10]
     fit: { mode: shrink, min: 6.5 }
   - id: components
     type: richtext
@@ -70,7 +70,7 @@ layers:
     type: richtext
     field: setup
     style: body
-    box: [7, 63, 51, 16]
+    box: [7, 62, 51, 15.5]
     fit: { mode: shrink, min: 6 }
   - id: two-players
     type: richtext

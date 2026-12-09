@@ -31,7 +31,7 @@ layers:
     type: text
     field: number
     style: number
-    box: [5.5, 7.4, 13, 8]
+    box: [3, 7.4, 12, 8]
     align: center
     valign: middle
     fit: { mode: shrink, min: 12 }
@@ -40,7 +40,7 @@ layers:
     type: text
     field: title
     style: title
-    box: [23, 13.2, 37, 5.2]
+    box: [20, 10.8, 40, 5.2]
     valign: middle
     fit: { mode: shrink, min: 6 }
     maxLines: 1
@@ -49,5 +49,5 @@ layers:
     type: richtext
     field: rules
     style: body
-    box: [7, 26.5, 51, 69.5]
+    box: [7, 26, 51, 65]
     fit: { mode: shrink, min: 5.8 }

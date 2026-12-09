@@ -14,7 +14,7 @@ cards:
     failure_limit: 3
     story: "W ciemnej rozdzielni słychać tylko trzask przekaźników. Zespół musi zaufać sobie nawzajem."
     components: |
-      **Kable:** wartości 1–12, po :cable|4: każdego numeru (:cable|48:).
+      **Kable:** od :cable|1: do :cable|12:, po 4 sztuki każdej wartości.
       **Na stole:** 4 stojaki (5 przy 5 graczach), po 2 żetony każdej wartości i po 1 karcie pomocnika na gracza.
     setup: |
       Rozdajcie kable zakryte na 4 stojaki (5 przy 5 graczach), po kolei od kapitana. Każdy układa swoje rosnąco i widzi tylko własne. Każdy bierze kartę pomocnika i oznacza żetonem jeden swój kabel.
@@ -25,10 +25,14 @@ cards:
       Wspólnie przetnijcie wszystkie kable, zanim popełnicie trzeci błąd.
 
       **PRZYGOTOWANIE**
-      Weźcie :cable|48: kabli (po 4 o wartościach 1–12), 24 żetony wartości (po 2 na wartość) i karty pomocników. Rozdajcie kable zakryte na 4 stojaki (5 przy 5 graczach), po kolei od kapitana. Każdy układa swoje rosnąco i widzi tylko własne. Przy 3 graczach kapitan ma stojaki 1 i 4; pozostali po jednym. Przy 4–5 graczach każdy ma po jednym stojaku. Przy 2 graczach użyjcie układu z przodu karty. Przed pierwszą turą każdy oznacza żetonem jeden swój zakryty kabel.
+      Rozdajcie 48 kabli na stojaki według awersu. Przy 3 graczach kapitan dostaje stojaki 1 i 4, pozostali po jednym. Przy 4–5 graczach każdy ma jeden stojak. Każdy oznacza żetonem jeden własny kabel.
 
       **TURA**
-      Wykonaj jedną akcję. **Strzał:** wskaż zakryty kabel na cudzym stojaku i jeden swój nieprzecięty. Jeśli wartości są równe, przetnij oba; w przeciwnym razie dodaj błąd, ujawnij swój kabel i oznacz cel żetonem jego wartości, o ile taki żeton został. **Cięcie solo:** jeśli masz wszystkie pozostałe kable jednej wartości, przetnij je wszystkie. **Pomocnik (raz w grze):** wskaż dwa kable na jednym cudzym stojaku i jeden swój. Przetnij pasującą parę; gdy pasują oba, wybierz ten bliżej początku stojaka. Gdy żaden nie pasuje, dodaj błąd, ujawnij swój kabel i oznacz pierwszy cel, jeśli został żeton jego wartości.
+      **Strzał:** wskaż cudzy zakryty kabel i jeden swój. Jeśli oba mają tę samą wartość, np. :cable|5:, przetnij je. Przy pudle dodaj błąd, ujawnij własny kabel i oznacz cel żetonem, jeśli jest dostępny.
+
+      **Cięcie solo:** przetnij wszystkie kable danej wartości, jeśli masz je wszystkie na swoich stojakach.
+
+      **Pomocnik (raz w grze):** wskaż dwa kable na tym samym cudzym stojaku i jeden swój. Rozlicz strzał dla pierwszego pasującego kabla; jeśli żaden nie pasuje, rozlicz pudło wobec pierwszego wskazanego.
 
       **KONIEC GRY**
       Wygrywacie po przecięciu wszystkich kabli. Przegrywacie po trzecim błędzie albo gdy nikt nie może wykonać akcji.
