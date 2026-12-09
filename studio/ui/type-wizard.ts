@@ -98,6 +98,7 @@ function wizard(
   const variables: Record<string, RawVariable> = (raw.variables ?? {}) as Record<string, RawVariable>;
   /** The style whose design the wizard picks (the style switcher's). */
   const style = shownStyle(gameId, game.styles);
+  const defaultStyle = Object.keys(game.styles)[0]!;
   const t: RawType = existing
     ? structuredClone(existing)
     : { id: '', name: '', kind: 'cards', set: DRAFT_SET, fields: [], ...(preset && designs.some((d) => d.id === preset) ? { designs: { [style.id]: preset } } : {}) };
@@ -138,7 +139,8 @@ function wizard(
    * The design whose slots the fields map to: the shown style's; on the tab Pola, when the
    * shown style has none yet, the first style's that has one (slots are shared by every style).
    */
-  const layoutDesign = () => designOf() ?? (part === 'fields' ? designIdOf(t.designs?.[slotStyle]) : undefined);
+  const inheritedDesign = () => style.id !== defaultStyle ? designIdOf(t.designs?.[defaultStyle]) : undefined;
+  const layoutDesign = () => designOf() ?? inheritedDesign() ?? (part === 'fields' ? designIdOf(t.designs?.[slotStyle]) : undefined);
   const info = () => designs.find((d) => d.id === layoutDesign());
   let selectedSlot: string | null = null;
   let sample: Record<string, unknown> = {};
@@ -293,7 +295,7 @@ function wizard(
     }
     selectedSlot = null;
     for (const b of designGrid.querySelectorAll('button')) b.setAttribute('aria-checked', String(b.dataset.design === id));
-    missingBox.replaceChildren();
+    renderInheritance();
     if (lost.length) ctx.status(`Nowy wygląd nie ma miejsc dla pól: ${lost.join(', ')}. Przypisz je ponownie albo usuń.`, 'info');
     await renderLayout();
   };
@@ -728,8 +730,27 @@ function wizard(
   const assetNote = existing
     ? h('p', { class: 'muted small' }, `Karty (wspólne dla stylów): decks/${typeAssetId(gameId, existing.id)}/deck.yaml · zbudowany szablon stylu „${style.label}”: templates/${typeStyleAssetId(gameId, existing.id, style.id)}/`)
     : null;
-  // On the tab Wygląd: the element has no design in the shown style yet (pick one below, or make one).
-  const missingBox = h('div', {}, existing && !designOf() ? missingDesign(gameId, existing.id, style, { pick: false }) : null);
+  const missingBox = h('div', {});
+  const renderInheritance = () => {
+    missingBox.replaceChildren();
+    if (!existing) return;
+    if (inheritedDesign()) {
+      if (!designOf()) {
+        missingBox.append(h('p', { class: 'muted' }, 'Ten element dziedziczy wygląd domyślny. Wybierz inny wygląd poniżej, żeby zmienić go tylko w tym stylu.'));
+        return;
+      }
+      missingBox.append(button('Przywróć wygląd domyślny', async () => {
+        setTypeDesign(t, style.id, null);
+        slotStyle = defaultStyle;
+        slotsFromBindings(t, slotStyle);
+        selectedSlot = null;
+        for (const choice of designGrid.querySelectorAll('button')) choice.setAttribute('aria-checked', 'false');
+        renderInheritance();
+        await renderLayout();
+      }, { class: 'small' }));
+    } else if (!designOf()) missingBox.append(missingDesign(gameId, existing.id, style, { pick: false }));
+  };
+  renderInheritance();
   const nameRow = h('div', { class: 'row' }, h('label', {}, 'Nazwa elementu ', nameInput), h('label', {}, 'Id ', idInput));
   const kindRow = h('div', { class: 'field-row' }, h('span', { class: 'label' }, 'Rodzaj: '), kindGroup);
   // The design generator: the assistant on „Wygląd kart”, preset for a photo or a description.

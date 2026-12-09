@@ -2,7 +2,7 @@
  * card-forge studio: the password-protected editor served by studio/server under /studio,
  * and the home page of card-forge (nginx redirects `/` here). Hash routes (routes.ts):
  *
- * - `#/`: home: „Gry” (home.ts), with „Wygląd kart” and „Zaawansowane” below,
+ * - `#/`: game selection (home.ts), with a collapsed advanced tools menu,
  * - `#/designs`: „Wygląd kart” (designs; `?generate=photo|description` opens the generator),
  * - `#/game/<game>` with tabs Elementy (game-view.ts), Galeria (game-gallery.ts), Eksport
  *   (export-view.ts) and Ustawienia (game-view.ts),
@@ -124,9 +124,6 @@ function header(route: Route): HTMLElement {
       { class: 'crumbs' },
       h('strong', {}, 'card-forge studio'),
       nav('#/', 'Gry', ['home', 'game', 'new-element', 'element'].includes(route.view)),
-      nav('#/designs', 'Wygląd kart', route.view === 'designs'),
-      nav('#/decks', 'Talie', route.view === 'decks' || route.view === 'deck'),
-      h('span', { class: 'nav-group' }, h('span', { class: 'muted small' }, 'Zaawansowane:'), nav('#/templates', 'Szablony', route.view === 'templates' || route.view === 'template')),
     ),
     h('span', { class: 'grow' }),
     spend,

@@ -24,7 +24,7 @@ import { Workspace } from '../studio/server/workspace.ts';
 import { parseDeck } from '../studio/ui/deck-doc.ts';
 import { addStyle, deleteStyle, rawGame, renameStyle } from '../studio/ui/game-model.ts';
 import { loadDeck, loadDeckWithTemplate, loadTemplate } from '../src/loader.ts';
-import { cardSet, isGameSet, migrateGameRaw, parseGame, type GameDef } from '../src/schema.ts';
+import { cardSet, isGameSet, migrateGameRaw, parseGame, selectedCards, type GameDef } from '../src/schema.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -341,11 +341,12 @@ describe('game styles', () => {
     ]);
     expect(wyp!.styles.map((s) => [s.style, s.design, s.compiled])).toEqual([
       ['podstawowy', 'bb', true],
-      ['anime', null, false],
+      ['anime', 'bb', true],
     ]);
-    // A missing look in one style is not a problem: the element simply has no look there yet.
+    // Without its own design, the element uses the default design and bindings.
     expect([kabel!.compiled, wyp!.compiled, wyp!.problems]).toEqual([true, true, []]);
-    expect(existsSync(join(ws.root, 'templates/gra-wyposazenie-anime/template.yaml'))).toBe(false);
+    expect(parse(yamlOf('templates/gra-wyposazenie-anime/template.yaml')).layers)
+      .toEqual(parse(yamlOf('templates/gra-wyposazenie-podstawowy/template.yaml')).layers);
 
     const anime = yamlOf('templates/gra-kabel-anime/template.yaml');
     expect(derivedOf(anime)).toEqual({ game: 'gra', type: 'kabel', style: 'anime' });
@@ -359,7 +360,7 @@ describe('game styles', () => {
       styles: { podstawowy: { template: 'gra-kabel-podstawowy', label: 'Podstawowy' }, anime: { template: 'gra-kabel-anime', label: 'Anime' } },
       defaultStyle: 'podstawowy',
     });
-    expect(Object.keys(parse(yamlOf('decks/gra-wyposazenie/deck.yaml')).styles)).toEqual(['podstawowy']);
+    expect(Object.keys(parse(yamlOf('decks/gra-wyposazenie/deck.yaml')).styles)).toEqual(['podstawowy', 'anime']);
     // The engine validates every style; each style opens with its own template.
     const l = await lib();
     await expect(loadDeckWithTemplate(l, 'gra-kabel')).resolves.toBeTruthy();
@@ -393,10 +394,11 @@ describe('game styles', () => {
       change(raw);
       return g.update('gra', { game: raw });
     };
-    // A new style starting from the designs of the default one.
-    await save((raw) => void addStyle(raw, 'Anime', 'podstawowy'));
+    // A new style inherits the default layout without copying it into the game definition.
+    await save((raw) => void addStyle(raw, 'Anime', null));
     expect(existsSync(join(ws.root, 'templates/gra-kabel-anime/template.yaml'))).toBe(true);
     expect(parse(yamlOf('decks/gra-kabel/deck.yaml')).styles.anime).toEqual({ template: 'gra-kabel-anime', label: 'Anime' });
+    expect(parse(yamlOf('games/gra/game.yaml')).types[0].designs.anime).toBeUndefined();
     // Its own design for one element.
     await save((raw) => void (raw.types![0]!.designs!.anime = 'bb-anime'));
     expect(yamlOf('templates/gra-kabel-anime/template.yaml')).toMatch(/\/templates\/bb-anime\/frame\.svg/);
@@ -650,7 +652,7 @@ describe('games API', () => {
     // Every style is published: both looks, each style's derived template, a deck with the styles block.
     await send('POST', '/studio/api/games', { id: 'style', game: { ...styledGame(), name: 'Gra w stylach' } });
     const styled = (await (await send('POST', '/studio/api/games/style/publish')).json()) as { decks: string[]; templates: string[] };
-    expect(styled.templates).toEqual(['bb', 'bb-anime', 'style-kabel-anime', 'style-kabel-podstawowy', 'style-wyposazenie-podstawowy']);
+    expect(styled.templates).toEqual(['bb', 'bb-anime', 'style-kabel-anime', 'style-kabel-podstawowy', 'style-wyposazenie-anime', 'style-wyposazenie-podstawowy']);
     expect(parse(readFileSync(join(dir, 'published/decks/style-kabel/deck.yaml'), 'utf8')).styles).toEqual({
       podstawowy: { template: 'style-kabel-podstawowy', label: 'Podstawowy' },
       anime: { template: 'style-kabel-anime', label: 'Anime' },
@@ -667,6 +669,22 @@ describe('games API', () => {
 /* ------------------------------------------------------------------ sets */
 
 describe('game sets (base game, expansions, workshop)', () => {
+  it('shows only the last selected variant of a base card, without losing unrelated expansion cards', () => {
+    const element = { id: 'missions', set: 'base' } as const;
+    const game = { expansions: {
+      first: { label: 'First', variants: [{ element: 'missions', base: 'original', card: 'card-a' }] },
+      second: { label: 'Second', variants: [{ element: 'missions', base: 'original', card: 'card-b' }] },
+    } };
+    const cards = [
+      { id: 'original' }, { id: 'card-a', set: 'expansion:first' },
+      { id: 'card-b', set: 'expansion:second' }, { id: 'bonus', set: 'expansion:first' },
+    ];
+    const shown = (...sets: string[]) => selectedCards(game, element, cards, new Set(sets)).map(({ id }) => id);
+    expect(shown('base')).toEqual(['original']);
+    expect(shown('base', 'expansion:first')).toEqual(['card-a', 'bonus']);
+    expect(shown('base', 'expansion:second', 'expansion:first')).toEqual(['card-b', 'bonus']);
+  });
+
   it('parses expansions and type sets; old files default to the base game', () => {
     const old = parseGame(GAME);
     expect(old.ok && old.game.expansions).toEqual({});

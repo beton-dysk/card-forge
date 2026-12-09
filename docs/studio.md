@@ -73,7 +73,7 @@ Hash routes live in `routes.ts` (pure, unit-tested). In the UI a card type is ca
 
 | Hash | View |
 |---|---|
-| `#/` | home: Gry, then Wygląd kart and Zaawansowane |
+| `#/` | game selection, with standalone tools under Narzędzia zaawansowane |
 | `#/designs` | Wygląd kart alone; `?generate=photo` or `?generate=description` opens the design generator; `&style=<label>` puts the style's name into the prompt |
 | `#/game/<game>` | game, tab Elementy |
 | `#/game/<game>/gallery`, `/export`, `/settings` | game, tabs Galeria, Eksport, Ustawienia |
@@ -98,12 +98,10 @@ use it.
 
 Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
 
-- **Home** (`#/`, `home.ts`): „Gry” (each game with its element and card counts and a preview
-  card; „Nowa gra”; „Importuj grę”, which reads a [game bundle](#pakiet-gry), shows what it
-  changes and applies it on „Zastosuj zmiany” / „Utwórz grę”), then „Talie” (the studio decks, each opening as a sheet), „Wygląd kart” (design thumbnails; „Nowy
-  wygląd ze zdjęcia” and „Nowy wygląd z opisu”, the design generator, fill the assistant's
-  prompt for that intent, the first also opens the picture picker) and „Zaawansowane” (the
-  template editor). The header has „Gry”, „Wygląd kart”, „Talie” and „Zaawansowane: Szablony”.
+- **Home** (`#/`, `home.ts`): choose a game from „Gry”. Each entry shows a card preview and
+  counts of elements and cards. Existing standalone decks, designs and templates are linked
+  in the collapsed „Narzędzia zaawansowane” section. „Nowa gra” creates an empty game and
+  „Importuj grę” previews and applies a [game bundle](#pakiet-gry).
 - **Game, tab Elementy** (`#/game/<game>`, `game-view.ts`): the elements grouped by set
   ([Zestawy](#zestawy)): „Gra podstawowa”, one section per „Dodatek: <nazwa>” and
   „Pracownia”, each headed by its counts (elements in it, cards in it). Each element has a
@@ -173,8 +171,10 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   (`POST /studio/api/render/snap`, 600 px; tap to open, „Pobierz”), Tabletop Simulator
   sheets composed in the browser from those PNGs (`ttsSheets`; the last slot is a plain
   back), and a print view at real size with crop marks at the trim on A4 or Letter (`printPages`;
-  cards carry the template's bleed unless „Spad” is unticked, `printSetup`;
-  „Drukuj / zapisz PDF” opens the print dialog). The render page reads the workspace once, so
+  cards carry the template's bleed unless „Spad” is unticked, `printSetup`). „Dwustronnie”
+  inserts a horizontally mirrored back page after each front page. Print at 100% with
+  long-edge flipping. Template fronts and backs must have matching dimensions and bleed.
+  „Drukuj / zapisz PDF” opens the print dialog. The render page reads the workspace once, so
   the snap route reloads it when the workspace index changed since (`RenderPool.useFresh`).
   „Dane dla silnika” downloads the [game bundle](#pakiet-gry) and its JSON Schema of the
   ticked sets (also while no element has a look or cards yet).
@@ -1408,6 +1408,11 @@ element and every card is in one set:
   (game page) or a card (the card editor).
 - **„Nowy dodatek”** asks for a name; the id follows it („Zimowy dodatek” → `zimowy-dodatek`)
   and is written to `expansions` after `styles`. „Usuń dodatek” removes an empty expansion.
+- **„Warianty podstawki”** matches an expansion card to a base card in the same element.
+  When both sets are selected, Gallery and Export replace the base card. If more than one
+  selected expansion replaces it, the last expansion in game order wins. The bundle keeps
+  the rows and the replacement definitions (`expansions.<id>.variants`) so engines can make
+  the same selection.
 - **Counts**: each section of the game page shows its elements (by their own set) and cards
   (by each card's set); `GET /studio/api/games/<game>` gives `set` and `counts` (cards per
   set) for every type.
@@ -1420,10 +1425,10 @@ per style (`designs`) with its own slot bindings; a binding to a slot the design
 have, or of a kind the slot does not take, refuses the save, naming the style.
 
 - **Switcher** (game and element pages): picks the style shown; it is remembered per game.
-- **„Nowy styl”**: a name (the id follows it: „Neo Tokyo” → `neo-tokyo`) and what to start
-  from: copy the designs of another style (the shown one by default) or nothing. Then every
-  element shows „Brak wyglądu w stylu „X”” with buttons to pick a design or to open the
-  design generator with the style's name in the prompt.
+- **„Nowy styl”**: a name (the id follows it: „Neo Tokyo” → `neo-tokyo`). An element without
+  a design in that style inherits the default style's design and bindings. You can also copy
+  a style's explicit designs as a starting point. The first style is the default; use
+  „Ustaw jako domyślny” to change it.
 - **„Zmień nazwę”** changes the label; the id stays.
 - **„Usuń styl”** removes the style and the types' designs in it; the cards stay. The last
   style cannot be removed.

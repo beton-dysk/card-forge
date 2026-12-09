@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 71 106">
+  <!-- Mission briefing frame, including the print bleed. -->
+  <defs>
+    <pattern id="dots" width="2.8" height="2.8" patternUnits="userSpaceOnUse">
+      <circle cx="0.55" cy="0.55" r="0.35" fill="#283641" opacity="0.22"/>
+    </pattern>
+    <pattern id="caution" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="5" height="5" fill="#e65c3d"/>
+      <rect width="1.5" height="5" fill="#202b35"/>
+    </pattern>
+  </defs>
+
+  <!-- Original dossier frame; the trim begins 3 mm in from the bleed edge. -->
+  <rect width="71" height="106" fill="#202b35"/>
+  <rect x="3.3" y="3.3" width="64.4" height="99.4" rx="4" fill="#f3eddf" stroke="#111c25" stroke-width="0.7"/>
+  <rect x="4.5" y="4.5" width="62" height="17.5" rx="2.8" fill="#e65c3d"/>
+  <path d="M4.5 18.8h62v3.2h-62z" fill="url(#caution)"/>
+  <path d="M4.5 21.8h62v77.5H4.5z" fill="url(#dots)" opacity="0.5"/>
+
+  <path d="M12 5.8 18.2 9.4v7.2L12 20.2l-6.2-3.6V9.4z" fill="#202b35" stroke="#fff5e8" stroke-width="0.55"/>
+  <text x="12" y="9.1" text-anchor="middle" font-family="Oswald, sans-serif" font-size="2.35" font-weight="600" letter-spacing=".18" fill="#fff5e8">MISJA</text>
+
+  <text x="23" y="11.2" font-family="Oswald, sans-serif" font-size="2.5" font-weight="600" letter-spacing=".3" fill="#fff5e8" opacity=".78">KARTA OPERACYJNA</text>
+
+  <text x="7" y="27.1" font-family="Oswald, sans-serif" font-size="2.7" font-weight="600" letter-spacing=".28" fill="#e65c3d">SYGNAŁ Z MIEJSCA</text>
+  <text x="7" y="43.5" font-family="Oswald, sans-serif" font-size="2.7" font-weight="600" letter-spacing=".28" fill="#e65c3d">ELEMENTY MISJI</text>
+  <text x="7" y="61.5" font-family="Oswald, sans-serif" font-size="2.7" font-weight="600" letter-spacing=".28" fill="#e65c3d">PRZYGOTOWANIE</text>
+
+  <rect x="5.5" y="82.4" width="60" height="16.9" rx="2" fill="#e5dfd1"/>
+  <path d="M5.5 82.4h1.2v16.9H5.5z" fill="#e65c3d"/>
+  <text x="8" y="86.6" font-family="Oswald, sans-serif" font-size="2.7" font-weight="600" letter-spacing=".2" fill="#e65c3d">TRYB DLA 2 GRACZY</text>
+
+</svg>

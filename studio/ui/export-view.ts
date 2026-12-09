@@ -14,9 +14,9 @@
  * - Dane dla silnika: the game bundle and its JSON Schema of the ticked sets (game-import.ts),
  *   also while no element has a look or cards yet.
  */
-import { expandCounts, PAPER, printPages, printSetup, ttsSheets, type Paper } from '../../src/export/layout.ts';
-import type { LoadedDeck, LoadedTemplate } from '../../src/loader.ts';
-import { cardSet, type GameSet } from '../../src/schema.ts';
+import { duplexBackPages, expandCounts, PAPER, printPages, printSetup, ttsSheets, type Paper } from '../../src/export/layout.ts';
+import { loadTemplate, resolveBack, type LoadedDeck, type LoadedTemplate } from '../../src/loader.ts';
+import { selectedCards, type GameSet } from '../../src/schema.ts';
 import { api } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';
@@ -58,7 +58,8 @@ const downloadLink = (blob: Blob, name: string, text: string) => h('a', { href: 
 export async function exportView(gameId: string, ctx: ViewContext): Promise<HTMLElement> {
   // Fresh PNGs for every visit: cards may have changed since.
   snaps.clear();
-  const [view, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
+  const view = await api.game(gameId);
+  const lib = await loadStudioLibrary();
   const style = shownStyle(gameId, view.game?.styles ?? {});
   const multi = Object.keys(view.game?.styles ?? {}).length > 1;
   const types: TypeAssets[] = [];
@@ -90,7 +91,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
   }
 
   /** The cards of an element in the ticked sets. */
-  const cardsOf = (t: TypeAssets) => t.deck.cards.filter((c) => sets.has(cardSet(t, c)));
+  const cardsOf = (t: TypeAssets) => selectedCards(view.game!, t, t.deck.cards, sets);
   const picked = new Set(types.map((t) => t.id));
   const pickers = h('div', { class: 'controls' });
   const renderPickers = () => {
@@ -192,53 +193,104 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
   const paper = h('select', { ariaLabel: 'Papier' });
   for (const p of Object.keys(PAPER)) paper.append(h('option', { value: p, textContent: p }));
   const bleed = h('input', { type: 'checkbox', checked: true });
+  const duplex = h('input', { type: 'checkbox', checked: types.some((t) => t.deck.cards.some((c) => t.deck.backOf(c))) });
   const printArea = h('div', { class: 'print-area' });
+  const printRules = h('style', {});
   // Prepared pages no longer match the options: prepare them again before printing.
   const resetPrint = () => {
     printArea.replaceChildren();
     print.hidden = true;
   };
-  paper.addEventListener('change', resetPrint);
-  bleed.addEventListener('change', resetPrint);
-  const renderPrint = async () => {
+  let printRequest = 0;
+  const invalidatePrint = () => {
+    printRequest++;
     resetPrint();
+  };
+  paper.addEventListener('change', invalidatePrint);
+  bleed.addEventListener('change', invalidatePrint);
+  duplex.addEventListener('change', invalidatePrint);
+  pickers.addEventListener('change', invalidatePrint);
+  filter?.addEventListener('change', invalidatePrint);
+  const renderPrint = async () => {
+    invalidatePrint();
+    const request = printRequest;
     const size = PAPER[paper.value as Paper];
-    document.documentElement.style.setProperty('--print-w', `${size.width}mm`);
-    document.documentElement.style.setProperty('--print-h', `${size.height}mm`);
-    const ready: Promise<unknown>[] = [];
-    for (const t of chosen()) {
-      const { mode, layout } = printSetup(t.template.def, paper.value as Paper, bleed.checked);
-      const cards = cardsOf(t);
-      const byId = new Map(cards.map((c) => [c.id, c]));
-      for (const page of printPages(expandCounts(cards), layout)) {
-        const sheet = h('div', { class: 'print-page', style: `width:${layout.paper.width}mm;height:${layout.paper.height}mm` });
-        for (const placed of page.cards) {
-          const el = cardElement(t.template, byId.get(placed.id)!, mode, t.deck.resolveAsset);
-          el.classList.add('print-card');
-          ready.push(el.ready);
-          sheet.append(h('div', { class: 'print-cell', style: `left:${placed.x}mm;top:${placed.y}mm;width:${layout.cell.width}mm;height:${layout.cell.height}mm` }, el));
+    printRules.textContent = `@page { size: ${size.width}mm ${size.height}mm; margin: 0; }`;
+    const checks: (() => Promise<unknown>)[] = [];
+    const sheets: HTMLElement[] = [];
+    try {
+      for (const t of chosen()) {
+        const { mode, layout } = printSetup(t.template.def, paper.value as Paper, bleed.checked);
+        const cards = cardsOf(t);
+        const byId = new Map(cards.map((c) => [c.id, c]));
+        const fronts = printPages(expandCounts(cards), layout);
+        const backPages = duplex.checked ? duplexBackPages(fronts, layout, (id) => id) : [];
+        const pages = fronts.flatMap((page, i) => [{ page, back: false }, ...(backPages[i] ? [{ page: backPages[i]!, back: true }] : [])]);
+        const templates = new Map<string, LoadedTemplate>();
+        for (const { page, back } of pages) {
+          const sheet = h('div', { class: 'print-page', style: `width:${layout.paper.width}mm;height:${layout.paper.height}mm` });
+          for (const placed of page.cards) {
+            const card = byId.get(placed.id)!;
+            const spec = back ? t.deck.backOf(card) : undefined;
+            if (back && spec === undefined) continue;
+            const ref = spec === undefined ? null : resolveBack(lib.library, t.deck, spec);
+            const cell = h('div', { class: 'print-cell', style: `left:${placed.x}mm;top:${placed.y}mm;width:${layout.cell.width}mm;height:${layout.cell.height}mm` });
+            sheet.append(cell);
+            if (ref?.kind === 'image') {
+              const image = h('img', { src: ref.url, alt: '', style: 'display:block;width:100%;height:100%;object-fit:cover' });
+              cell.append(image);
+              checks.push(() => image.decode());
+              continue;
+            }
+            let template = t.template;
+            if (back) {
+              if (ref?.kind !== 'template') throw new Error(`Nie znaleziono rewersu „${spec}”.`);
+              template = templates.get(ref.id) ?? await loadTemplate(lib.library, ref.id);
+              templates.set(ref.id, template);
+              const front = t.template.def;
+              if (template.def.size.width !== front.size.width || template.def.size.height !== front.size.height || (mode === 'bleed' && template.def.bleed !== front.bleed)) {
+                throw new Error(`Awers i rewers „${t.name}” muszą mieć ten sam rozmiar i spad do druku dwustronnego.`);
+              }
+            }
+            const el = cardElement(template, card, mode, t.deck.resolveAsset);
+            el.back = back;
+            el.classList.add('print-card');
+            checks.push(async () => {
+              const report = await el.ready;
+              if (report?.overflows.length) throw new Error(`Tekst karty „${card.id}” nie mieści się (${back ? 'rewers' : 'awers'}).`);
+              if (report?.missingIcons.length) throw new Error(`Karta „${card.id}”: brak ikon ${report.missingIcons.join(', ')}.`);
+            });
+            cell.append(el);
+          }
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('viewBox', `0 0 ${layout.paper.width} ${layout.paper.height}`);
+          svg.setAttribute('class', 'print-marks');
+          for (const m of page.marks) {
+            const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            line.setAttribute('x1', String(m.x1));
+            line.setAttribute('y1', String(m.y1));
+            line.setAttribute('x2', String(m.x2));
+            line.setAttribute('y2', String(m.y2));
+            line.setAttribute('stroke', '#000');
+            line.setAttribute('stroke-width', '0.15');
+            svg.append(line);
+          }
+          sheet.append(svg);
+          sheets.push(sheet);
         }
-        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('viewBox', `0 0 ${layout.paper.width} ${layout.paper.height}`);
-        svg.setAttribute('class', 'print-marks');
-        for (const m of page.marks) {
-          const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-          line.setAttribute('x1', String(m.x1));
-          line.setAttribute('y1', String(m.y1));
-          line.setAttribute('x2', String(m.x2));
-          line.setAttribute('y2', String(m.y2));
-          line.setAttribute('stroke', '#000');
-          line.setAttribute('stroke-width', '0.15');
-          svg.append(line);
-        }
-        sheet.append(svg);
-        printArea.append(sheet);
       }
+      if (request !== printRequest) return;
+      printArea.replaceChildren(...sheets);
+      progress.textContent = 'Przygotowanie stron do druku…';
+      await Promise.all(checks.map((check) => check()));
+      if (request !== printRequest) return;
+      progress.textContent = `Strony gotowe (${sheets.length}). Ustaw skalę 100%${duplex.checked ? ' i obracanie przy długiej krawędzi' : ''}.`;
+      print.hidden = sheets.length === 0;
+    } catch (err) {
+      if (request !== printRequest) return;
+      resetPrint();
+      progress.textContent = errorText(err);
     }
-    progress.textContent = 'Przygotowanie stron do druku…';
-    await Promise.all(ready);
-    progress.textContent = `Strony gotowe (${printArea.children.length}). „Drukuj / zapisz PDF” otwiera okno drukowania; wybierz „Zapisz jako PDF”, skala 100%.`;
-    print.hidden = false;
   };
   const print = button('Drukuj / zapisz PDF', () => window.print(), { class: 'primary' });
   print.hidden = true;
@@ -246,6 +298,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
   return h(
     'main',
     { class: 'page export-page' },
+    printRules,
     ...head,
     h('p', { class: 'lead' }, `Eksport w stylu „${style.label}”${multi ? ' (inny styl: przełącznik wyżej)' : ''}. Działa bez publikowania, także dla prywatnej gry.`),
     filter,
@@ -254,7 +307,7 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
     progress,
     h('section', { class: 'export-section' }, h('h2', {}, 'PNG kart'), h('p', { class: 'muted small' }, `Każda karta osobno, ${SNAP_WIDTH} px szerokości, bez spadu.`), button('Renderuj PNG', renderPng, { class: 'primary' }), pngBox),
     h('section', { class: 'export-section' }, h('h2', {}, 'Tabletop Simulator'), h('p', { class: 'muted small' }, 'Arkusze do „Custom Deck”: karty według liczby kopii, ostatnie pole na rewers.'), button('Zrób arkusze TTS', renderTts), ttsBox),
-    h('section', { class: 'export-section print-section' }, h('h2', {}, 'PDF do druku'), h('p', { class: 'muted small' }, 'Karty w prawdziwym rozmiarze z liniami cięcia. Spad: tło wychodzi poza linię cięcia (mniej kart na stronie).'), h('div', { class: 'controls' }, h('label', {}, 'Papier ', paper), h('label', { class: 'check' }, bleed, ' Spad'), button('Przygotuj strony', renderPrint), print), printArea),
+    h('section', { class: 'export-section print-section' }, h('h2', {}, 'PDF do druku'), h('p', { class: 'muted small' }, 'Karty w prawdziwym rozmiarze z liniami cięcia. Spad: tło wychodzi poza linię cięcia (mniej kart na stronie).'), h('div', { class: 'controls' }, h('label', {}, 'Papier ', paper), h('label', { class: 'check' }, bleed, ' Spad'), h('label', { class: 'check' }, duplex, ' Dwustronnie'), button('Przygotuj strony', renderPrint), print), printArea),
     engine,
     assistantPanel({ view: 'export', game: gameId, refresh: ctx.rerender }),
   );

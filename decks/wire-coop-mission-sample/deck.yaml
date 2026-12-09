@@ -1,0 +1,38 @@
+# Original demo mission demonstrating front fields, a cable badge and a template back.
+name: Wire Co-op — misje
+template: wire-coop-mission-front
+back: wire-coop-mission-back
+lang: pl
+
+cards:
+  - id: first-cut
+    number: 1
+    title: Pierwsze cięcie
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    failure_limit: 3
+    story: "W ciemnej rozdzielni słychać tylko trzask przekaźników. Zespół musi zaufać sobie nawzajem."
+    components: |
+      **Kable:** od :cable|1: do :cable|12:, po 4 sztuki każdej wartości.
+      **Na stole:** 4 stojaki (5 przy 5 graczach), po 2 żetony każdej wartości i po 1 karcie pomocnika na gracza.
+    setup: |
+      Rozdajcie kable zakryte na 4 stojaki (5 przy 5 graczach), po kolei od kapitana. Każdy układa swoje rosnąco i widzi tylko własne. Każdy bierze kartę pomocnika i oznacza żetonem jeden swój kabel.
+    two_players: |
+      Przy 2 graczach każdy prowadzi 2 stojaki: kapitan 1 i 3, drugi gracz 2 i 4.
+    rules: |
+      **CEL**
+      Wspólnie przetnijcie wszystkie kable, zanim popełnicie trzeci błąd.
+
+      **PRZYGOTOWANIE**
+      Rozdajcie 48 kabli na stojaki według awersu. Przy 3 graczach kapitan dostaje stojaki 1 i 4, pozostali po jednym. Przy 4–5 graczach każdy ma jeden stojak. Każdy oznacza żetonem jeden własny kabel.
+
+      **TURA**
+      **Strzał:** wskaż cudzy zakryty kabel i jeden swój. Jeśli oba mają tę samą wartość, np. :cable|5:, przetnij je. Przy pudle dodaj błąd, ujawnij własny kabel i oznacz cel żetonem, jeśli jest dostępny.
+
+      **Cięcie solo:** przetnij wszystkie kable danej wartości, jeśli masz je wszystkie na swoich stojakach.
+
+      **Pomocnik (raz w grze):** wskaż dwa kable na tym samym cudzym stojaku i jeden swój. Rozlicz strzał dla pierwszego pasującego kabla; jeśli żaden nie pasuje, rozlicz pudło wobec pierwszego wskazanego.
+
+      **KONIEC GRY**
+      Wygrywacie po przecięciu wszystkich kabli. Przegrywacie po trzecim błędzie albo gdy nikt nie może wykonać akcji.

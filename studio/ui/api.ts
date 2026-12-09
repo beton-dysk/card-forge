@@ -149,6 +149,7 @@ export const api = {
   game: async (id: string): Promise<GameView> => (await request('GET', `/api/games/${encodeURIComponent(id)}`)).json(),
   createGame: async (game: unknown, id?: string): Promise<SaveResult> => (await request('POST', '/api/games', ...jsonBody({ game, ...(id ? { id } : {}) }))).json(),
   saveGame: async (id: string, body: GameSaveInput): Promise<SaveResult> => (await request('PUT', `/api/games/${encodeURIComponent(id)}`, ...jsonBody(body))).json(),
+  installSampleMission: async (): Promise<void> => { await request('POST', '/api/games/bomba/sample-mission'); },
   deleteGame: async (id: string): Promise<{ removed: string[] }> => (await request('DELETE', `/api/games/${encodeURIComponent(id)}`)).json(),
   publishGame: async (id: string): Promise<{ game: string; decks: string[]; templates: string[]; files: string[]; drafts: { types: string[]; cards: number } }> =>
     (await request('POST', `/api/games/${encodeURIComponent(id)}/publish`)).json(),

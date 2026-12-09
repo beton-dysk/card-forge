@@ -14,6 +14,7 @@
  * the type; reordering edits deck.yaml through the file API (comments survive).
  */
 import { typeAssetId, typeStyleAssetId, type GameDef, type GameType } from '../../src/schema.ts';
+import { loadBackTemplates, type LoadedTemplate } from '../../src/loader.ts';
 import { checkTypeCard, sampleTypeCard } from '../server/game-compile.ts';
 import { api, ApiError, type CardsView, type CardView } from './api.ts';
 import { assistantPanel } from './assistant.ts';
@@ -71,7 +72,8 @@ const details = (err: unknown) => (err instanceof ApiError ? err.details : []);
 const message = (err: unknown) => [errorText(err), ...details(err)].join('\n');
 
 export async function elementView(gameId: string, typeId: string, ctx: ViewContext, gallery = false): Promise<HTMLElement> {
-  const [gameView, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
+  const gameView = await api.game(gameId);
+  const lib = await loadStudioLibrary();
   const game = gameView.game;
   const crumbs = (here: string) => breadcrumbs([{ label: 'Gry', href: '#/' }, { label: game?.name ?? gameId, href: gameHash(gameId) }, { label: here }]);
   if (!game) return h('main', { class: 'page' }, crumbs(typeId), h('h1', {}, 'Gra ma błędy'), h('pre', { class: 'error' }, gameView.problems.join('\n')));
@@ -102,8 +104,14 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
   const key = `${gameId}/${type.id}`;
   // The preview shows the style picked in the switcher; the cards are the same in every style.
   const style = shownStyle(gameId, game.styles);
-  const inStyle = type.designs[style.id] !== undefined;
   let { template, deck } = await loadTypeAssets(lib, gameId, type.id, style.id);
+  const inStyle = template !== null;
+  let backs: Map<string, LoadedTemplate> = deck ? await loadBackTemplates(lib.library, deck).catch(() => new Map()) : new Map();
+  const backOf = (i: number) => {
+    const saved = deck?.cards.find((entry) => entry.id === rows[i]?.saved);
+    const back = saved ? deck?.backOf(saved) : deck?.back;
+    return back ? backs.get(back) ?? null : null;
+  };
   const choices = initial.choices;
   let rows = initial.cards.map(toRow);
   let queue = Promise.resolve(true);
@@ -190,7 +198,11 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
       showDeckProblems(view.deckProblems);
       showTotal();
       // The first card created the deck: load it (art paths resolve against it).
-      if (!hadDeck && rows.length) ({ template, deck } = await loadTypeAssets(await loadStudioLibrary(), gameId, type.id, style.id));
+      if (!hadDeck && rows.length) {
+        const latest = await loadStudioLibrary();
+        ({ template, deck } = await loadTypeAssets(latest, gameId, type.id, style.id));
+        if (deck) backs = await loadBackTemplates(latest.library, deck).catch(() => new Map());
+      }
       if (done) ctx.status(done, 'ok');
       return Math.max(0, rows.findIndex((r) => r.id === select));
     } catch (err) {
@@ -312,7 +324,7 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
       }
       if (field.kind === 'amounts' || field.kind === 'effects') return popoverCell(row, field, label, edit);
       const text = Array.isArray(value) ? listToText(value) : value === undefined || value === null ? '' : String(value);
-      return textCell({
+      const rendered = textCell({
         label,
         value: text,
         multiline: field.kind === 'richtext' || text.includes('\n'),
@@ -328,6 +340,23 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
         },
         ...(field.kind === 'art' ? { picture: { list: pictures.id, resolve: (path: string) => look().resolveAsset(path) } } : {}),
       });
+      if (field.kind === 'richtext' && (backOf(i)?.icons.has('cable') || template?.icons.has('cable'))) {
+        const area = rendered.querySelector('textarea')!;
+        const picker = h('select', { ariaLabel: `Wstaw oznaczenie kabla: ${label}` },
+          h('option', { value: '', textContent: 'Wstaw kabel…' }),
+          ...Array.from({ length: 12 }, (_, n) => h('option', { value: String(n + 1), textContent: String(n + 1) })),
+        );
+        picker.addEventListener('change', () => {
+          if (!picker.value) return;
+          area.setRangeText(`:cable|${picker.value}:`, area.selectionStart, area.selectionEnd, 'end');
+          picker.value = '';
+          area.focus();
+          area.dispatchEvent(new Event('input'));
+          edit.save();
+        });
+        rendered.append(picker);
+      }
+      return rendered;
     };
 
     /** Missing and wrong values by field id: live from the type, then the server's answer. */
@@ -405,6 +434,7 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
       ctx,
       lang: 'pl',
       look,
+      backLook: backOf,
       ...(inStyle ? {} : { missing: () => missingDesign(gameId, type.id, style) }),
       addLabel: 'Nowa karta',
       index: rows.findIndex((r) => r.id === selected.get(key)),

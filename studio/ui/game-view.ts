@@ -78,7 +78,8 @@ function valueObject(v: RawValue): Exclude<RawValue, string> {
 export type GameViewTab = 'elements' | 'settings';
 
 export async function gameView(gameId: string, ctx: ViewContext, tab: GameViewTab = 'elements'): Promise<HTMLElement> {
-  const [view, lib] = await Promise.all([api.game(gameId), loadStudioLibrary()]);
+  const view = await api.game(gameId);
+  const lib = await loadStudioLibrary();
   const raw = view.game ? rawGame(parse(view.text)) : ((parse(view.text) ?? {}) as RawGame);
   if (!view.game) {
     return h(
@@ -598,6 +599,61 @@ function page(
     return li;
   };
 
+  const expansionVariants = (set: SetInfo) => {
+    const id = set.id.slice('expansion:'.length);
+    const variants = game.expansions[id]?.variants ?? [];
+    const candidates = view.types.filter((type) => type.counts.base && type.counts[set.id]);
+    const editor = h('div', {});
+    const panel = h('details', {}, h('summary', {}, `Warianty podstawki (${variants.length})`),
+      h('ul', {}, ...variants.map((variant) => h('li', {}, `${variant.element}: ${variant.base} → ${variant.card} `,
+        button('Usuń zastąpienie', () => void saveFresh((fresh) => {
+          const expansion = fresh.expansions?.[id];
+          if (expansion) expansion.variants = expansion.variants?.filter((entry) =>
+            entry.element !== variant.element || entry.base !== variant.base);
+        }, 'Usunięto zastąpienie.'), { class: 'small' }),
+      ))),
+      editor,
+    );
+    if (!candidates.length) {
+      editor.append(h('p', { class: 'muted small' }, 'Dodaj kartę do podstawki i kartę-wariant do tego dodatku w obrębie tego samego elementu.'));
+      return panel;
+    }
+    const element = h('select', { ariaLabel: 'Element wariantu' }, ...candidates.map((type) => h('option', { value: type.id, textContent: type.name })));
+    const base = h('select', { ariaLabel: 'Karta podstawowa' });
+    const card = h('select', { ariaLabel: 'Karta wariantu' });
+    const status = h('p', { class: 'muted small', role: 'status' });
+    const save = button('Zastąp kartę', () => {
+      const variant = { element: element.value, base: base.value, card: card.value };
+      void saveFresh((fresh) => {
+        const expansion = fresh.expansions?.[id];
+        if (!expansion) throw new Error('Dodatek już nie istnieje.');
+        expansion.variants = [...(expansion.variants ?? []).filter((entry) =>
+          entry.element !== variant.element || (entry.base !== variant.base && entry.card !== variant.card)), variant];
+      }, 'Dodano zastąpienie.');
+    });
+    const load = async () => {
+      const selected = element.value;
+      save.disabled = true;
+      try {
+        const { cards } = await api.cards(gameId, selected);
+        if (element.value !== selected) return;
+        const options = (from: string) => cards.filter((entry) => entry.set === from).map((entry) => h('option', { value: entry.id, textContent: entry.id }));
+        base.replaceChildren(...options('base'));
+        card.replaceChildren(...options(set.id));
+        save.disabled = !base.value || !card.value;
+        status.textContent = '';
+      } catch (err) {
+        if (selected === element.value) status.textContent = errorText(err);
+      }
+    };
+    save.disabled = true;
+    element.addEventListener('change', () => void load());
+    panel.addEventListener('toggle', () => { if (panel.open) void load(); });
+    editor.append(h('p', { class: 'muted small' }, 'Gdy zaznaczysz dodatek, wariant zastąpi kartę z podstawki. Jeśli dwa dodatki zastępują tę samą kartę, wygrywa ostatni na liście dodatków.'),
+      h('div', { class: 'row' }, h('label', {}, 'Element ', element), h('label', {}, 'Zamiast ', base), h('label', {}, 'Pokaż ', card), save), status);
+    return panel;
+  };
+
   const setSection = (set: SetInfo): HTMLElement => {
     const own = view.types.filter((t) => t.set === set.id);
     const guests = view.types.filter((t) => t.set !== set.id && (t.counts[set.id] ?? 0) > 0);
@@ -625,6 +681,7 @@ function page(
       set.id === 'draft' ? h('p', { class: 'muted small' }, 'Pracownia: elementy i karty w przygotowaniu. Galeria i Eksport pokazują je tylko po zaznaczeniu; Publikuj nigdy ich nie obejmuje.') : null,
       empty ? h('p', { class: 'muted' }, hint) : h('ul', { class: 'type-list' }, ...own.map(typeItem), ...guests.map((t) => guestItem(t, set))),
       h('div', { class: 'row' }, h('a', { class: 'button small', href: newElementHash(gameId, undefined, set.id) }, 'Nowy element tutaj'), removeExpansion),
+      expansion ? expansionVariants(set) : null,
     );
     section.dataset.set = set.id;
     return section;
@@ -696,7 +753,18 @@ function page(
           h(
             'div',
             { class: 'controls game-actions' },
-            h('a', { class: 'button primary', href: newElementHash(gameId) }, 'Nowy element'),
+             h('a', { class: 'button primary', href: newElementHash(gameId) }, 'Nowy element'),
+             gameId === 'bomba' && !view.types.some((type) => type.id === 'missions')
+               ? button('Dodaj przykładową misję', async () => {
+                   if (dirty()) return ctx.status('Najpierw zapisz zmiany gry.', 'error');
+                   try {
+                     await api.installSampleMission();
+                     location.hash = elementHash(gameId, 'missions');
+                   } catch (err) {
+                     ctx.status(errorText(err), 'error');
+                   }
+                 })
+               : null,
             newExpansion,
             publish,
             button('Opisz grę asystentowi', () => presetAssistant(`Gra ${game.name} ma `)),

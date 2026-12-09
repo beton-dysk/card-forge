@@ -94,7 +94,7 @@ export interface RawGame {
   /** Looks of the whole game; the first is the default. */
   styles?: Record<string, RawStyle>;
   /** Expansions: id -> label. */
-  expansions?: Record<string, { label?: string }>;
+  expansions?: Record<string, { label?: string; variants?: { element: string; base: string; card: string }[] }>;
   variables?: Record<string, RawVariable>;
   /** Effect types of `effects` fields: id -> label, params, text. */
   effects?: Record<string, RawEffect>;

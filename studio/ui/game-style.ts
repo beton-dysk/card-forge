@@ -72,6 +72,7 @@ export function missingDesign(gameId: string, typeId: string, style: { label: st
 export function styleSwitcher(gameId: string, view: { game: { styles: Record<string, { label: string }> } | null; text: string }, ctx: ViewContext): HTMLElement | null {
   if (!view.game) return null;
   const styles = Object.entries(view.game.styles).map(([id, s]) => ({ id, label: s.label }));
+  const defaultStyle = styles[0]?.id;
   const current = currentStyle(gameId, view.game.styles);
   const busy = () => {
     if (!ctx.isDirty()) return false;
@@ -98,7 +99,7 @@ export function styleSwitcher(gameId: string, view: { game: { styles: Record<str
   };
 
   const select = h('select', { ariaLabel: 'Styl gry' });
-  for (const s of styles) select.append(h('option', { value: s.id, textContent: s.label }));
+  for (const s of styles) select.append(h('option', { value: s.id, textContent: `${s.label}${s.id === defaultStyle ? ' (domyślny)' : ''}` }));
   select.value = current;
   select.addEventListener('change', () => {
     if (ctx.isDirty() && !confirm('Masz niezapisane zmiany. Przełączyć styl mimo to?')) {
@@ -114,7 +115,7 @@ export function styleSwitcher(gameId: string, view: { game: { styles: Record<str
 
   const name = h('input', { type: 'text', placeholder: 'np. Anime', autocomplete: 'off', ariaLabel: 'Nazwa stylu' });
   const copy = h('select', { ariaLabel: 'Wygląd na start' });
-  copy.append(h('option', { value: '', textContent: 'nic (elementy bez wyglądu)' }));
+  copy.append(h('option', { value: '', textContent: 'dziedzicz wygląd domyślny' }));
   for (const s of styles) copy.append(h('option', { value: s.id, textContent: `skopiuj wygląd ze stylu „${s.label}”` }));
   const message = h('p', { class: 'error small', hidden: true });
   const dialog = h('dialog', { class: 'style-dialog', ariaLabel: 'Nowy styl' });
@@ -133,7 +134,7 @@ export function styleSwitcher(gameId: string, view: { game: { styles: Record<str
   });
   dialog.append(
     h('h2', {}, 'Nowy styl'),
-    h('p', { class: 'muted small' }, 'Styl to osobny wygląd całej gry (np. podstawowy, anime). Dane kart są wspólne; każdy element dostaje w stylu własny wygląd.'),
+    h('p', { class: 'muted small' }, 'Dane kart są wspólne. Element bez własnego wyglądu w tym stylu dziedziczy wygląd domyślny gry.'),
     h('label', {}, 'Nazwa ', name),
     h('label', {}, 'Na start ', copy),
     message,
@@ -142,7 +143,7 @@ export function styleSwitcher(gameId: string, view: { game: { styles: Record<str
   const newStyle = button('Nowy styl', () => {
     if (busy()) return;
     name.value = '';
-    copy.value = current;
+    copy.value = '';
     message.hidden = true;
     dialog.showModal();
     name.focus();
@@ -169,9 +170,18 @@ export function styleSwitcher(gameId: string, view: { game: { styles: Record<str
       return styleList(raw)[0]!.id;
     }, `Usunięto styl „${label}”.`);
   }, { class: 'small', title: styles.length <= 1 ? 'Gra musi mieć co najmniej jeden styl' : '' });
-  remove.disabled = styles.length <= 1;
+  remove.disabled = current === defaultStyle;
 
-  const box = h('div', { class: 'style-switcher' }, h('label', {}, 'Styl ', select), newStyle, rename, remove, dialog);
+  const makeDefault = current !== defaultStyle ? button('Ustaw jako domyślny', () => {
+    if (busy()) return;
+    if (!confirm(`Ustawić „${label}” jako styl domyślny? Elementy bez własnego wyglądu będą go dziedziczyć.`)) return;
+    void save((raw) => {
+      const entries = Object.entries(raw.styles ?? {});
+      raw.styles = Object.fromEntries([...entries.filter(([id]) => id === current), ...entries.filter(([id]) => id !== current)]);
+      return current;
+    }, `Styl „${label}” jest domyślny.`);
+  }, { class: 'small' }) : null;
+  const box = h('div', { class: 'style-switcher' }, h('label', {}, 'Styl ', select), newStyle, rename, makeDefault, remove, dialog);
   box.dataset.style = current;
   return box;
 }
