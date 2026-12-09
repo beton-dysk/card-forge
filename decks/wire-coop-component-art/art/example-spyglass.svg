@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240">
+  <g transform="rotate(-22 160 120)" stroke="#26343a" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <!-- telescoping tube -->
+    <path d="M73 100h153v40H73z" fill="#718c97"/>
+    <path d="M91 108h112v24H91z" fill="#d9e0dc" stroke-width="4"/>
+    <path d="M52 91h41v58H52q-14 0-14-29t14-29Z" fill="#c56a58"/>
+    <path d="M222 91h35v58h-35z" fill="#607f8b"/>
+    <path d="M253 82h29v76h-29z" fill="#c56a58"/>
+    <ellipse cx="282" cy="120" rx="12" ry="38" fill="#dce4de"/>
+    <ellipse cx="282" cy="120" rx="6" ry="26" fill="#93b0b3" stroke-width="4"/>
+    <path d="M65 105v30m168-29v28" stroke="#e6e1d5" stroke-width="4"/>
+    <path d="M144 103v34m17-34v34" stroke="#26343a" stroke-width="4"/>
+    <!-- focus wheel -->
+    <path d="M157 140v22h25v-22" fill="#d8c27d"/>
+    <path d="M162 146v10m8-10v10m8-10v10" stroke="#26343a" stroke-width="3"/>
+  </g>
+  <path d="M86 190q73 25 148 0" fill="none" stroke="#a4b4b4" stroke-width="3" stroke-dasharray="3 8"/>
+  <circle cx="72" cy="186" r="4" fill="#c56a58"/>
+  <circle cx="248" cy="186" r="4" fill="#c56a58"/>
+</svg>

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240">
+  <g stroke="#26343a" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <!-- paired signal lamps -->
+    <path d="M52 140h216v58H52z" fill="#607f8b"/>
+    <path d="M67 154h85v30H67zM168 154h85v30h-85z" fill="#dce3dd" stroke-width="5"/>
+    <circle cx="109.5" cy="169" r="12" fill="#c56a58"/>
+    <circle cx="210.5" cy="169" r="12" fill="#d8c27d"/>
+    <path d="M109 136v-18m101 18v-18" stroke="#26343a" stroke-width="6"/>
+    <path d="M96 116q14-17 27 0m74 0q14-17 27 0" fill="none" stroke="#718c97" stroke-width="5"/>
+    <!-- twin toggles -->
+    <path d="M77 202v16m166-16v16" stroke="#26343a" stroke-width="7"/>
+    <path d="M64 220h26m140 0h26" stroke="#718c97" stroke-width="8"/>
+    <!-- central paired cable loop -->
+    <path d="M115 87c0-22 18-37 40-37 18 0 28 12 28 26 0 21-31 29-31 48M205 87c0-22-18-37-40-37-18 0-28 12-28 26 0 21 31 29 31 48" fill="none" stroke="#c56a58" stroke-width="7"/>
+    <circle cx="160" cy="126" r="7" fill="#d9e0dc"/>
+    <path d="M135 91l14 15m36-15-14 15" stroke="#26343a" stroke-width="5"/>
+  </g>
+  <path d="M56 91h26m156 0h26" stroke="#9aadb0" stroke-width="3" stroke-dasharray="3 6"/>
+</svg>

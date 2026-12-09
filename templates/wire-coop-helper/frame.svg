@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 69 94">
+  <defs>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#f4f0e7"/>
+      <stop offset="1" stop-color="#e5e3dc"/>
+    </linearGradient>
+    <pattern id="grain" width="2.4" height="2.4" patternUnits="userSpaceOnUse">
+      <circle cx=".45" cy=".5" r=".22" fill="#647780" opacity=".24"/>
+      <circle cx="1.75" cy="1.7" r=".18" fill="#647780" opacity=".16"/>
+    </pattern>
+  </defs>
+  <rect width="69" height="94" fill="url(#paper)"/>
+  <path d="M0 0H69V14.5L58 17H0Z" fill="#718c97"/>
+  <path d="M0 0H69V14.5L58 17H0Z" fill="url(#grain)"/>
+  <path d="M0 16.8H58L69 14.5" fill="none" stroke="#26343a" stroke-width="1.15"/>
+  <path d="M0 15.4H57L68 13.2" fill="none" stroke="#f5f0e4" stroke-width=".65"/>
+  <path d="M3.3 19.2H65.7V51.4H3.3Z" fill="#d7dedc" stroke="#334950" stroke-width=".9"/>
+  <path d="M4.7 20.6H64.3V50H4.7Z" fill="#e9e8df"/>
+  <path d="M4.7 20.6H64.3V50H4.7Z" fill="url(#grain)" opacity=".55"/>
+  <path d="M0 53.2H69V82.6H0Z" fill="#f6f1e6"/>
+  <path d="M0 53.2H69V82.6H0Z" fill="url(#grain)" opacity=".45"/>
+  <path d="M4.4 52.7H64.6M4.4 82.8H64.6" stroke="#718c97" stroke-width=".7"/>
+  <path d="M0 86.2H69V94H0Z" fill="#aab9ba"/>
+  <path d="M0 86.2H69V94H0Z" fill="url(#grain)"/>
+  <text x="34.5" y="90.5" text-anchor="middle" font-family="Oswald, sans-serif" font-size="2.75" font-weight="600" letter-spacing=".28" fill="#26343a">KABLE  •  POMOCNIK</text>
+  <circle cx="62.7" cy="7.5" r="4.45" fill="#e7e2d6" stroke="#26343a" stroke-width=".9"/>
+  <path d="M60.1 7.4h5.2M62.7 4.8v5.2" stroke="#718c97" stroke-width=".8" stroke-linecap="round"/>
+</svg>

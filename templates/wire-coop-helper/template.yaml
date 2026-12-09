@@ -1,0 +1,42 @@
+# Compact helper front: a role portrait, bold name band and readable ability box.
+name: Wire Co-op helper
+description: Original 63 × 88 mm helper front with role art and rich-text ability.
+size: { width: 63, height: 88 }
+bleed: 3
+safe: 3
+radius: 3
+
+fonts:
+  - { family: Oswald, weight: 600 }
+  - { family: Oswald, weight: 700 }
+  - { family: Source Sans 3, weight: 400 }
+  - { family: Source Sans 3, weight: 600 }
+  - { family: Source Sans 3, weight: 700 }
+
+vars:
+  ink: "#26343a"
+  blue: "#557482"
+
+styles:
+  title: { font: Oswald, weight: 600, size: 11, lineHeight: 1, color: "#fff9ee", transform: uppercase, letterSpacing: 0.025 }
+  text: { font: Source Sans 3, weight: 400, size: 8.2, lineHeight: 1.15, color: "var(--ink)", paragraphSpacing: 0.22 }
+  keyword: { font: Source Sans 3, weight: 700, color: "var(--blue)" }
+
+layers:
+  - { id: frame, type: image, src: frame.svg, box: [-3, -3, 69, 94], fit: fill }
+  - id: title
+    type: text
+    field: title
+    style: title
+    box: [4.5, 3, 47, 9]
+    valign: middle
+    fit: { mode: shrink, min: 7 }
+    maxLines: 1
+  - { id: art, type: art, field: art, box: [5, 16.5, 53, 34], fit: contain }
+  - id: text
+    type: richtext
+    field: text
+    style: text
+    box: [6, 54, 51, 27]
+    valign: middle
+    fit: { mode: shrink, min: 6.2 }
