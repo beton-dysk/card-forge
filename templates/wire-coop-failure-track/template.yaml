@@ -1,0 +1,19 @@
+name: Wire Co-op failure counter
+description: "Printable shared failure counter. Use one marker and the mission's failure limit."
+size: { width: 180, height: 40 }
+bleed: 2
+safe: 2
+radius: 1.5
+fonts:
+  - { family: Oswald, weight: 700 }
+styles:
+  title: { font: Oswald, weight: 700, size: 10, color: "#fff1df", transform: uppercase, letterSpacing: 0.05 }
+layers:
+  - { id: frame, type: image, src: frame.svg, box: [-2, -2, 184, 44], fit: fill }
+  - id: title
+    type: text
+    field: title
+    style: title
+    box: [7, 4, 150, 8]
+    valign: middle
+    maxLines: 1

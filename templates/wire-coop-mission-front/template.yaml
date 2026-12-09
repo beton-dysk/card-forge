@@ -26,6 +26,8 @@ structured:
   min_players: { kind: data }
   max_players: { kind: data }
   wire_copies: { kind: data }
+  hazard_copies: { kind: data }
+  neutral_copies: { kind: data }
   failure_limit: { kind: data }
 layers:
   - { id: frame, type: image, src: frame.svg, box: [-3, -3, 71, 106], fit: fill }

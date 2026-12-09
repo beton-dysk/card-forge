@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 78">
+  <defs>
+    <linearGradient id="tray" x2="0" y2="1">
+      <stop stop-color="#94a7aa"/>
+      <stop offset="1" stop-color="#e2dfd4"/>
+    </linearGradient>
+  </defs>
+  <rect width="184" height="78" rx="2" fill="#29383c"/>
+  <rect x="3" y="3" width="178" height="72" rx="1.5" fill="url(#tray)" stroke="#f0ecdf" stroke-width=".6"/>
+  <g transform="translate(5 19)" fill="#f0ede2" stroke="#54696f" stroke-width=".5">
+    <rect width="13.5" height="45" rx="1"/><rect x="14.1" width="13.5" height="45" rx="1"/>
+    <rect x="28.2" width="13.5" height="45" rx="1"/><rect x="42.3" width="13.5" height="45" rx="1"/>
+    <rect x="56.4" width="13.5" height="45" rx="1"/><rect x="70.5" width="13.5" height="45" rx="1"/>
+    <rect x="84.6" width="13.5" height="45" rx="1"/><rect x="98.7" width="13.5" height="45" rx="1"/>
+    <rect x="112.8" width="13.5" height="45" rx="1"/><rect x="126.9" width="13.5" height="45" rx="1"/>
+    <rect x="141" width="13.5" height="45" rx="1"/><rect x="155.1" width="13.5" height="45" rx="1"/>
+  </g>
+  <g text-anchor="middle" font-family="sans-serif" font-size="2.8" font-weight="700" fill="#354950">
+    <text x="11.75" y="27">1</text><text x="25.85" y="27">2</text><text x="39.95" y="27">3</text>
+    <text x="54.05" y="27">4</text><text x="68.15" y="27">5</text><text x="82.25" y="27">6</text>
+    <text x="96.35" y="27">7</text><text x="110.45" y="27">8</text><text x="124.55" y="27">9</text>
+    <text x="138.65" y="27">10</text><text x="152.75" y="27">11</text><text x="166.85" y="27">12</text>
+  </g>
+  <g stroke="#677b7e" stroke-width=".42">
+    <path d="M5 68h174"/>
+    <path d="M5 71h174" stroke-dasharray="1.4 1"/>
+  </g>
+</svg>

@@ -102,10 +102,13 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   counts of elements and cards. Existing standalone decks, designs and templates are linked
   in the collapsed „Narzędzia zaawansowane” section. „Nowa gra” creates an empty game and
   „Importuj grę” previews and applies a [game bundle](#pakiet-gry).
-- **Bomba** offers „Uzupełnij zestaw startowy Bomby” when the starter components are missing.
-  It adds two editable missions, numbered wires, helpers and equipment without replacing
-  existing cards. Publishing the game lets Boardgame Studio match helper and equipment art by
-  the existing game-engine card IDs; printed text is edited independently of engine effects.
+- **Bomba** offers „Uzupełnij zestaw startowy Bomby” when starter components are missing.
+  It adds three editable missions, 48 numbered wires, 11 red hazard wires, 22 yellow neutral
+  wires, 24 value markers, five helpers, four equipment cards and printable progress/failure
+  tracks and stand aids without replacing existing cards. The third mission exercises the
+  engine's hazard and neutral-wire rules. Publishing lets Boardgame Studio match wire, marker,
+  helper and equipment art by engine keys; live tracks, stands, token counts, uses and rules
+  remain driven by game state.
 - **Game, tab Elementy** (`#/game/<game>`, `game-view.ts`): the elements grouped by set
   ([Zestawy](#zestawy)): „Gra podstawowa”, one section per „Dodatek: <nazwa>” and
   „Pracownia”, each headed by its counts (elements in it, cards in it). Each element has a

@@ -754,7 +754,12 @@ function page(
             'div',
             { class: 'controls game-actions' },
              h('a', { class: 'button primary', href: newElementHash(gameId) }, 'Nowy element'),
-             gameId === 'bomba' && (['wires', 'helpers', 'equipment'].some((id) => !view.types.some((type) => type.id === id)) || !game.types.find((type) => type.id === 'missions')?.fields.some((field) => field.id === 'diagram'))
+             gameId === 'bomba' && (
+               ['wires', 'markers', 'cut-track', 'failure-track', 'wire-stands', 'hazard-wires', 'neutral-wires', 'helpers', 'equipment']
+                 .some((id) => !view.types.some((type) => type.id === id))
+               || !['diagram', 'hazard_copies', 'neutral_copies'].every((fieldId) =>
+                 game.types.find((type) => type.id === 'missions')?.fields.some((field) => field.id === fieldId))
+             )
                ? button('Uzupełnij zestaw startowy Bomby', async () => {
                    if (dirty()) return ctx.status('Najpierw zapisz zmiany gry.', 'error');
                    try {
@@ -762,7 +767,8 @@ function page(
                      ctx.status('Uzupełniono zestaw. Wybierz „Publikuj”, żeby udostępnić karty w Kablach.', 'ok');
                      ctx.rerender();
                    } catch (err) {
-                     ctx.status(errorText(err), 'error');
+                     const details = err instanceof ApiError && err.details.length ? `\n${err.details.join('\n')}` : '';
+                     ctx.status(`${errorText(err)}${details}`, 'error');
                    }
                  })
                : null,

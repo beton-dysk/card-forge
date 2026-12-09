@@ -62,7 +62,7 @@ import {
   type DeckDocument,
 } from '../ui/deck-doc.ts';
 import { flattenCard } from '../../src/structured.ts';
-import { BOMBA_COMPONENTS } from './bomba-components.ts';
+import { BOMBA_COMPONENTS, BOMBA_PRINT_AIDS } from './bomba-components.ts';
 import {
   autoBind,
   bindingLabel,
@@ -551,6 +551,8 @@ export class Games {
         { id: 'min_players', label: 'Silnik: minimum graczy', kind: 'number', required: true, range: [2, 5] },
         { id: 'max_players', label: 'Silnik: maksimum graczy', kind: 'number', required: true, range: [2, 5] },
         { id: 'wire_copies', label: 'Silnik: liczba kabli na wartość', kind: 'number', required: true, range: [1, 4] },
+        { id: 'hazard_copies', label: 'Silnik: czerwone kable zagrożenia', kind: 'number', range: [0, 1] },
+        { id: 'neutral_copies', label: 'Silnik: żółte kable neutralne', kind: 'number', range: [0, 2] },
         { id: 'failure_limit', label: 'Silnik: limit błędów', kind: 'number', required: true, range: [1, 999] },
       ];
       const migrated = migrateGameRaw(raw).raw;
@@ -566,6 +568,10 @@ export class Games {
         });
       } else if (isPlain(existing) && Array.isArray(existing.fields) && isPlain(existing.designs)) {
         const bound = Object.entries(existing.designs).filter(([, value]) => designRef(value).design === 'wire-coop-mission-front');
+        for (const id of ['hazard_copies', 'neutral_copies']) {
+          const field = fields.find((candidate) => candidate.id === id)!;
+          if (!existing.fields.some((candidate) => isPlain(candidate) && candidate.id === id)) existing.fields.push(field);
+        }
         if (bound.length && !existing.fields.some((field) => isPlain(field) && field.id === diagramField.id)) {
           existing.fields.push(diagramField);
           for (const [style, value] of bound) {
@@ -579,6 +585,20 @@ export class Games {
         fields: [{ id: 'number', label: 'Numer kabla', kind: 'number', required: true, range: [1, 12] }],
         designs: { [defaultStyle]: { design: 'wire-coop-numbered-wire', bind: { number: 'number' } } },
       });
+      const markerValues = Array.from({ length: 12 }, (_, index) => index + 1);
+      if (!game.types.some((type) => type.id === 'markers')) types.push({
+        id: 'markers', name: 'Żetony oznaczenia kabli', kind: 'tokens',
+        fields: [{ id: 'number', label: 'Wartość', kind: 'number', required: true, range: [1, 12] }],
+        designs: { [defaultStyle]: { design: 'wire-coop-mark-token', bind: { number: 'number' } } },
+      });
+      for (const component of BOMBA_PRINT_AIDS) {
+        if (game.types.some((type) => type.id === component.id)) continue;
+        types.push({
+          id: component.id, name: component.name, kind: component.kind,
+          fields: component.fields,
+          designs: { [defaultStyle]: { design: component.design, bind: 'bind' in component ? component.bind : Object.fromEntries(component.fields.map(({ id: field }) => [field, field])) } },
+        });
+      }
       for (const component of BOMBA_COMPONENTS) {
         if (game.types.some((type) => type.id === component.id)) continue;
         types.push({
@@ -606,7 +626,10 @@ export class Games {
         for (const row of rows) {
           const index = cardIds(doc).indexOf(String(row.id));
           if (index >= 0) {
-            if (row.diagram && !cardRaw(doc, index).diagram) setCardValue(doc, index, 'diagram', row.diagram);
+            const previous = cardRaw(doc, index);
+            for (const key of ['diagram', 'hazard_copies', 'neutral_copies'] as const) {
+              if (row[key] !== undefined && previous[key] === undefined) setCardValue(doc, index, key, row[key]);
+            }
             continue;
           }
           if (!cardIds(doc).some((_, i) => Number(cardRaw(doc, i).number) === row.number)) appendCard(doc, row);
@@ -621,14 +644,30 @@ export class Games {
       }
       const wires = this.typeOf(parsed.game, id, 'wires');
       const wireFile = typeDeckFile(id, wires.id);
-      const wireDesign = Object.values(wires.designs).includes('wire-coop-numbered-wire');
+      const hasDesign = (type: GameType, design: string) =>
+        Object.values(type.designs).some((value) => designRef(value).design === design);
+      const wireDesign = hasDesign(wires, 'wire-coop-numbered-wire');
       if (wireDesign && !(await this.workspace.has(wireFile))) {
         const cards = Array.from({ length: 12 }, (_, i) => ({ id: `wire-${i + 1}`, number: i + 1, count: 4 }));
         await this.workspace.write(wireFile, typeDeckYaml(id, parsed.game, wires, cards));
       }
+      const markers = this.typeOf(parsed.game, id, 'markers');
+      const markerFile = typeDeckFile(id, markers.id);
+      if (hasDesign(markers, 'wire-coop-mark-token') && !(await this.workspace.has(markerFile))) {
+        await this.workspace.write(markerFile, typeDeckYaml(id, parsed.game, markers, markerValues.map((number) => ({
+          id: `mark-${number}`, number, count: 2,
+        }))));
+      }
+      for (const component of BOMBA_PRINT_AIDS) {
+        const type = this.typeOf(parsed.game, id, component.id);
+        if (!hasDesign(type, component.design)) continue;
+        const file = typeDeckFile(id, type.id);
+        if (await this.workspace.has(file)) continue;
+        await this.workspace.write(file, typeDeckYaml(id, parsed.game, type, [...component.cards]));
+      }
       for (const component of BOMBA_COMPONENTS) {
         const type = this.typeOf(parsed.game, id, component.id);
-        if (!Object.values(type.designs).includes(component.design)) continue;
+        if (!hasDesign(type, component.design)) continue;
         const file = typeDeckFile(id, type.id);
         if (await this.workspace.has(file)) continue;
         for (const card of component.cards) {

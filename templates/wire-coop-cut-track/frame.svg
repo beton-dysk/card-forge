@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 46">
+  <defs>
+    <linearGradient id="steel" x2="0" y2="1">
+      <stop stop-color="#9cabb0"/>
+      <stop offset="1" stop-color="#d3d3c7"/>
+    </linearGradient>
+  </defs>
+  <rect width="184" height="46" rx="2" fill="#283438"/>
+  <rect x="3" y="3" width="178" height="40" rx="1.5" fill="url(#steel)" stroke="#e7e3d6" stroke-width=".7"/>
+  <g font-family="sans-serif" font-weight="700" font-size="2.7" fill="#26363b" text-anchor="middle" transform="translate(5 12)">
+    <g id="value">
+      <rect width="13.7" height="29" rx="1" fill="#e9e5d9" stroke="#52666d" stroke-width=".35"/>
+      <circle cx="3.9" cy="11" r="1.8" fill="#f5f1e5" stroke="#586c72" stroke-width=".4"/>
+      <circle cx="9.8" cy="11" r="1.8" fill="#f5f1e5" stroke="#586c72" stroke-width=".4"/>
+      <circle cx="3.9" cy="21" r="1.8" fill="#f5f1e5" stroke="#586c72" stroke-width=".4"/>
+      <circle cx="9.8" cy="21" r="1.8" fill="#f5f1e5" stroke="#586c72" stroke-width=".4"/>
+    </g>
+    <text x="6.85" y="6">1</text>
+    <use href="#value" x="14.4"/><text x="21.25" y="6">2</text>
+    <use href="#value" x="28.8"/><text x="35.65" y="6">3</text>
+    <use href="#value" x="43.2"/><text x="50.05" y="6">4</text>
+    <use href="#value" x="57.6"/><text x="64.45" y="6">5</text>
+    <use href="#value" x="72"/><text x="78.85" y="6">6</text>
+    <use href="#value" x="86.4"/><text x="93.25" y="6">7</text>
+    <use href="#value" x="100.8"/><text x="107.65" y="6">8</text>
+    <use href="#value" x="115.2"/><text x="122.05" y="6">9</text>
+    <use href="#value" x="129.6"/><text x="136.45" y="6">10</text>
+    <use href="#value" x="144"/><text x="150.85" y="6">11</text>
+    <use href="#value" x="158.4"/><text x="165.25" y="6">12</text>
+  </g>
+</svg>

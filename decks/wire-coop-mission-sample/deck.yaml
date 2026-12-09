@@ -11,6 +11,8 @@ cards:
     min_players: 2
     max_players: 5
     wire_copies: 4
+    hazard_copies: 0
+    neutral_copies: 0
     failure_limit: 3
     story: "W ciemnej rozdzielni słychać tylko trzask przekaźników. Zespół musi zaufać sobie nawzajem."
     components: |
@@ -42,6 +44,8 @@ cards:
     min_players: 2
     max_players: 4
     wire_copies: 4
+    hazard_copies: 0
+    neutral_copies: 0
     failure_limit: 2
     story: Zapasowy układ zasilania trzyma się na słowo honoru. Możecie sobie pozwolić na jeden fałszywy ruch; potem zgaśnie cała rozdzielnia.
     components: ":cable|1: – :cable|12: ×4   :mission-stand|4:   :mission-mark|2:   :mission-helper|1:"
@@ -63,3 +67,31 @@ cards:
       **PRZYKŁAD**
 
       Jeśli znasz pozycję cudzego kabla :cable|5: i masz własny :cable|5:, wskaż je razem, żeby przeciąć parę.
+  - id: colored-circuit
+    number: 3
+    title: Kolorowy obwód
+    min_players: 2
+    max_players: 4
+    wire_copies: 4
+    hazard_copies: 1
+    neutral_copies: 1
+    failure_limit: 4
+    story: W rozdzielni pojawiły się przewody bez zwykłych numerów. Sprawdźcie kolory, zanim wykonacie pierwsze cięcie.
+    components: |
+      :cable|1: – :cable|12: ×4
+      **Czerwone:** 11 kabli zagrożenia · **żółte:** 11 neutralnych
+    setup: |
+      Rozdajcie wszystkie 70 kabli na stojaki i ułóżcie je rosnąco według widocznych numerów.
+    diagram: art/setup-diagram.svg
+    rules: |
+      **CZERWONE KABLE**
+
+      Czerwone kable są niebezpieczne. Ich ujawnienie natychmiast kończy grę porażką.
+
+      **ŻÓŁTE KABLE**
+
+      Żółte kable nie mają numeru. Można je przeciąć, ale nie dostarczają wartości do puli oznaczeń.
+
+      **CEL**
+
+      Przetnijcie wszystkie numerowane i żółte kable. Unikajcie przecięcia choćby jednego czerwonego.

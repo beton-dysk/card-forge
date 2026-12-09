@@ -34,3 +34,67 @@ export const BOMBA_COMPONENTS = [
     ].map((card) => ({ ...card, art: `art/${card.id}.svg` })),
   },
 ] as const;
+
+export const BOMBA_PRINT_AIDS = [
+  {
+    id: 'hazard-wires',
+    name: 'Kable czerwone · niebezpieczne',
+    kind: 'cards',
+    design: 'wire-coop-hazard-wire',
+    bind: { label: 'label' },
+    fields: [
+      { id: 'position', label: 'Pozycja sortowania', kind: 'number', required: true, range: [1, 12] },
+      { id: 'label', label: 'Numer na kablu', kind: 'text', required: true },
+    ],
+    cards: Array.from({ length: 11 }, (_, index) => {
+      const position = index + 1.5;
+      return { id: `hazard-${String(position).replace('.', '-')}`, position, label: String(position), count: 1 };
+    }),
+  },
+  {
+    id: 'neutral-wires',
+    name: 'Kable żółte · neutralne',
+    kind: 'cards',
+    design: 'wire-coop-neutral-wire',
+    bind: { label: 'label' },
+    fields: [
+      { id: 'position', label: 'Pozycja sortowania', kind: 'number', required: true, range: [1, 12] },
+      { id: 'label', label: 'Numer na kablu', kind: 'text', required: true },
+    ],
+    cards: Array.from({ length: 11 }, (_, index) => {
+      const position = index + 1.25;
+      return { id: `neutral-${String(position).replace('.', '-')}`, position, label: String(position), count: 2 };
+    }),
+  },
+  {
+    id: 'cut-track',
+    name: 'Pasek przeciętych kabli',
+    kind: 'board',
+    design: 'wire-coop-cut-track',
+    fields: [{ id: 'title', label: 'Nazwa paska', kind: 'text', required: true }],
+    cards: [{ id: 'cut-track', title: 'Postęp cięcia' }],
+  },
+  {
+    id: 'failure-track',
+    name: 'Pasek błędów',
+    kind: 'board',
+    design: 'wire-coop-failure-track',
+    fields: [{ id: 'title', label: 'Nazwa paska', kind: 'text', required: true }],
+    cards: [{ id: 'failure-track', title: 'Limit błędów' }],
+  },
+  {
+    id: 'wire-stands',
+    name: 'Paski stojaków',
+    kind: 'board',
+    design: 'wire-coop-wire-stand',
+    fields: [
+      { id: 'number', label: 'Numer stojaka', kind: 'number', required: true, range: [1, 5] },
+      { id: 'label', label: 'Podpis', kind: 'text', required: true },
+    ],
+    cards: Array.from({ length: 5 }, (_, index) => ({
+      id: `stand-${index + 1}`,
+      number: index + 1,
+      label: `STOJAK ${index + 1} · UKŁADAJ ROSNĄCO`,
+    })),
+  },
+] as const;
