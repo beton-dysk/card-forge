@@ -57,8 +57,7 @@ export const BOMBA_MODULE_CARDS = [
     "name": "Limit tur",
     "rules": "• Dodatek do celu.\n\n• Macie 15 tur na wygraną.\n\n• Tura to jedna czynność jednego gracza. 18 tur: +1, 15 tur: +2, 12 tur: +3.",
     "points": "+1–3",
-    "option": "Pasuje do A1, A2, A3, A6.",
-    "not_with": "Nie z: A0"
+    "option": "Pasuje do A1, A2, A3, A6."
   },
   {
     "id": "b1",

@@ -26,13 +26,13 @@ varsBy:
     ZDOLNOŚĆ: { accent: "#9a4f5c" }
     GENERATOR: { accent: "#46596a" }
 styles:
-  title: { font: Saira Condensed, weight: 700, size: 12.5, lineHeight: 0.98, color: "#fbfdfe", transform: uppercase, letterSpacing: 0.02 }
+  title: { font: Saira Condensed, weight: 700, size: 15, lineHeight: 0.96, color: "#fbfdfe", transform: uppercase, letterSpacing: 0.02 }
   code: { font: Saira Condensed, weight: 700, size: 24, lineHeight: 1, color: "var(--ink)", align: center }
   category: { font: Saira Condensed, weight: 700, size: 10, lineHeight: 1, color: "#fbfdfe", transform: uppercase, letterSpacing: 0.1 }
   points: { font: Saira Condensed, weight: 700, size: 13, lineHeight: 1, color: "#fbfdfe", align: center }
-  body: { font: Saira, weight: 400, size: 7.6, lineHeight: 1.2, color: "var(--ink)", paragraphSpacing: 0.4 }
-  option: { font: Saira, weight: 600, size: 7.2, lineHeight: 1.15, color: "var(--ink)" }
-  footer: { font: Saira, weight: 600, italic: true, size: 6.8, lineHeight: 1.1, color: "var(--bullet)" }
+  body: { font: Saira, weight: 400, size: 9.2, lineHeight: 1.18, color: "var(--ink)", paragraphSpacing: 0.5 }
+  option: { font: Saira, weight: 600, size: 8.4, lineHeight: 1.15, color: "var(--ink)" }
+  footer: { font: Saira, weight: 600, italic: true, size: 7.6, lineHeight: 1.1, color: "var(--bullet)" }
   keyword: { font: Saira, weight: 600, color: "var(--accent)" }
 layers:
   - { id: frame, type: image, src: frame.svg, box: [-3, -3, 71, 106], fit: fill }
@@ -43,7 +43,7 @@ layers:
     box: [4, 2.4, 41, 11]
     valign: middle
     maxLines: 2
-    fit: { mode: shrink, min: 8.5 }
+    fit: { mode: shrink, min: 10 }
   - id: code
     type: text
     field: code
@@ -74,8 +74,8 @@ layers:
     type: richtext
     field: rules
     style: body
-    box: [4, 30, 57.5, 45]
-    fit: { mode: shrink, min: 6 }
+    box: [4, 29.5, 57.5, 46]
+    fit: { mode: shrink, min: 7 }
   - { id: option-panel, type: image, src: option-panel.svg, box: [1, 76.8, 63, 13.4], fit: fill, when: option }
   - id: option
     type: richtext
@@ -83,7 +83,7 @@ layers:
     style: option
     box: [6, 77.8, 55.5, 11.4]
     valign: middle
-    fit: { mode: shrink, min: 5.8 }
+    fit: { mode: shrink, min: 7 }
     when: option
   - id: not_with
     type: text
