@@ -62,7 +62,7 @@ import {
   type DeckDocument,
 } from '../ui/deck-doc.ts';
 import { flattenCard } from '../../src/structured.ts';
-import { BOMBA_COMPONENTS, BOMBA_PRINT_AIDS } from './bomba-components.ts';
+import { BOMBA_COMPONENTS, BOMBA_LEGACY_SEEDS, BOMBA_PRINT_AIDS } from './bomba-components.ts';
 import {
   autoBind,
   bindingLabel,
@@ -184,6 +184,8 @@ export interface GameView {
   text: string;
   problems: string[];
   types: TypeStatus[];
+  /** Bomba only: the starter set can be completed or refreshed (installSampleMission would change something). */
+  starterUpdate?: boolean;
 }
 
 export interface DesignInfo {
@@ -600,6 +602,16 @@ export class Games {
         });
       }
       for (const component of BOMBA_COMPONENTS) {
+        const present = types.find((type) => isPlain(type) && type.id === component.id);
+        if (isPlain(present) && Array.isArray(present.fields) && isPlain(present.designs)) {
+          const added = component.fields.filter((field) => !(present.fields as unknown[]).some((own) => isPlain(own) && own.id === field.id));
+          present.fields.push(...added);
+          for (const [style, value] of Object.entries(present.designs)) {
+            const design = designRef(value);
+            if (design.design !== component.design || !added.length) continue;
+            present.designs[style] = { design: design.design, bind: { ...design.bind, ...Object.fromEntries(added.map(({ id: field }) => [field, field])) } };
+          }
+        }
         if (game.types.some((type) => type.id === component.id)) continue;
         types.push({
           id: component.id, name: component.name, fields: component.fields,
@@ -669,7 +681,7 @@ export class Games {
         const type = this.typeOf(parsed.game, id, component.id);
         if (!hasDesign(type, component.design)) continue;
         const file = typeDeckFile(id, type.id);
-        if (await this.workspace.has(file)) continue;
+        if (await this.workspace.has(file) && !this.isLegacySeed(component.id, parseDeck(await this.workspace.readText(file)))) continue;
         for (const card of component.cards) {
           const asset = `decks/${typeAssetId(id, type.id)}/${card.art}`;
           if (!(await this.workspace.has(asset))) {
@@ -687,7 +699,44 @@ export class Games {
     const r = await this.read(id);
     if (!r.game) return { id, game: null, text: r.text, problems: r.problems, types: [] };
     const statuses = await this.compileAll(id, r.game, { createDecks: false, write: refresh });
-    return { id, game: r.game, text: r.text, problems: statuses.flatMap((s) => s.problems.map((p) => `${s.id}: ${p}`)), types: statuses };
+    const starterUpdate = id === 'bomba' ? await this.starterPending(r.game) : undefined;
+    return { id, game: r.game, text: r.text, problems: statuses.flatMap((s) => s.problems.map((p) => `${s.id}: ${p}`)), types: statuses, ...(starterUpdate === undefined ? {} : { starterUpdate }) };
+  }
+
+  /** True when every card of a component deck is an unedited card of an earlier seed version. */
+  private isLegacySeed(componentId: string, doc: DeckDocument): boolean {
+    const ids = cardIds(doc);
+    if (!ids.length) return false;
+    return (BOMBA_LEGACY_SEEDS[componentId] ?? []).some((seed) => ids.every((_, i) => {
+      const raw = cardRaw(doc, i);
+      const keys = Object.keys(raw).filter((key) => raw[key] !== undefined);
+      return seed.some((card) => keys.length === Object.keys(card).length && keys.every((key) => String(raw[key]) === String(card[key])));
+    }));
+  }
+
+  /** Whether installSampleMission would add or refresh anything in the Bomba game. */
+  private async starterPending(game: GameDef): Promise<boolean> {
+    const id = 'bomba';
+    try {
+      const wanted = ['wires', 'markers', ...BOMBA_PRINT_AIDS.map((c) => c.id), ...BOMBA_COMPONENTS.map((c) => c.id)];
+      if (wanted.some((type) => !game.types.some((own) => own.id === type))) return true;
+      const missions = game.types.find((type) => type.id === 'missions');
+      if (!missions) return true;
+      if (!['diagram', 'hazard_copies', 'neutral_copies'].every((field) => missions.fields.some((own) => own.id === field))) return true;
+      for (const component of BOMBA_COMPONENTS) {
+        const type = game.types.find((own) => own.id === component.id)!;
+        if (component.fields.some((field) => !type.fields.some((own) => own.id === field.id))) return true;
+        const doc = await this.deckDoc(id, type);
+        if (doc && this.isLegacySeed(component.id, doc)) return true;
+      }
+      const { lib } = await this.library();
+      const sample = await loadDeck(lib, 'wire-coop-mission-sample');
+      const doc = await this.deckDoc(id, missions);
+      const numbers = new Set(doc ? cardIds(doc).map((_, i) => Number(cardRaw(doc, i).number)) : []);
+      return sample.cards.some((card) => !numbers.has(Number(card.number)));
+    } catch {
+      return false;
+    }
   }
 
   /* ---------------------------------------------------------------- designs */
