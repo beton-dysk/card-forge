@@ -1,4 +1,5 @@
-# Original demo mission demonstrating front fields, a cable badge and a template back.
+# Original demo missions: front fields (story, component icon row, bullet setup, diagram,
+# two-player panel) and the bullet rules side. All texts and icons are original.
 name: Wire Co-op — misje
 template: wire-coop-mission-front
 back: wire-coop-mission-back
@@ -15,29 +16,27 @@ cards:
     neutral_copies: 0
     failure_limit: 3
     story: "W ciemnej rozdzielni słychać tylko trzask przekaźników. Zespół musi zaufać sobie nawzajem."
-    components: |
-      :cable|1: – :cable|12: ×4   :mission-stand|4:   :mission-mark|2:   :mission-helper|1:
+    components: ":cable|1:–:cable|12:~×4   :mission-stand|4:   :mission-mark|2:   :mission-helper|1:"
     setup: |
-      Rozdajcie kable zakryte na 4 stojaki (5 przy 5 graczach), po kolei od kapitana. Każdy układa swoje rosnąco i widzi tylko własne. Każdy bierze kartę pomocnika i oznacza żetonem jeden swój kabel.
-    two_players: |
-      :mission-helper|2: **2 graczy:** kapitan ma stojaki 1 i 3, drugi gracz 2 i 4.
+      • Rozdajcie [[kable]] zakryte na 4 stojaki (5 przy 5 graczach), po kolei od kapitana.
+
+      • Każdy układa swoje kable rosnąco i widzi tylko własne.
+
+      • Każdy bierze kartę [[pomocnika]] i oznacza [[żetonem]] jeden swój kabel.
+    two_players: ":players: **2 graczy:** kapitan ma stojaki 1 i 3, drugi gracz 2 i 4."
     diagram: art/setup-diagram.svg
     rules: |
-      **CEL**
-      Wspólnie przetnijcie wszystkie kable, zanim popełnicie trzeci błąd.
+      • **Cel:** wspólnie przetnijcie wszystkie [[kable]], zanim popełnicie trzeci [[błąd]].
 
-      **PRZYGOTOWANIE**
-      Rozdajcie 48 kabli na stojaki według awersu. Przy 3 graczach kapitan dostaje stojaki 1 i 4, pozostali po jednym. Przy 4–5 graczach każdy ma jeden stojak. Każdy oznacza żetonem jeden własny kabel.
+      • **Przygotowanie:** rozdajcie 48 kabli na stojaki według awersu. Przy 3 graczach kapitan dostaje stojaki 1 i 4, pozostali po jednym. Przy 4–5 graczach każdy ma jeden stojak.
 
-      **TURA**
-      **Strzał:** wskaż cudzy zakryty kabel i jeden swój. Jeśli oba mają tę samą wartość, np. :cable|5:, przetnij je. Przy pudle dodaj błąd, ujawnij własny kabel i oznacz cel żetonem, jeśli jest dostępny.
+      • **Strzał:** wskaż cudzy zakryty kabel i jeden swój. Jeśli oba mają tę samą wartość, np. :cable|5:, przetnij je. Przy pudle dodaj [[błąd]], ujawnij własny kabel i oznacz cel [[żetonem]], jeśli jest dostępny.
 
-      **Cięcie solo:** przetnij wszystkie kable danej wartości, jeśli masz je wszystkie na swoich stojakach.
+      • **Cięcie solo:** przetnij wszystkie kable danej wartości, jeśli masz je wszystkie na swoich stojakach.
 
-      **Pomocnik (raz w grze):** wskaż dwa kable na tym samym cudzym stojaku i jeden swój. Rozlicz strzał dla pierwszego pasującego kabla; jeśli żaden nie pasuje, rozlicz pudło wobec pierwszego wskazanego.
+      • **Pomocnik (raz w grze):** wskaż dwa kable na tym samym cudzym stojaku i jeden swój. Rozlicz strzał dla pierwszego pasującego kabla; jeśli żaden nie pasuje, rozlicz pudło wobec pierwszego wskazanego.
 
-      **KONIEC GRY**
-      Wygrywacie po przecięciu wszystkich kabli. Przegrywacie po trzecim błędzie albo gdy nikt nie może wykonać akcji.
+      • **Koniec gry:** wygrywacie po przecięciu wszystkich kabli. Przegrywacie po trzecim błędzie albo gdy nikt nie może wykonać akcji.
   - id: tight-margin
     number: 2
     title: Zapas na jeden błąd
@@ -48,25 +47,23 @@ cards:
     neutral_copies: 0
     failure_limit: 2
     story: Zapasowy układ zasilania trzyma się na słowo honoru. Możecie sobie pozwolić na jeden fałszywy ruch; potem zgaśnie cała rozdzielnia.
-    components: ":cable|1: – :cable|12: ×4   :mission-stand|4:   :mission-mark|2:   :mission-helper|1:"
+    components: ":cable|1:–:cable|12:~×4   :mission-stand|4:   :mission-mark|2:   :mission-helper|1:"
     setup: |
-      • Rozdajcie 48 kabli na cztery stojaki i posortujcie je rosnąco.
+      • Rozdajcie 48 [[kabli]] na cztery stojaki i posortujcie je rosnąco.
 
-      • Przy trzech graczach kapitan bierze stojaki 1 i 4. Każdy oznacza swój kabel i dostaje pomocnika.
+      • Przy trzech graczach kapitan bierze stojaki 1 i 4.
+
+      • Każdy oznacza swój kabel [[żetonem]] i dostaje [[pomocnika]].
     diagram: art/order-diagram.svg
-    two_players: ":mission-helper|2: **2 graczy:** kapitan ma stojaki 1 i 3, drugi gracz 2 i 4."
+    two_players: ":players: **2 graczy:** kapitan ma stojaki 1 i 3, drugi gracz 2 i 4."
     rules: |
-      **CEL**
+      • **Cel:** przetnijcie wszystkie [[kable]]. Drugi [[błąd]] kończy misję porażką.
 
-      Przetnijcie wszystkie kable. Drugi błąd kończy misję porażką.
+      • **Tura:** wybierz strzał, cięcie solo albo jednorazową akcję [[pomocnika]].
 
-      **TURA**
+      • Przy pudle dolicz [[błąd]], ujawnij własny wskazany kabel i oznacz cel, jeśli został [[żeton]] jego wartości.
 
-      Wybierz strzał, cięcie solo albo jednorazową akcję pomocnika. Przy pudle dolicz błąd, ujawnij własny wskazany kabel i oznacz cel, jeśli został żeton jego wartości.
-
-      **PRZYKŁAD**
-
-      Jeśli znasz pozycję cudzego kabla :cable|5: i masz własny :cable|5:, wskaż je razem, żeby przeciąć parę.
+      *Przykład:* jeśli znasz pozycję cudzego kabla :cable|5: i masz własny :cable|5:, wskaż je razem, żeby przeciąć parę.
   - id: colored-circuit
     number: 3
     title: Kolorowy obwód
@@ -77,21 +74,15 @@ cards:
     neutral_copies: 1
     failure_limit: 4
     story: W rozdzielni pojawiły się przewody bez zwykłych numerów. Sprawdźcie kolory, zanim wykonacie pierwsze cięcie.
-    components: |
-      :cable|1: – :cable|12: ×4
-      **Czerwone:** 11 kabli zagrożenia · **żółte:** 11 neutralnych
+    components: ":cable|1:–:cable|12:~×4   :wire-red:~×11   :wire-yellow:~×11"
     setup: |
-      Rozdajcie wszystkie 70 kabli na stojaki i ułóżcie je rosnąco według widocznych numerów.
+      • Wmieszajcie 11 [[czerwonych]] i 11 [[żółtych]] kabli między numerowane.
+
+      • Rozdajcie wszystkie 70 kabli na stojaki i ułóżcie je rosnąco według widocznych numerów.
     diagram: art/setup-diagram.svg
     rules: |
-      **CZERWONE KABLE**
+      • **Czerwone kable** są niebezpieczne. Ujawnienie [[czerwonego]] kabla natychmiast kończy grę porażką.
 
-      Czerwone kable są niebezpieczne. Ich ujawnienie natychmiast kończy grę porażką.
+      • **Żółte kable** nie mają numeru. Można je przeciąć, ale nie dostarczają wartości do puli oznaczeń.
 
-      **ŻÓŁTE KABLE**
-
-      Żółte kable nie mają numeru. Można je przeciąć, ale nie dostarczają wartości do puli oznaczeń.
-
-      **CEL**
-
-      Przetnijcie wszystkie numerowane i żółte kable. Unikajcie przecięcia choćby jednego czerwonego.
+      • **Cel:** przetnijcie wszystkie numerowane i [[żółte]] kable. Unikajcie przecięcia choćby jednego [[czerwonego]].

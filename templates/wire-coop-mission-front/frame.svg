@@ -1,32 +1,60 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 71 106">
   <defs>
-    <linearGradient id="header" x2="0" y2="1">
-      <stop stop-color="#b0c2c9"/>
-      <stop offset="1" stop-color="#839da8"/>
+    <radialGradient id="paper" cx=".5" cy=".46" r=".72">
+      <stop offset="0" stop-color="#e6ebed"/>
+      <stop offset=".62" stop-color="#d9e0e3"/>
+      <stop offset="1" stop-color="#c2ccd1"/>
+    </radialGradient>
+    <linearGradient id="band" x2="1">
+      <stop offset="0" stop-color="#6f8796"/>
+      <stop offset=".7" stop-color="#94a9b5"/>
+      <stop offset="1" stop-color="#aebec7"/>
     </linearGradient>
-    <pattern id="dots" width="1.55" height="1.55" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
-      <circle cx=".35" cy=".35" r=".24" fill="#2d4f5d" opacity=".19"/>
+    <linearGradient id="bar" x2="1">
+      <stop offset="0" stop-color="#5d7483"/>
+      <stop offset=".75" stop-color="#8299a6"/>
+      <stop offset="1" stop-color="#a2b4be"/>
+    </linearGradient>
+    <linearGradient id="sheen" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".22"/>
+      <stop offset=".55" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="fine" width="1.05" height="1.05" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <circle cx=".52" cy=".52" r=".17" fill="#3b5361"/>
     </pattern>
-    <linearGradient id="paper" x2="0" y2="1">
-      <stop stop-color="#f2eee5"/>
-      <stop offset=".78" stop-color="#e6e2d8"/>
-      <stop offset="1" stop-color="#dcdcd5"/>
-    </linearGradient>
+    <pattern id="coarse" width="1.05" height="1.05" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <circle cx=".52" cy=".52" r=".33" fill="#3b5361"/>
+    </pattern>
+    <radialGradient id="fadeWide" cx=".5" cy=".5" r=".72">
+      <stop offset=".5" stop-color="#000"/>
+      <stop offset="1" stop-color="#fff"/>
+    </radialGradient>
+    <radialGradient id="fadeNarrow" cx=".5" cy=".5" r=".72">
+      <stop offset=".74" stop-color="#000"/>
+      <stop offset="1" stop-color="#fff"/>
+    </radialGradient>
+    <mask id="wide" maskContentUnits="userSpaceOnUse"><rect width="71" height="106" fill="url(#fadeWide)"/></mask>
+    <mask id="narrow" maskContentUnits="userSpaceOnUse"><rect width="71" height="106" fill="url(#fadeNarrow)"/></mask>
   </defs>
+
+  <!-- paper with a halftone raster fading in from the edges -->
   <rect width="71" height="106" fill="url(#paper)"/>
-  <path d="M0 0H59L46 15H0Z" fill="url(#header)"/>
-  <path d="M0 0H59L46 15H0Z" fill="url(#dots)"/>
-  <path d="M0 15H46L59 0" fill="none" stroke="#f8f3e7" stroke-width="2.3"/>
-  <path d="M0 14.6H45.8L58.9 0" fill="none" stroke="#252d30" stroke-width="1.15"/>
-  <text x="60.1" y="7.8" text-anchor="middle" font-family="Oswald, sans-serif" font-size="2.65" font-weight="600" letter-spacing=".2" fill="#262e31">MISJA</text>
+  <rect width="71" height="106" fill="url(#fine)" mask="url(#wide)" opacity=".2"/>
+  <rect width="71" height="106" fill="url(#coarse)" mask="url(#narrow)" opacity=".16"/>
 
-  <path d="M0 32.3H57L52 37.4H0Z" fill="#75838a"/>
-  <path d="M0 32.3H57L52 37.4H0Z" fill="url(#dots)"/>
-  <path d="M0 37.5H52L57 32.3" fill="none" stroke="#293134" stroke-width="1.1"/>
-  <text x="7" y="36.25" font-family="Oswald, sans-serif" font-size="3.45" font-weight="600" letter-spacing=".14" fill="#fff8e8">DODATKOWE ELEMENTY MISJI</text>
-  <path d="M0 38.15H71V51H0Z" fill="#f2ead6"/>
+  <!-- title band: slanted right end, dark broken rule along its lower edge -->
+  <path d="M0 0H54.5L45 17.4H0Z" fill="url(#band)"/>
+  <path d="M0 0H54.5L45 17.4H0Z" fill="url(#sheen)"/>
+  <path d="M0 0H54.5L45 17.4H0Z" fill="url(#fine)" opacity=".16"/>
+  <path d="M0 18.1H45.4L55.3 0" fill="none" stroke="#1f282d" stroke-width="1.05" stroke-linejoin="miter"/>
+  <path d="M57.4 0L56 2.6" fill="none" stroke="#1f282d" stroke-width=".45"/>
 
-  <path d="M0 84H6V94H0ZM66 61H71V94H66Z" fill="url(#dots)"/>
-  <rect x="4" y="92.25" width="63" height="12" rx="1" fill="#aeb9bc" stroke="#293134" stroke-width="1.05"/>
-  <rect x="5.1" y="93.25" width="60.8" height="10" rx=".6" fill="none" stroke="#e9e6d9" stroke-width=".4"/>
+  <!-- mission number label -->
+  <text x="61.2" y="7.4" text-anchor="middle" font-family="Saira Condensed, sans-serif" font-size="2.55" font-weight="700" letter-spacing=".22" fill="#1f282d">MISJA</text>
+
+  <!-- section bar: additional mission components -->
+  <path d="M0 34.2H51L47.6 39.6H0Z" fill="url(#bar)"/>
+  <path d="M0 34.2H51L47.6 39.6H0Z" fill="url(#sheen)"/>
+  <path d="M0 40.25H47.9L51.6 34.4H54.2" fill="none" stroke="#1f282d" stroke-width=".55" stroke-linejoin="miter"/>
+  <text x="7" y="38.35" font-family="Saira Condensed, sans-serif" font-size="3.55" font-weight="700" letter-spacing=".1" fill="#fbfdfe">DODATKOWE ELEMENTY MISJI</text>
 </svg>
