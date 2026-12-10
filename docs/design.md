@@ -230,6 +230,7 @@ A small deterministic parser (not Markdown):
 | blank line | new paragraph |
 | single newline | line break |
 | `~` | non-breaking space |
+| `• ` at the start of a paragraph | bullet item: the mark gets its own box (coloured by the `--bullet` var, default the text colour) and wrapped lines hang under the first word |
 | `\x` | literal `x` (`\*`, `\[`, `\:`, `\~`, `\\`, ...) |
 
 `*` and `**` open only before a non-space and close only after one, so `2 * 3 * 4` stays

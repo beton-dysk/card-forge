@@ -7,3 +7,7 @@ families:
     package: "@fontsource/oswald"
   - family: Source Sans 3
     package: "@fontsource/source-sans-3"
+  - family: Saira
+    package: "@fontsource/saira"
+  - family: Saira Condensed
+    package: "@fontsource/saira-condensed"

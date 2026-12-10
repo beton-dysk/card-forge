@@ -25,3 +25,14 @@ arrow-right:
   scale: 0.7
 arrow-both:
   scale: 0.7
+wire-red:
+  scale: 1.6
+  baseline: -0.32
+  keepColors: true
+wire-yellow:
+  scale: 1.6
+  baseline: -0.32
+  keepColors: true
+players:
+  scale: 1.25
+  baseline: -0.2

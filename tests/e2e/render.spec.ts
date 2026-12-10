@@ -18,7 +18,7 @@ function trimSpec(info: DeckInfo, cells: string[], dpi: number, columns = cells.
 test('demo cards render without overflow, missing fields or missing icons', async ({ page }) => {
   const info = await openDemo(page);
   expect(info.problems).toEqual([]);
-  const { reports } = await grid(page, trimSpec(info, info.cards.map((c) => c.id), 100, 3));
+  const { reports } = await grid(page, trimSpec(info, info.cards.map((c) => c.id), 100, 4));
   expect(reports).toHaveLength(info.cards.length);
   for (const { cell, report } of reports) {
     expect(report, cell).not.toBeNull();
@@ -26,6 +26,29 @@ test('demo cards render without overflow, missing fields or missing icons', asyn
     expect.soft(report!.missingFields, cell).toEqual([]);
     expect.soft(report!.missingIcons, cell).toEqual([]);
   }
+});
+
+test('mission sample renders cleanly and bullet paragraphs hang under their first word', async ({ page }) => {
+  await page.goto('/src/export/page.html');
+  await page.waitForFunction(() => document.body.dataset.cfExport === 'ready');
+  const info = await page.evaluate(() => window.cfExport.open('wire-coop-mission-sample'));
+  expect(info.problems).toEqual([]);
+  const { reports } = await grid(page, trimSpec(info, info.cards.map((c) => c.id), 100, 4));
+  expect(reports).toHaveLength(11);
+  for (const { cell, report } of reports) {
+    expect.soft(report, cell).toMatchObject({ overflows: [], missingFields: [], missingIcons: [] });
+  }
+  const indent = await page.evaluate(() => {
+    const p = [...document.querySelectorAll<HTMLElement>('p.cf-bullet')].find((el) => el.getClientRects().length && el.textContent!.length > 60)!;
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    const lines = [...range.getClientRects()].map((r) => Math.round(r.left));
+    const mark = p.querySelector('.cf-bullet-mark')!.getBoundingClientRect();
+    return { mark: Math.round(mark.left), first: Math.round(mark.right), lefts: [...new Set(lines)].sort((a, b) => a - b) };
+  });
+  // The mark starts the line; wrapped lines start where the text after the mark does.
+  expect(indent.lefts[0]).toBe(indent.mark);
+  expect(indent.lefts).toContain(indent.first);
 });
 
 test('fitted text breaks lines identically at 150 and 300 DPI', async ({ page }) => {

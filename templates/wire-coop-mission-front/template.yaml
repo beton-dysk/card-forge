@@ -1,26 +1,30 @@
-# Mission briefing: angled headline, illustrated supply strip, setup and two-player footer.
+# Mission front: slanted title band with the number top-right, italic story, a
+# "Dodatkowe elementy misji" bar with the component icon row, bullet setup rules,
+# an optional diagram and the two-player panel. Grey-blue paper with a halftone edge.
 name: Wire Co-op mission front
 size: { width: 65, height: 100 }
 bleed: 3
 safe: 3
 radius: 3
 fonts:
-  - { family: Oswald, weight: 600 }
-  - { family: Oswald, weight: 700 }
-  - { family: Source Sans 3, weight: 400 }
-  - { family: Source Sans 3, weight: 600, style: italic }
-  - { family: Source Sans 3, weight: 700 }
+  - { family: Saira Condensed, weight: 600 }
+  - { family: Saira Condensed, weight: 700 }
+  - { family: Saira, weight: 400 }
+  - { family: Saira, weight: 600 }
+  - { family: Saira, weight: 600, style: italic }
+  - { family: Saira, weight: 700 }
 vars:
-  ink: "#252c2e"
-  badge-text: "#fffdf2"
+  ink: "#1f282d"
+  accent: "#2b7196"
+  bullet: "#4d6878"
 styles:
-  title: { font: Oswald, weight: 600, size: 11, lineHeight: 1.05, color: "#fffbef", transform: uppercase, letterSpacing: 0.045 }
-  number: { font: Oswald, weight: 700, size: 24, color: "var(--ink)", align: center }
-  story: { font: Source Sans 3, weight: 600, italic: true, size: 9, lineHeight: 1.12, color: "var(--ink)" }
-  supplies: { font: Source Sans 3, weight: 700, size: 13, lineHeight: 1.08, color: "#345768", align: center }
-  body: { font: Source Sans 3, weight: 400, size: 8.8, lineHeight: 1.14, color: "var(--ink)", paragraphSpacing: 0.28 }
-  footer: { font: Source Sans 3, weight: 700, size: 8.3, lineHeight: 1.1, color: "#222c32" }
-  keyword: { font: Source Sans 3, weight: 700, color: "#365b6b" }
+  title: { font: Saira Condensed, weight: 700, size: 12.5, lineHeight: 0.98, color: "#fbfdfe", transform: uppercase, letterSpacing: 0.02 }
+  number: { font: Saira Condensed, weight: 700, size: 29, lineHeight: 1, color: "var(--ink)", align: center }
+  story: { font: Saira, weight: 600, italic: true, size: 10, lineHeight: 1.2, color: "var(--ink)" }
+  supplies: { font: Saira Condensed, weight: 700, size: 12.5, lineHeight: 1.25, color: "var(--ink)" }
+  body: { font: Saira, weight: 400, size: 10.5, lineHeight: 1.2, color: "var(--ink)", paragraphSpacing: 0.32 }
+  footer: { font: Saira, weight: 600, size: 7.4, lineHeight: 1.15, color: "var(--ink)" }
+  keyword: { font: Saira, weight: 600, color: "var(--accent)" }
 structured:
   rules: { kind: data }
   min_players: { kind: data }
@@ -35,44 +39,45 @@ layers:
     type: text
     field: title
     style: title
-    box: [4, 1, 38, 9]
+    box: [4, 2.4, 36.5, 11]
     valign: middle
     maxLines: 2
-    fit: { mode: shrink, min: 8 }
+    fit: { mode: shrink, min: 8.5 }
   - id: number
     type: text
     field: number
     style: number
-    box: [50, 5.2, 13.5, 10.4]
+    box: [51, 4.6, 14.4, 10]
     valign: middle
     maxLines: 1
-    fit: { mode: shrink, min: 17 }
+    fit: { mode: shrink, min: 18 }
   - id: story
     type: text
     field: story
     style: story
-    box: [4, 15.2, 57, 12]
+    box: [4, 16.4, 57.5, 13.2]
     valign: middle
     fit: { mode: shrink, min: 7 }
   - id: components
     type: richtext
     field: components
     style: supplies
-    box: [4, 36.3, 57, 10.8]
+    box: [4.5, 38.4, 56.5, 10]
     valign: middle
     fit: { mode: shrink, min: 7 }
   - id: setup
     type: richtext
     field: setup
     style: body
-    box: [4, 50.1, 57, 21]
+    box: [4, 50, 57.5, 24]
     fit: { mode: shrink, min: 7 }
-  - { id: diagram, type: art, field: diagram, box: [4, 72, 57, 15.5], fit: contain, optional: true }
+  - { id: diagram, type: art, field: diagram, box: [5, 74.6, 55, 13.4], fit: contain, optional: true }
+  - { id: two-players-panel, type: image, src: two-players.svg, box: [1, 89, 63, 14], fit: fill, when: two_players }
   - id: two-players
     type: richtext
     field: two_players
     style: footer
-    box: [5, 91.1, 55, 8.2]
+    box: [5, 90.2, 55.5, 8.6]
     valign: middle
     fit: { mode: shrink, min: 7 }
     when: two_players

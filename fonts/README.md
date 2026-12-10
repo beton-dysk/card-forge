@@ -8,6 +8,8 @@ the package metadata and refuses anything else.
 |---|---|---|
 | Oswald | `@fontsource/oswald` | OFL-1.1, Copyright 2016 The Oswald Project Authors |
 | Source Sans 3 | `@fontsource/source-sans-3` | OFL-1.1 (Source Sans 3, Adobe; packaged by Google Fonts) |
+| Saira | `@fontsource/saira` | OFL-1.1, Copyright 2016 The Saira Project Authors (Omnibus-Type) |
+| Saira Condensed | `@fontsource/saira-condensed` | OFL-1.1, Copyright 2016 The Saira Project Authors (Omnibus-Type) |
 
 The full license texts ship with the packages (`node_modules/@fontsource/*/LICENSE`) and are
 copied to `dist/licenses/` by the build.

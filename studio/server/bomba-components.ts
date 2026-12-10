@@ -1,4 +1,6 @@
 /** Original printable versions of the components already supported by Wire Co-op. */
+import { BOMBA_MODULE_CARDS } from './bomba-modules.ts';
+
 const helperText = '**Podwójny wykrywacz · raz w grze**\n\nWskaż dwa zakryte kable na jednym cudzym stojaku i jeden swój. Przetnij pasującą parę (pierwszą, jeśli pasują oba). Przy pudle rozlicz błąd dla pierwszego wskazanego celu.';
 
 const title = { id: 'title', label: 'Nazwa', kind: 'text', required: true };
@@ -12,14 +14,14 @@ export const BOMBA_COMPONENTS = [
     name: 'Pomocnicy',
     design: 'wire-coop-helper',
     back: 'wire-coop-helper-back',
-    fields: [title, art, text],
+    fields: [title, { id: 'label', label: 'Podpis nad nazwą', kind: 'text', required: false }, art, text],
     cards: [
-      ['helper-sapper', 'Saper rezerwowy'],
-      ['helper-dispatcher', 'Dyspozytor nocnej zmiany'],
-      ['helper-electrician', 'Elektryk z warsztatu'],
-      ['helper-inspector', 'Inspektor linii'],
-      ['helper-apprentice', 'Uczeń rozdzielni'],
-    ].map(([id, name]) => ({ id: id!, title: name!, art: `art/${id}.svg`, text: helperText })),
+      ['helper-bury', 'Bury tropiciel'],
+      ['helper-jamnik', 'Jamnik saper'],
+      ['helper-owczarek', 'Owczarek kapitan'],
+      ['helper-kundel', 'Kundel z warsztatu'],
+      ['helper-szczeniak', 'Szczeniak na stażu'],
+    ].map(([id, name]) => ({ id: id!, title: name!, label: 'Pies pomocnik:', art: 'art/helper-dog-placeholder.svg', text: helperText })),
   },
   {
     id: 'equipment',
@@ -65,6 +67,22 @@ export const BOMBA_PRINT_AIDS = [
       const position = index + 1.25;
       return { id: `neutral-${String(position).replace('.', '-')}`, position, label: String(position), count: 2 };
     }),
+  },
+  {
+    id: 'mission-modules',
+    name: 'Moduły misji',
+    kind: 'cards',
+    design: 'wire-coop-module',
+    fields: [
+      { id: 'code', label: 'Kod (np. A2)', kind: 'text', required: true },
+      { id: 'category', label: 'Kategoria (CEL, ŚWIAT, WYZWALACZ, ZDOLNOŚĆ, GENERATOR)', kind: 'text', required: true },
+      { id: 'name', label: 'Nazwa', kind: 'text', required: true },
+      { id: 'points', label: 'Punkty trudności', kind: 'text' },
+      { id: 'rules', label: 'Zasady', kind: 'richtext', required: true },
+      { id: 'option', label: 'Wariant „Łatwiej:”', kind: 'richtext' },
+      { id: 'not_with', label: 'Nie z:', kind: 'text' },
+    ],
+    cards: BOMBA_MODULE_CARDS,
   },
   {
     id: 'cut-track',

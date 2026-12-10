@@ -1,6 +1,7 @@
-# Original compact mission card back for Wire Co-op.
+# Mission rules side: a "Dodatkowe zasady misji" bar with the mission number beside it,
+# then bullet rules (keywords coloured, inline icons) filling the card.
 name: Wire Co-op mission rules
-description: "The shared rules side of a mission card, numbered to match its front."
+description: "The rules side of a mission card, numbered to match its front."
 
 size: { width: 65, height: 100 }
 bleed: 3
@@ -8,22 +9,21 @@ safe: 3
 radius: 3
 
 fonts:
-  - { family: Oswald, weight: 400 }
-  - { family: Oswald, weight: 600 }
-  - { family: Oswald, weight: 700 }
-  - { family: Source Sans 3, weight: 400 }
-  - { family: Source Sans 3, weight: 700 }
+  - { family: Saira Condensed, weight: 700 }
+  - { family: Saira, weight: 400 }
+  - { family: Saira, weight: 400, style: italic }
+  - { family: Saira, weight: 600 }
+  - { family: Saira, weight: 700 }
 
 vars:
-  accent: "#486674"
-  paper: "#f3eddf"
-  ink: "#202b35"
+  ink: "#1f282d"
+  accent: "#2b7196"
+  bullet: "#4d6878"
 
 styles:
-  number: { font: Oswald, weight: 700, size: 24, color: "#252c2e", align: center }
-  title: { font: Oswald, weight: 600, size: 8.5, color: "#fff9ec", transform: uppercase, letterSpacing: 0.02 }
-  body: { font: Source Sans 3, weight: 400, size: 7.2, lineHeight: 1.16, color: "var(--ink)", paragraphSpacing: 0.2 }
-  keyword: { font: Source Sans 3, weight: 700, color: "var(--accent)", transform: uppercase }
+  number: { font: Saira Condensed, weight: 700, size: 17, lineHeight: 1, color: "var(--ink)", align: center }
+  body: { font: Saira, weight: 400, size: 10.5, lineHeight: 1.22, color: "var(--ink)", paragraphSpacing: 0.42 }
+  keyword: { font: Saira, weight: 600, color: "var(--accent)" }
 
 layers:
   - { id: frame, type: image, src: frame.svg, box: [-3, -3, 71, 106], fit: fill }
@@ -31,23 +31,13 @@ layers:
     type: text
     field: number
     style: number
-    box: [50, 5.2, 13.5, 10.4]
-    align: center
+    box: [53, 3.3, 12, 6.6]
     valign: middle
-    fit: { mode: shrink, min: 12 }
+    fit: { mode: shrink, min: 11 }
     maxLines: 1
-  - id: title
-    type: text
-    field: title
-    style: title
-    box: [4, 14.7, 52, 5.2]
-    valign: middle
-    fit: { mode: shrink, min: 6 }
-    maxLines: 1
-    optional: true
   - id: rules
     type: richtext
     field: rules
     style: body
-    box: [5, 25.8, 55, 66]
-    fit: { mode: shrink, min: 5.8 }
+    box: [4.5, 13.4, 56.5, 82.5]
+    fit: { mode: shrink, min: 7 }

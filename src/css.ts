@@ -61,6 +61,9 @@ export const BASE_CSS = /* css */ `
 .cf-text[data-kind="text"] .cf-text-inner { white-space: pre-line; }
 .cf-text-inner > p { margin: 0; }
 .cf-text-inner > p + p { margin-top: var(--cf-para, 0.4em); }
+.cf-text-inner > p.cf-bullet { padding-left: 0.75em; text-indent: -0.75em; }
+.cf-text-inner > p.cf-bullet * { text-indent: 0; }
+.cf-bullet-mark { display: inline-block; width: 0.75em; color: var(--bullet, currentColor); }
 .cf-card[data-fitting] .cf-text, .cf-card[data-fitting] [data-cf-layout] { visibility: hidden; }
 .cf-nowrap { white-space: nowrap; hyphens: none; -webkit-hyphens: none; }
 .cf-b { font-weight: 700; }
