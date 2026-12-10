@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 71 106">
+  <defs>
+    <radialGradient id="paper" cx=".5" cy=".46" r=".72">
+      <stop offset="0" stop-color="#e6ebed"/>
+      <stop offset=".62" stop-color="#d9e0e3"/>
+      <stop offset="1" stop-color="#c2ccd1"/>
+    </radialGradient>
+    <linearGradient id="band" x2="1">
+      <stop offset="0" stop-color="#6f8796"/>
+      <stop offset=".7" stop-color="#94a9b5"/>
+      <stop offset="1" stop-color="#aebec7"/>
+    </linearGradient>
+    <linearGradient id="sheen" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity=".22"/>
+      <stop offset=".55" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="fine" width="1.05" height="1.05" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <circle cx=".52" cy=".52" r=".17" fill="#3b5361"/>
+    </pattern>
+    <pattern id="coarse" width="1.05" height="1.05" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <circle cx=".52" cy=".52" r=".33" fill="#3b5361"/>
+    </pattern>
+    <radialGradient id="fadeWide" cx=".5" cy=".5" r=".72">
+      <stop offset=".5" stop-color="#000"/>
+      <stop offset="1" stop-color="#fff"/>
+    </radialGradient>
+    <radialGradient id="fadeNarrow" cx=".5" cy=".5" r=".72">
+      <stop offset=".74" stop-color="#000"/>
+      <stop offset="1" stop-color="#fff"/>
+    </radialGradient>
+    <mask id="wide" maskContentUnits="userSpaceOnUse"><rect width="71" height="106" fill="url(#fadeWide)"/></mask>
+    <mask id="narrow" maskContentUnits="userSpaceOnUse"><rect width="71" height="106" fill="url(#fadeNarrow)"/></mask>
+  </defs>
+
+  <!-- paper with a halftone raster fading in from the edges -->
+  <rect width="71" height="106" fill="url(#paper)"/>
+  <rect width="71" height="106" fill="url(#fine)" mask="url(#wide)" opacity=".2"/>
+  <rect width="71" height="106" fill="url(#coarse)" mask="url(#narrow)" opacity=".16"/>
+
+  <!-- title band: slanted right end, dark broken rule along its lower edge -->
+  <path d="M0 0H54.5L45 17.4H0Z" fill="url(#band)"/>
+  <path d="M0 0H54.5L45 17.4H0Z" fill="url(#sheen)"/>
+  <path d="M0 0H54.5L45 17.4H0Z" fill="url(#fine)" opacity=".16"/>
+  <path d="M0 18.1H45.4L55.3 0" fill="none" stroke="#1f282d" stroke-width="1.05" stroke-linejoin="miter"/>
+  <path d="M57.4 0L56 2.6" fill="none" stroke="#1f282d" stroke-width=".45"/>
+
+  <!-- module label above the code -->
+  <text x="61.2" y="7.4" text-anchor="middle" font-family="Saira Condensed, sans-serif" font-size="2.55" font-weight="700" letter-spacing=".22" fill="#1f282d">MODUŁ</text>
+
+  <!-- category bar, coloured by the card's --accent -->
+  <path d="M0 21.4H51L47.6 26.8H0Z" style="fill:var(--accent)"/>
+  <path d="M0 21.4H51L47.6 26.8H0Z" fill="url(#sheen)"/>
+  <path d="M0 21.4H51L47.6 26.8H0Z" fill="url(#fine)" opacity=".18"/>
+  <path d="M0 27.45H47.9L51.6 21.6H54.2" fill="none" stroke="#1f282d" stroke-width=".55" stroke-linejoin="miter"/>
+</svg>
