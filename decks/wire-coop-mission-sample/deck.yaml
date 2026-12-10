@@ -1,88 +1,226 @@
-# Original demo missions: front fields (story, component icon row, bullet setup, diagram,
-# two-player panel) and the bullet rules side. All texts and icons are original.
-name: Wire Co-op — misje
+# Christmas campaign missions 101-111, simulated in boardgame-studio (docs/christmas-missions.md).
+# Texts are original. Rules list only what differs from the base rules. The engine fields
+# mirror crates/wire-coop/data/christmas-missions.json so the published missions load.
+name: Wire Co-op — misje świąteczne
 template: wire-coop-mission-front
 back: wire-coop-mission-back
 lang: pl
 
 cards:
-  - id: first-cut
-    number: 1
-    title: Pierwsze cięcie
+  - id: xmas-collection
+    number: 101
+    title: "Kolekcja pod choinką"
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    hazard_copies: 0
+    neutral_copies: 2
+    failure_limit: 4
+    story: "Pod choinką leży więcej paczek, niż zdążycie rozpakować. Wystarczy, że z każdego rodzaju zbierzecie choć jedną parę."
+    components: ":cable|1:–:cable|12:~×4   :wire-yellow|2:"
+    setup: |
+      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 żółte (między 5 a 6). Bez czerwonych.
+
+      • *Moduły: A6*
+    rules: |
+      • Wygrywacie, gdy z każdej z 12 cyfr przetniecie co najmniej 2 kable.
+
+      • Resztę kabli, także żółte, możecie zostawić.
+  - id: xmas-gift-miss
+    number: 102
+    title: "Prezent z pomyłki"
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    hazard_copies: 1
+    neutral_copies: 2
+    failure_limit: 4
+    story: "Choinka mruga, a każda pomyłka strąca z gałęzi coś pożytecznego. Błądzenie po ciemku jeszcze się opłaca."
+    components: ":cable|1:–:cable|12:~×4   :wire-red|1:   :wire-yellow|2:"
+    setup: |
+      • **Kable:** Cyfry 1–12, po 4 sztuki, 1 czerwony (między 6 a 7), 2 żółte (między 5 a 6). Talia zdolności: Z1 Podgląd, Z2 Darmowe cięcie, Z3 Bezpiecznik, Z4 Latarka.
+
+      • *Moduły: A0 + W4*
+    rules: |
+      • Po każdej pomyłce (oprócz tej w darmowym cięciu) dobierzcie zdolność: potasujcie Z1–Z4, wylosujcie jedną i wykonajcie ją.
+
+      • Użytą kartę wsuńcie z powrotem do talii.
+  - id: xmas-quiet-night
+    number: 103
+    title: "Cicha noc"
     min_players: 2
     max_players: 5
     wire_copies: 4
     hazard_copies: 0
     neutral_copies: 0
-    failure_limit: 3
-    story: "W ciemnej rozdzielni słychać tylko trzask przekaźników. Zespół musi zaufać sobie nawzajem."
-    components: ":cable|1:–:cable|12:~×4   :mission-stand|4:   :mission-mark|2:   :mission-helper|1:"
+    failure_limit: 4
+    story: "Wszyscy już śpią, tylko wy nie. Zwykła nocna zmiana: same cyfry i żadnych niespodzianek."
+    components: ":cable|1:–:cable|12:~×4"
     setup: |
-      • Rozdajcie [[kable]] zakryte na 4 stojaki (5 przy 5 graczach), po kolei od kapitana.
-
-      • Każdy układa swoje kable rosnąco i widzi tylko własne.
-
-      • Każdy bierze kartę [[pomocnika]] i oznacza [[żetonem]] jeden swój kabel.
-    two_players: ":players: **2 graczy:** kapitan ma stojaki 1 i 3, drugi gracz 2 i 4."
-    diagram: art/setup-diagram.svg
+      • **Kable:** Cyfry 1–12, po 4 sztuki. Bez żółtych i czerwonych.
     rules: |
-      • **Cel:** wspólnie przetnijcie wszystkie [[kable]], zanim popełnicie trzeci [[błąd]].
+      • Zasady bez zmian, to rozgrzewka.
 
-      • **Przygotowanie:** rozdajcie 48 kabli na stojaki według awersu. Przy 3 graczach kapitan dostaje stojaki 1 i 4, pozostali po jednym. Przy 4–5 graczach każdy ma jeden stojak.
-
-      • **Strzał:** wskaż cudzy zakryty kabel i jeden swój. Jeśli oba mają tę samą wartość, np. :cable|5:, przetnij je. Przy pudle dodaj [[błąd]], ujawnij własny kabel i oznacz cel [[żetonem]], jeśli jest dostępny.
-
-      • **Cięcie solo:** przetnij wszystkie kable danej wartości, jeśli masz je wszystkie na swoich stojakach.
-
-      • **Pomocnik (raz w grze):** wskaż dwa kable na tym samym cudzym stojaku i jeden swój. Rozlicz strzał dla pierwszego pasującego kabla; jeśli żaden nie pasuje, rozlicz pudło wobec pierwszego wskazanego.
-
-      • **Koniec gry:** wygrywacie po przecięciu wszystkich kabli. Przegrywacie po trzecim błędzie albo gdy nikt nie może wykonać akcji.
-  - id: tight-margin
-    number: 2
-    title: Zapas na jeden błąd
+      • Życia: tyle, ilu graczy.
+  - id: xmas-lights
+    number: 104
+    title: "Lampki w rządku"
     min_players: 2
-    max_players: 4
-    wire_copies: 4
-    hazard_copies: 0
-    neutral_copies: 0
-    failure_limit: 2
-    story: Zapasowy układ zasilania trzyma się na słowo honoru. Możecie sobie pozwolić na jeden fałszywy ruch; potem zgaśnie cała rozdzielnia.
-    components: ":cable|1:–:cable|12:~×4   :mission-stand|4:   :mission-mark|2:   :mission-helper|1:"
-    setup: |
-      • Rozdajcie 48 [[kabli]] na cztery stojaki i posortujcie je rosnąco.
-
-      • Przy trzech graczach kapitan bierze stojaki 1 i 4.
-
-      • Każdy oznacza swój kabel [[żetonem]] i dostaje [[pomocnika]].
-    diagram: art/order-diagram.svg
-    two_players: ":players: **2 graczy:** kapitan ma stojaki 1 i 3, drugi gracz 2 i 4."
-    rules: |
-      • **Cel:** przetnijcie wszystkie [[kable]]. Drugi [[błąd]] kończy misję porażką.
-
-      • **Tura:** wybierz strzał, cięcie solo albo jednorazową akcję [[pomocnika]].
-
-      • Przy pudle dolicz [[błąd]], ujawnij własny wskazany kabel i oznacz cel, jeśli został [[żeton]] jego wartości.
-
-      *Przykład:* jeśli znasz pozycję cudzego kabla :cable|5: i masz własny :cable|5:, wskaż je razem, żeby przeciąć parę.
-  - id: colored-circuit
-    number: 3
-    title: Kolorowy obwód
-    min_players: 2
-    max_players: 4
+    max_players: 5
     wire_copies: 4
     hazard_copies: 1
-    neutral_copies: 1
+    neutral_copies: 2
     failure_limit: 4
-    story: W rozdzielni pojawiły się przewody bez zwykłych numerów. Sprawdźcie kolory, zanim wykonacie pierwsze cięcie.
-    components: ":cable|1:–:cable|12:~×4   :wire-red:~×11   :wire-yellow:~×11"
+    story: "Lampki na choince zapala się po kolei, od mniejszej cyfry do większej. Jedna pomyłka cofa was o krok, ale nie gasi całej girlandy."
+    components: ":cable|1:–:cable|12:~×4   :wire-red|1:   :wire-yellow|2:"
     setup: |
-      • Wmieszajcie 11 [[czerwonych]] i 11 [[żółtych]] kabli między numerowane.
+      • **Kable:** Cyfry 1–12, po 4 sztuki, 1 czerwony (między 6 a 7), 2 żółte (między 5 a 6).
 
-      • Rozdajcie wszystkie 70 kabli na stojaki i ułóżcie je rosnąco według widocznych numerów.
-    diagram: art/setup-diagram.svg
+      • *Moduły: A2*
     rules: |
-      • **Czerwone kable** są niebezpieczne. Ujawnienie [[czerwonego]] kabla natychmiast kończy grę porażką.
+      • Wygrywacie, gdy przetniecie jedna po drugiej 4 kolejne cyfry rosnąco (np. 7-8-9-10). Pozostałe kable nie mają znaczenia.
 
-      • **Żółte kable** nie mają numeru. Można je przeciąć, ale nie dostarczają wartości do puli oznaczeń.
+      • Pomyłka cofa serię o jedną cyfrę. Inne cięcia jej nie przerywają.
 
-      • **Cel:** przetnijcie wszystkie numerowane i [[żółte]] kable. Unikajcie przecięcia choćby jednego [[czerwonego]].
+      • Przegrywacie też, gdy w grze nie da się już ułożyć 4 kolejnych cyfr.
+  - id: xmas-yellow-garland
+    number: 105
+    title: "Żółta girlanda"
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    hazard_copies: 0
+    neutral_copies: 2
+    failure_limit: 4
+    story: "Na choince zawisły dwa żółte łańcuchy bez numerów. Trzeba je zdjąć razem z całą resztą."
+    components: ":cable|1:–:cable|12:~×4   :wire-yellow|2:"
+    setup: |
+      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 żółte (między 5 a 6). Bez czerwonych.
+    rules: |
+      • Zasady bez zmian, zmienia się tylko skład kabli.
+
+      • Życia: tyle, ilu graczy.
+  - id: xmas-bomb-duty
+    number: 106
+    title: "Dyżur z bombą"
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    hazard_copies: 1
+    neutral_copies: 2
+    failure_limit: 4
+    story: "Dziś jeden z was dyżuruje przy rozdzielni i wszystko kręci się wokół niego. Tymczasem bomba krąży od stołu do stołu."
+    components: ":cable|1:–:cable|12:~×4   :wire-red|1:   :wire-yellow|2:"
+    setup: |
+      • **Kable:** Cyfry 1–12, po 4 sztuki, 1 czerwony (między 6 a 7), 2 żółte (między 5 a 6). Żeton Bomba.
+
+      • *Moduły: A3 + D7*
+    rules: |
+      • Wylosujcie VIP-a. Wygrywacie, gdy wszystkie jego kable są przecięte. Pozostali mogą zostać z kablami.
+
+      • Żeton Bomba na starcie trzyma kapitan. Kto go ma, nie może strzelać, może tylko ciąć solo albo pasować. Pytać o jego kable wolno.
+
+      • Po każdym przecięciu bomba idzie w lewo.
+  - id: xmas-core
+    number: 107
+    title: "Rdzeń choinki"
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    hazard_copies: 0
+    neutral_copies: 2
+    failure_limit: 4
+    story: "Wszystko zależy od jednego gracza, ale on musi poczekać: reszta ekipy najpierw robi mu miejsce."
+    components: ":cable|1:–:cable|12:~×4   :wire-yellow|2:"
+    setup: |
+      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 żółte (między 5 a 6). Bez czerwonych.
+
+      • *Moduły: A4*
+    rules: |
+      • Wylosujcie VIP-a. Musi mieć dwa kable o tej samej cyfrze, a jeśli nie ma, losujcie innego.
+
+      • Wygrywacie, gdy wszystkie kable VIP-a są przecięte.
+
+      • Ostatniego kabla VIP-a nie wolno przeciąć, dopóki ktoś inny ma jeszcze kable.
+  - id: xmas-minefield
+    number: 108
+    title: "Bombki pod drzewkiem"
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    hazard_copies: 1
+    neutral_copies: 2
+    failure_limit: 4
+    story: "Ktoś rozsypał pod drzewkiem szklane bombki, które lepiej omijać. Za to każda zamknięta cyfra wynagradza ostrożnych."
+    components: ":cable|1:–:cable|12:~×4   :wire-red|1:   :wire-yellow|2:"
+    setup: |
+      • **Kable:** Cyfry 1–12, po 4 sztuki, 1 czerwony (między 6 a 7), 2 żółte (między 5 a 6). Talia zdolności: Z1 Podgląd, Z4 Latarka.
+
+      • *Moduły: A5 + W3*
+    rules: |
+      • Odkryjcie 2 cyfry: kable z tymi cyframi są zaminowane i nie trzeba ich przecinać. Wygrywacie, gdy wszystkie niezaminowane kable są przecięte.
+
+      • Zaminowanej cyfry nie można nazwać. Wskazanie zaminowanego kabla (cokolwiek powiesz) kosztuje 2 życia, a kabel zostaje odkryty i wychodzi z gry.
+
+      • Gdy przetniecie ostatni kabel jakiejś cyfry, dobierzcie zdolność: potasujcie Z1 i Z4, wylosujcie jedną.
+  - id: xmas-short-circuit
+    number: 109
+    title: "Zwarcie w girlandzie"
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    hazard_copies: 0
+    neutral_copies: 2
+    failure_limit: 4
+    story: "Girlanda iskrzy za każdym razem, gdy ktoś się pomyli. Czasem iskra oświetli drogę, a czasem przepali bezpiecznik."
+    components: ":cable|1:–:cable|12:~×4   :wire-yellow|2:"
+    setup: |
+      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 żółte (między 5 a 6). Bez czerwonych. Talia zdolności: Z1 Podgląd, Z4 Latarka, Z7 Zwarcie.
+
+      • *Moduły: A4 + W4*
+    rules: |
+      • Wylosujcie VIP-a z dwoma kablami o tej samej cyfrze. Wygrywacie, gdy wszystkie jego kable są przecięte.
+
+      • Ostatniego kabla VIP-a nie wolno przeciąć, dopóki ktoś inny ma jeszcze kable.
+
+      • Po każdej pomyłce dobierzcie zdolność: potasujcie Z1, Z4 i Z7, wylosujcie jedną i wykonajcie ją. Zwarcie (Z7) kosztuje 1 życie.
+  - id: xmas-two-reds
+    number: 110
+    title: "Dwie czerwone żyły"
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    hazard_copies: 1
+    neutral_copies: 0
+    failure_limit: 4
+    story: "W rozdzielni biegną dwie czerwone żyły. Jeden zły ruch i w całym domu gasną światła."
+    components: ":cable|1:–:cable|12:~×4   :wire-red|2:"
+    setup: |
+      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 czerwone (między 3 a 4 i między 8 a 9). Bez żółtych.
+    rules: |
+      • Zasady bez zmian, zmienia się tylko skład kabli.
+
+      • Czerwone leżą w dwóch miejscach, więc dwa razy częściej trafisz na zakazany kabel.
+  - id: xmas-crooked-marks
+    number: 111
+    title: "Krzywe znaczniki"
+    min_players: 2
+    max_players: 5
+    wire_copies: 4
+    hazard_copies: 0
+    neutral_copies: 2
+    failure_limit: 4
+    story: "Ktoś majstrował przy znacznikach i nie wszystkie mówią prawdę. Po każdej wpadce znajdziecie jednak jakąś wskazówkę."
+    components: ":cable|1:–:cable|12:~×4   :wire-yellow|2:"
+    setup: |
+      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 żółte (między 5 a 6). Bez czerwonych. Talia zdolności: Z1 Podgląd, Z4 Latarka.
+
+      • *Moduły: B5 + A3 + W4*
+    rules: |
+      • Znacznik położony na starcie może pokazywać cyfrę swojego kabla albo cyfrę o 1 mniejszą lub o 1 większą (taką, która jest w grze). Tylko właściciel wie, czy znacznik kłamie.
+
+      • Znaczniki po pomyłkach i ze zdolności zawsze mówią prawdę.
+
+      • Wylosujcie VIP-a. Wygrywacie, gdy wszystkie jego kable są przecięte.
+
+      • Po każdej pomyłce dobierzcie zdolność: potasujcie Z1 i Z4, wylosujcie jedną i wykonajcie ją.
