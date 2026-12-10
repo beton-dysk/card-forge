@@ -17,11 +17,11 @@ cards:
     neutral_copies: 2
     failure_limit: 4
     story: "Pod choinką leży więcej paczek, niż zdążycie rozpakować. Wystarczy, że z każdego rodzaju zbierzecie choć jedną parę."
-    components: ":cable|1:–:cable|12:~×4   :wire-yellow|2:"
+    components: ":cable|1:–:cable|12:~×4   :wire-yellow:×2"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 żółte (między 5 a 6). Bez czerwonych.
+      • **Kable:** Żółte między 5 a 6.
 
-      • *Moduły: A6*
+      • Moduły: [[A6]]
     rules: |
       • Wygrywacie, gdy z każdej z 12 cyfr przetniecie co najmniej 2 kable.
 
@@ -36,11 +36,11 @@ cards:
     neutral_copies: 2
     failure_limit: 4
     story: "Choinka mruga, a każda pomyłka strąca z gałęzi coś pożytecznego. Błądzenie po ciemku jeszcze się opłaca."
-    components: ":cable|1:–:cable|12:~×4   :wire-red|1:   :wire-yellow|2:"
+    components: ":cable|1:–:cable|12:~×4   :wire-red:×1   :wire-yellow:×2   [[Z1]] [[Z2]] [[Z3]] [[Z4]]"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki, 1 czerwony (między 6 a 7), 2 żółte (między 5 a 6). Talia zdolności: Z1 Podgląd, Z2 Darmowe cięcie, Z3 Bezpiecznik, Z4 Latarka.
+      • **Kable:** Czerwony między 6 a 7, żółte między 5 a 6.
 
-      • *Moduły: A0 + W4*
+      • Moduły: [[A0]] + [[W4]]
     rules: |
       • Po każdej pomyłce (oprócz tej w darmowym cięciu) dobierzcie zdolność: potasujcie Z1–Z4, wylosujcie jedną i wykonajcie ją.
 
@@ -57,7 +57,7 @@ cards:
     story: "Wszyscy już śpią, tylko wy nie. Zwykła nocna zmiana: same cyfry i żadnych niespodzianek."
     components: ":cable|1:–:cable|12:~×4"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki. Bez żółtych i czerwonych.
+      • **Kable:** Bez czerwonych i żółtych.
     rules: |
       • Zasady bez zmian, to rozgrzewka.
 
@@ -72,11 +72,11 @@ cards:
     neutral_copies: 2
     failure_limit: 4
     story: "Lampki na choince zapala się po kolei, od mniejszej cyfry do większej. Jedna pomyłka cofa was o krok, ale nie gasi całej girlandy."
-    components: ":cable|1:–:cable|12:~×4   :wire-red|1:   :wire-yellow|2:"
+    components: ":cable|1:–:cable|12:~×4   :wire-red:×1   :wire-yellow:×2"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki, 1 czerwony (między 6 a 7), 2 żółte (między 5 a 6).
+      • **Kable:** Czerwony między 6 a 7, żółte między 5 a 6.
 
-      • *Moduły: A2*
+      • Moduły: [[A2]]
     rules: |
       • Wygrywacie, gdy przetniecie jedna po drugiej 4 kolejne cyfry rosnąco (np. 7-8-9-10). Pozostałe kable nie mają znaczenia.
 
@@ -93,9 +93,9 @@ cards:
     neutral_copies: 2
     failure_limit: 4
     story: "Na choince zawisły dwa żółte łańcuchy bez numerów. Trzeba je zdjąć razem z całą resztą."
-    components: ":cable|1:–:cable|12:~×4   :wire-yellow|2:"
+    components: ":cable|1:–:cable|12:~×4   :wire-yellow:×2"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 żółte (między 5 a 6). Bez czerwonych.
+      • **Kable:** Żółte między 5 a 6.
     rules: |
       • Zasady bez zmian, zmienia się tylko skład kabli.
 
@@ -110,11 +110,11 @@ cards:
     neutral_copies: 2
     failure_limit: 4
     story: "Dziś jeden z was dyżuruje przy rozdzielni i wszystko kręci się wokół niego. Tymczasem bomba krąży od stołu do stołu."
-    components: ":cable|1:–:cable|12:~×4   :wire-red|1:   :wire-yellow|2:"
+    components: ":cable|1:–:cable|12:~×4   :wire-red:×1   :wire-yellow:×2"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki, 1 czerwony (między 6 a 7), 2 żółte (między 5 a 6). Żeton Bomba.
+      • **Kable:** Czerwony między 6 a 7, żółte między 5 a 6. Żeton Bomba.
 
-      • *Moduły: A3 + D7*
+      • Moduły: [[A3]] + [[D7]]
     rules: |
       • Wylosujcie VIP-a. Wygrywacie, gdy wszystkie jego kable są przecięte. Pozostali mogą zostać z kablami.
 
@@ -131,11 +131,11 @@ cards:
     neutral_copies: 2
     failure_limit: 4
     story: "Wszystko zależy od jednego gracza, ale on musi poczekać: reszta ekipy najpierw robi mu miejsce."
-    components: ":cable|1:–:cable|12:~×4   :wire-yellow|2:"
+    components: ":cable|1:–:cable|12:~×4   :wire-yellow:×2"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 żółte (między 5 a 6). Bez czerwonych.
+      • **Kable:** Żółte między 5 a 6.
 
-      • *Moduły: A4*
+      • Moduły: [[A4]]
     rules: |
       • Wylosujcie VIP-a. Musi mieć dwa kable o tej samej cyfrze, a jeśli nie ma, losujcie innego.
 
@@ -152,11 +152,11 @@ cards:
     neutral_copies: 2
     failure_limit: 4
     story: "Ktoś rozsypał pod drzewkiem szklane bombki, które lepiej omijać. Za to każda zamknięta cyfra wynagradza ostrożnych."
-    components: ":cable|1:–:cable|12:~×4   :wire-red|1:   :wire-yellow|2:"
+    components: ":cable|1:–:cable|12:~×4   :wire-red:×1   :wire-yellow:×2   [[Z1]] [[Z4]]"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki, 1 czerwony (między 6 a 7), 2 żółte (między 5 a 6). Talia zdolności: Z1 Podgląd, Z4 Latarka.
+      • **Kable:** Czerwony między 6 a 7, żółte między 5 a 6.
 
-      • *Moduły: A5 + W3*
+      • Moduły: [[A5]] + [[W3]]
     rules: |
       • Odkryjcie 2 cyfry: kable z tymi cyframi są zaminowane i nie trzeba ich przecinać. Wygrywacie, gdy wszystkie niezaminowane kable są przecięte.
 
@@ -173,11 +173,11 @@ cards:
     neutral_copies: 2
     failure_limit: 4
     story: "Girlanda iskrzy za każdym razem, gdy ktoś się pomyli. Czasem iskra oświetli drogę, a czasem przepali bezpiecznik."
-    components: ":cable|1:–:cable|12:~×4   :wire-yellow|2:"
+    components: ":cable|1:–:cable|12:~×4   :wire-yellow:×2   [[Z1]] [[Z4]] [[Z7]]"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 żółte (między 5 a 6). Bez czerwonych. Talia zdolności: Z1 Podgląd, Z4 Latarka, Z7 Zwarcie.
+      • **Kable:** Żółte między 5 a 6.
 
-      • *Moduły: A4 + W4*
+      • Moduły: [[A4]] + [[W4]]
     rules: |
       • Wylosujcie VIP-a z dwoma kablami o tej samej cyfrze. Wygrywacie, gdy wszystkie jego kable są przecięte.
 
@@ -194,9 +194,9 @@ cards:
     neutral_copies: 0
     failure_limit: 4
     story: "W rozdzielni biegną dwie czerwone żyły. Jeden zły ruch i w całym domu gasną światła."
-    components: ":cable|1:–:cable|12:~×4   :wire-red|2:"
+    components: ":cable|1:–:cable|12:~×4   :wire-red:×2"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 czerwone (między 3 a 4 i między 8 a 9). Bez żółtych.
+      • **Kable:** Czerwone między 3 a 4 i między 8 a 9.
     rules: |
       • Zasady bez zmian, zmienia się tylko skład kabli.
 
@@ -211,11 +211,11 @@ cards:
     neutral_copies: 2
     failure_limit: 4
     story: "Ktoś majstrował przy znacznikach i nie wszystkie mówią prawdę. Po każdej wpadce znajdziecie jednak jakąś wskazówkę."
-    components: ":cable|1:–:cable|12:~×4   :wire-yellow|2:"
+    components: ":cable|1:–:cable|12:~×4   :wire-yellow:×2   [[Z1]] [[Z4]]"
     setup: |
-      • **Kable:** Cyfry 1–12, po 4 sztuki, 2 żółte (między 5 a 6). Bez czerwonych. Talia zdolności: Z1 Podgląd, Z4 Latarka.
+      • **Kable:** Żółte między 5 a 6.
 
-      • *Moduły: B5 + A3 + W4*
+      • Moduły: [[B5]] + [[A3]] + [[W4]]
     rules: |
       • Znacznik położony na starcie może pokazywać cyfrę swojego kabla albo cyfrę o 1 mniejszą lub o 1 większą (taką, która jest w grze). Tylko właściciel wie, czy znacznik kłamie.
 
