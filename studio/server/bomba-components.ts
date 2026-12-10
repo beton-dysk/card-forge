@@ -37,6 +37,17 @@ export const BOMBA_COMPONENTS = [
   },
 ] as const;
 
+/** Earlier seed versions of component decks. A deck whose cards all match one of these is untouched and may be refreshed. */
+export const BOMBA_LEGACY_SEEDS: Record<string, Record<string, unknown>[][]> = {
+  helpers: [[
+    ['helper-sapper', 'Saper rezerwowy'],
+    ['helper-dispatcher', 'Dyspozytor nocnej zmiany'],
+    ['helper-electrician', 'Elektryk z warsztatu'],
+    ['helper-inspector', 'Inspektor linii'],
+    ['helper-apprentice', 'Uczeń rozdzielni'],
+  ].map(([id, name]) => ({ id, title: name, art: `art/${id}.svg`, text: helperText }))],
+};
+
 export const BOMBA_PRINT_AIDS = [
   {
     id: 'hazard-wires',
