@@ -57,6 +57,7 @@ layers:
     valign: middle
     fit: { mode: shrink, min: 6 }
     maxLines: 1
+  - { id: unlock-pill, type: image, src: unlock.svg, box: [-3, -3, 69, 94], fit: fill, when: unlock }
   - id: unlock
     type: text
     field: unlock

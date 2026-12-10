@@ -18,7 +18,7 @@ function trimSpec(info: DeckInfo, cells: string[], dpi: number, columns = cells.
 test('demo cards render without overflow, missing fields or missing icons', async ({ page }) => {
   const info = await openDemo(page);
   expect(info.problems).toEqual([]);
-  const { reports } = await grid(page, trimSpec(info, info.cards.map((c) => c.id), 100, 3));
+  const { reports } = await grid(page, trimSpec(info, info.cards.map((c) => c.id), 100, 4));
   expect(reports).toHaveLength(info.cards.length);
   for (const { cell, report } of reports) {
     expect(report, cell).not.toBeNull();
@@ -33,8 +33,8 @@ test('mission sample renders cleanly and bullet paragraphs hang under their firs
   await page.waitForFunction(() => document.body.dataset.cfExport === 'ready');
   const info = await page.evaluate(() => window.cfExport.open('wire-coop-mission-sample'));
   expect(info.problems).toEqual([]);
-  const { reports } = await grid(page, trimSpec(info, info.cards.map((c) => c.id), 100, 3));
-  expect(reports).toHaveLength(3);
+  const { reports } = await grid(page, trimSpec(info, info.cards.map((c) => c.id), 100, 4));
+  expect(reports).toHaveLength(11);
   for (const { cell, report } of reports) {
     expect.soft(report, cell).toMatchObject({ overflows: [], missingFields: [], missingIcons: [] });
   }

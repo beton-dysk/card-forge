@@ -24,9 +24,7 @@
   <path d="M0 46.8L69 39.8" stroke="#fff3df" stroke-width=".5" opacity=".7"/>
   <!-- number badge -->
   <circle cx="11.5" cy="11" r="5.4" fill="#fffaf0" stroke="#1f282d" stroke-width=".9"/>
-  <!-- uses and unlock pills -->
+  <!-- uses pill (the unlock pill is unlock.svg) -->
   <rect x="5.5" y="78" width="27" height="9" rx="2.2" fill="#fff3df" stroke="#1f282d" stroke-width=".8"/>
-  <rect x="36.5" y="78" width="27" height="9" rx="2.2" fill="#fff3df" stroke="#1f282d" stroke-width=".8"/>
   <text x="8" y="83.8" font-family="Saira Condensed, sans-serif" font-size="2.8" font-weight="700" letter-spacing=".2" fill="#8a4210">UŻYCIA</text>
-  <text x="39" y="83.8" font-family="Saira Condensed, sans-serif" font-size="2.8" font-weight="700" letter-spacing=".2" fill="#8a4210">ODBLOKUJE</text>
 </svg>

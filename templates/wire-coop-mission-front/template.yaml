@@ -20,9 +20,9 @@ vars:
 styles:
   title: { font: Saira Condensed, weight: 700, size: 12.5, lineHeight: 0.98, color: "#fbfdfe", transform: uppercase, letterSpacing: 0.02 }
   number: { font: Saira Condensed, weight: 700, size: 29, lineHeight: 1, color: "var(--ink)", align: center }
-  story: { font: Saira, weight: 600, italic: true, size: 7.7, lineHeight: 1.2, color: "var(--ink)" }
+  story: { font: Saira, weight: 600, italic: true, size: 10, lineHeight: 1.2, color: "var(--ink)" }
   supplies: { font: Saira Condensed, weight: 700, size: 12.5, lineHeight: 1.25, color: "var(--ink)" }
-  body: { font: Saira, weight: 400, size: 7.4, lineHeight: 1.2, color: "var(--ink)", paragraphSpacing: 0.32 }
+  body: { font: Saira, weight: 400, size: 10.5, lineHeight: 1.2, color: "var(--ink)", paragraphSpacing: 0.32 }
   footer: { font: Saira, weight: 600, size: 7.4, lineHeight: 1.15, color: "var(--ink)" }
   keyword: { font: Saira, weight: 600, color: "var(--accent)" }
 structured:
@@ -57,7 +57,7 @@ layers:
     style: story
     box: [4, 16.4, 57.5, 13.2]
     valign: middle
-    fit: { mode: shrink, min: 6.6 }
+    fit: { mode: shrink, min: 7 }
   - id: components
     type: richtext
     field: components
@@ -70,7 +70,7 @@ layers:
     field: setup
     style: body
     box: [4, 50, 57.5, 24]
-    fit: { mode: shrink, min: 6.2 }
+    fit: { mode: shrink, min: 7 }
   - { id: diagram, type: art, field: diagram, box: [5, 74.6, 55, 13.4], fit: contain, optional: true }
   - { id: two-players-panel, type: image, src: two-players.svg, box: [1, 89, 63, 14], fit: fill, when: two_players }
   - id: two-players
@@ -79,5 +79,5 @@ layers:
     style: footer
     box: [5, 90.2, 55.5, 8.6]
     valign: middle
-    fit: { mode: shrink, min: 6.2 }
+    fit: { mode: shrink, min: 7 }
     when: two_players
