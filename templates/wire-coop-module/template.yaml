@@ -1,0 +1,96 @@
+# Mission module: one building block of a combinable mission (goal, world rule, trigger,
+# ability). Same grey-blue paper, slanted band and broken rule as the mission front; the
+# category bar and the points badge take the colour of the card's category (`varsBy`).
+name: Wire Co-op mission module
+description: "A combinable mission module card: code, category bar, difficulty points, rules, optional easier variant."
+size: { width: 65, height: 100 }
+bleed: 3
+safe: 3
+radius: 3
+fonts:
+  - { family: Saira Condensed, weight: 600 }
+  - { family: Saira Condensed, weight: 700 }
+  - { family: Saira, weight: 400 }
+  - { family: Saira, weight: 600 }
+  - { family: Saira, weight: 600, style: italic }
+  - { family: Saira, weight: 700 }
+vars:
+  ink: "#1f282d"
+  accent: "#2b7196"
+  bullet: "#4d6878"
+varsBy:
+  category:
+    CEL: { accent: "#2b7196" }
+    ŚWIAT: { accent: "#3a8579" }
+    WYZWALACZ: { accent: "#a87a22" }
+    ZDOLNOŚĆ: { accent: "#9a4f5c" }
+    GENERATOR: { accent: "#46596a" }
+styles:
+  title: { font: Saira Condensed, weight: 700, size: 15, lineHeight: 0.96, color: "#fbfdfe", transform: uppercase, letterSpacing: 0.02 }
+  code: { font: Saira Condensed, weight: 700, size: 24, lineHeight: 1, color: "var(--ink)", align: center }
+  category: { font: Saira Condensed, weight: 700, size: 10, lineHeight: 1, color: "#fbfdfe", transform: uppercase, letterSpacing: 0.1 }
+  points: { font: Saira Condensed, weight: 700, size: 13, lineHeight: 1, color: "#fbfdfe", align: center }
+  body: { font: Saira, weight: 400, size: 9.2, lineHeight: 1.18, color: "var(--ink)", paragraphSpacing: 0.5 }
+  option: { font: Saira, weight: 600, size: 8.4, lineHeight: 1.15, color: "var(--ink)" }
+  footer: { font: Saira, weight: 600, italic: true, size: 7.6, lineHeight: 1.1, color: "var(--bullet)" }
+  keyword: { font: Saira, weight: 600, color: "var(--accent)" }
+layers:
+  - { id: frame, type: image, src: frame.svg, box: [-3, -3, 71, 106], fit: fill }
+  - id: name
+    type: text
+    field: name
+    style: title
+    box: [4, 2.4, 41, 11]
+    valign: middle
+    maxLines: 2
+    fit: { mode: shrink, min: 10 }
+  - id: code
+    type: text
+    field: code
+    style: code
+    box: [51, 4.6, 14.4, 10]
+    valign: middle
+    maxLines: 1
+    fit: { mode: shrink, min: 14 }
+  - id: category
+    type: text
+    field: category
+    style: category
+    box: [4, 18.4, 42, 5.4]
+    valign: middle
+    maxLines: 1
+    fit: { mode: shrink, min: 7 }
+  - { id: points-badge, type: image, src: points.svg, box: [52.2, 16.2, 10.6, 10.6], fit: fill, when: points }
+  - id: points
+    type: text
+    field: points
+    style: points
+    box: [53, 18, 9, 7]
+    valign: middle
+    maxLines: 1
+    fit: { mode: shrink, min: 7 }
+    when: points
+  - id: rules
+    type: richtext
+    field: rules
+    style: body
+    box: [4, 29.5, 57.5, 46]
+    fit: { mode: shrink, min: 7 }
+  - { id: option-panel, type: image, src: option-panel.svg, box: [1, 76.8, 63, 13.4], fit: fill, when: option }
+  - id: option
+    type: richtext
+    field: option
+    style: option
+    box: [6, 77.8, 55.5, 11.4]
+    valign: middle
+    fit: { mode: shrink, min: 7 }
+    when: option
+  - id: not_with
+    type: text
+    field: not_with
+    style: footer
+    box: [4, 92, 57.5, 5]
+    valign: middle
+    maxLines: 1
+    fit: { mode: shrink, min: 5 }
+    when: not_with
