@@ -1,69 +1,68 @@
-# Compact equipment front with paired, icon-led uses and unlock callouts.
+# Equipment front: same table look as the helper (halftone art panel, diagonal dark edge,
+# orange panel) with a number badge, rules text and uses / unlock callouts.
 name: Wire Co-op equipment
-description: Original 63 × 88 mm equipment front with art, rules and uses/unlock callouts.
+description: Original 63 × 88 mm equipment front with art panel, name, rules and uses/unlock callouts.
 size: { width: 63, height: 88 }
 bleed: 3
 safe: 3
 radius: 3
 
 fonts:
-  - { family: Oswald, weight: 600 }
-  - { family: Oswald, weight: 700 }
-  - { family: Source Sans 3, weight: 400 }
-  - { family: Source Sans 3, weight: 600 }
-  - { family: Source Sans 3, weight: 700 }
+  - { family: Saira Condensed, weight: 700 }
+  - { family: Saira, weight: 400 }
+  - { family: Saira, weight: 600 }
+  - { family: Saira, weight: 700 }
 
 vars:
-  ink: "#26343a"
-  blue: "#557482"
+  ink: "#24160b"
 
 styles:
-  title: { font: Oswald, weight: 600, size: 10.5, lineHeight: 1, color: "#fff9ee", transform: uppercase, letterSpacing: 0.02 }
-  number: { font: Oswald, weight: 700, size: 13, color: "#26343a", align: center }
-  text: { font: Source Sans 3, weight: 400, size: 7.7, lineHeight: 1.12, color: "var(--ink)", paragraphSpacing: 0.18 }
-  value: { font: Source Sans 3, weight: 700, size: 7, lineHeight: 1, color: "#26343a", align: center }
-  keyword: { font: Source Sans 3, weight: 700, color: "var(--blue)" }
+  title: { font: Saira Condensed, weight: 700, size: 17, lineHeight: 0.95, color: "#fffaf0", transform: uppercase, letterSpacing: 0.02 }
+  number: { font: Saira Condensed, weight: 700, size: 11, color: "#1f282d", align: center }
+  text: { font: Saira, weight: 400, size: 7.4, lineHeight: 1.14, color: "var(--ink)", paragraphSpacing: 0.25 }
+  value: { font: Saira Condensed, weight: 700, size: 10, lineHeight: 1, color: "#1f282d", align: center }
+  keyword: { font: Saira, weight: 700, color: "#fffaf0" }
 
 layers:
   - { id: frame, type: image, src: frame.svg, box: [-3, -3, 69, 94], fit: fill }
-  - id: title
-    type: text
-    field: title
-    style: title
-    box: [4.5, 3, 44, 9]
-    valign: middle
-    fit: { mode: shrink, min: 6.5 }
-    maxLines: 1
+  - { id: art, type: art, field: art, box: [4, 3, 55, 32], fit: contain }
   - id: number
     type: text
     field: number
     style: number
-    box: [51.4, 3.8, 9, 9]
+    box: [3.6, 3, 10, 10]
     valign: middle
-    fit: { mode: shrink, min: 8 }
+    fit: { mode: shrink, min: 7 }
     maxLines: 1
-  - { id: art, type: art, field: art, box: [5, 16.5, 53, 30.5], fit: contain }
+  - id: title
+    type: text
+    field: title
+    style: title
+    box: [5, 44.5, 53, 9]
+    valign: middle
+    fit: { mode: shrink, min: 9 }
+    maxLines: 1
   - id: text
     type: richtext
     field: text
     style: text
-    box: [6, 49, 51, 17.5]
-    valign: middle
-    fit: { mode: shrink, min: 5.8 }
+    box: [5, 54.5, 53, 19]
+    valign: top
+    fit: { mode: shrink, min: 5.6 }
   - id: uses
     type: text
     field: uses
     style: value
-    box: [7, 75.5, 22, 6.5]
+    box: [19.5, 75.3, 9, 8]
     valign: middle
-    fit: { mode: shrink, min: 5.5 }
+    fit: { mode: shrink, min: 6 }
     maxLines: 1
   - id: unlock
     type: text
     field: unlock
     style: value
-    box: [34, 75.5, 22, 6.5]
+    box: [50.5, 75.3, 9, 8]
     valign: middle
-    fit: { mode: shrink, min: 5.5 }
+    fit: { mode: shrink, min: 6 }
     maxLines: 1
     optional: true
