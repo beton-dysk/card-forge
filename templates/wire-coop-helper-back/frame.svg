@@ -1,31 +1,34 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 69 94">
   <defs>
-    <linearGradient id="steel" x2="0" y2="1">
-      <stop stop-color="#dce2df"/>
-      <stop offset=".5" stop-color="#b7c5c5"/>
-      <stop offset="1" stop-color="#879da4"/>
+    <linearGradient id="orange" x2="0" y2="1">
+      <stop offset="0" stop-color="#f08a2c"/>
+      <stop offset="1" stop-color="#d96d1c"/>
     </linearGradient>
-    <pattern id="dots" width="2.2" height="2.2" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
-      <circle cx=".35" cy=".35" r=".23" fill="#365463" opacity=".27"/>
+    <radialGradient id="fadeDots" cx=".5" cy=".4" r=".75">
+      <stop offset=".25" stop-color="#000"/>
+      <stop offset="1" stop-color="#fff"/>
+    </radialGradient>
+    <mask id="fade" maskContentUnits="userSpaceOnUse"><rect width="69" height="94" fill="url(#fadeDots)"/></mask>
+    <pattern id="halftone" width="1.3" height="1.3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <circle cx=".65" cy=".65" r=".3" fill="#7d8a90"/>
+    </pattern>
+    <pattern id="warm" width="1.3" height="1.3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <circle cx=".65" cy=".65" r=".22" fill="#b4520f" opacity=".5"/>
     </pattern>
   </defs>
-  <rect width="69" height="94" fill="#e9e7dd"/>
-  <rect x="2.3" y="2.3" width="64.4" height="89.4" rx="2" fill="url(#steel)" stroke="#26343a" stroke-width="1.2"/>
-  <rect x="4.1" y="4.1" width="60.8" height="85.8" rx="1.2" fill="none" stroke="#f4f0e5" stroke-width=".65"/>
-  <path d="M5.2 5.2H63.8V24L53.5 30H5.2Z" fill="#587582"/>
-  <path d="M5.2 5.2H63.8V24L53.5 30H5.2Z" fill="url(#dots)"/>
-  <path d="M5.2 31H63.8V76H5.2Z" fill="#e7e5dc" stroke="#405761" stroke-width=".65"/>
-  <path d="M10 35H59M10 72H59" stroke="#8399a0" stroke-width=".6" stroke-dasharray="1 1.7"/>
-  <g transform="translate(34.5 53)">
-    <circle r="13.5" fill="#f3eee2" stroke="#26343a" stroke-width="1.1"/>
-    <circle r="11.2" fill="none" stroke="#7d969d" stroke-width=".65"/>
-    <path d="M-5.7-4.5h11.4v9H-5.7z" rx="1" fill="#c45747" stroke="#26343a" stroke-width=".8"/>
-    <path d="M-3.7-1.4h7.4M-3.7 1.2h7.4" stroke="#f5eee1" stroke-width=".8" stroke-linecap="round"/>
+  <rect width="69" height="94" fill="#dde1e2"/>
+  <rect width="69" height="94" fill="url(#halftone)" mask="url(#fade)" opacity=".75"/>
+  <g transform="translate(34.5 32)" fill="#4d5a60" opacity=".85">
+    <ellipse cx="0" cy="5" rx="8" ry="6.5"/>
+    <ellipse cx="-10.5" cy="-4" rx="3.2" ry="4.2" transform="rotate(-20 -10.5 -4)"/>
+    <ellipse cx="-4" cy="-10" rx="3.2" ry="4.4" transform="rotate(-6 -4 -10)"/>
+    <ellipse cx="4" cy="-10" rx="3.2" ry="4.4" transform="rotate(6 4 -10)"/>
+    <ellipse cx="10.5" cy="-4" rx="3.2" ry="4.2" transform="rotate(20 10.5 -4)"/>
   </g>
-  <path d="M5.2 79H63.8V87.5H5.2Z" fill="#26343a"/>
-  <text x="34.5" y="20.4" text-anchor="middle" font-family="Oswald, sans-serif" font-size="4.2" font-weight="600" letter-spacing=".35" fill="#f5f0e5">POMOCNIK</text>
-  <text x="34.5" y="84.7" text-anchor="middle" font-family="Oswald, sans-serif" font-size="3.6" font-weight="700" letter-spacing=".35" fill="#f5f0e5">WYKORZYSTANY</text>
-  <path d="M13 11.3h5.3M50.7 11.3H56" stroke="#d8e1df" stroke-width=".7"/>
-  <circle cx="9" cy="11.3" r="1.3" fill="#d8e1df"/>
-  <circle cx="60" cy="11.3" r="1.3" fill="#d8e1df"/>
+  <path d="M0 58L69 51V94H0Z" fill="url(#orange)"/>
+  <path d="M0 58L69 51V94H0Z" fill="url(#warm)" opacity=".6"/>
+  <path d="M0 58L69 51" stroke="#1f282d" stroke-width="1.6"/>
+  <path d="M0 59.8L69 52.8" stroke="#fff3df" stroke-width=".5" opacity=".7"/>
+  <text x="34.5" y="76" text-anchor="middle" font-family="Saira Condensed, sans-serif" font-size="9" font-weight="700" letter-spacing=".5" fill="#fffaf0">WYKORZYSTANY</text>
+  <text x="34.5" y="83" text-anchor="middle" font-family="Saira, sans-serif" font-size="2.9" font-weight="600" letter-spacing=".3" fill="#2a1608">POMOCNIK  •  KARTA ODWRÓCONA</text>
 </svg>
