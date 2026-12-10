@@ -116,6 +116,26 @@ function renderFlowItems(ctx: Ctx, items: FlowItem[], parent: HTMLElement): void
   }
 }
 
+const BULLET = /^•[ \t ]+/;
+
+/**
+ * Renders one rich-text paragraph. A paragraph that starts with `• ` becomes a bullet item:
+ * the mark sits in its own fixed-width box and wrapped lines hang under the first word.
+ */
+function renderParagraph(ctx: Ctx, items: FlowItem[], p: HTMLElement): void {
+  const first = items[0];
+  if (first?.kind === 'text' && BULLET.test(first.text)) {
+    const rest = first.text.replace(BULLET, '');
+    p.classList.add('cf-bullet');
+    const mark = ctx.doc.createElement('span');
+    mark.className = 'cf-bullet-mark';
+    mark.textContent = '•';
+    p.append(mark);
+    items = rest ? [{ ...first, text: rest }, ...items.slice(1)] : items.slice(1);
+  }
+  renderFlowItems(ctx, items, p);
+}
+
 function positionLayer(el: HTMLElement, layer: Pick<ResolvedLayer, 'box' | 'rotate' | 'opacity'>): void {
   const [x, y, w, h] = layer.box;
   el.style.left = mm(x);
@@ -268,7 +288,7 @@ function renderLayer(ctx: Ctx, layer: ResolvedLayer, fitJobs: FitJob[]): HTMLEle
       else {
         for (const para of parseFlow(label === undefined ? valueText(value) : labelMarkup(label)).paragraphs) {
           const p = doc.createElement('p');
-          renderFlowItems(ctx, para, p);
+          renderParagraph(ctx, para, p);
           inner.append(p);
         }
       }
