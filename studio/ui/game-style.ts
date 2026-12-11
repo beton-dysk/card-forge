@@ -1,5 +1,5 @@
 /**
- * Styles of a game in the UI (docs/studio.md, „Style gry”): the style shown, remembered per
+ * Styles of a game in the UI (docs/studio.md, "Game styles"): the style shown, remembered per
  * game in localStorage; the style switcher of the game and element pages („Nowy styl”, „Zmień
  * nazwę”, „Usuń styl”); and what an element without a design in the shown style displays.
  *

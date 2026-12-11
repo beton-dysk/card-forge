@@ -1,5 +1,5 @@
 /**
- * Per-style bindings (docs/studio.md, „Wiązania miejsc”): a type's fields are the data
+ * Per-style bindings (docs/studio.md, "Slot bindings"): a type's fields are the data
  * columns of its cards, a design in each style binds its slots to any of them. Fields without
  * a binding are data, slots without one are left out. Covers the schema, the migration of the
  * legacy `fields[].slot`, compiling three designs with different slot names (one count and a

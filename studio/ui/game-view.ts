@@ -2,7 +2,7 @@
  * Game page, two of its tabs (the others: Galeria, game-gallery.ts; Eksport, export-view.ts):
  *
  * - Elementy (`#/game/<game>`): the game's elements (card types of game.yaml) with a preview
- *   card and kind each, grouped by set (docs/studio.md, „Zestawy”): „Gra podstawowa”, one
+ *   card and kind each, grouped by set (docs/studio.md, "Sets"): „Gra podstawowa”, one
  *   section per „Dodatek: <nazwa>” and „Pracownia” (work in progress, never published), each
  *   with its counts; „Przenieś do gry” / „Przenieś do dodatku …” / „Do pracowni” move an
  *   element, „Nowy dodatek” adds an expansion; „Nowy element” (it starts in the workshop unless

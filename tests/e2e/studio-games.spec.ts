@@ -226,7 +226,7 @@ test('Bomb Busters: game, card types from a design, cards with live preview, exp
     id: 'kabel',
     name: 'Kabel',
     kind: 'cards',
-    // The slots are bindings of the style (docs/studio.md, „Wiązania miejsc”).
+    // The slots are bindings of the style (docs/studio.md, "Slot bindings").
     designs: { podstawowy: { design: 'bb-ramka', bind: { title: 'numer' } } },
     fields: [
       { id: 'numer', label: 'Numer', kind: 'number', required: true, grow: 'x', range: [1, 12] },

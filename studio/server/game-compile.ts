@@ -1,5 +1,5 @@
 /**
- * Card types compiled from designs (docs/studio.md, "Gry i typy kart"). Pure functions, no
+ * Card types compiled from designs (docs/studio.md, "Games and card types"). Pure functions, no
  * file access:
  *
  * - designSlots / designZones: what a design (a template) offers a card type: its slots

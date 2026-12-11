@@ -1,5 +1,5 @@
 /**
- * Effect graphics (docs/studio.md, „Grafika efektu”): an effect type's `graphic` turns card
+ * Effect graphics (docs/studio.md, "Effect graphics"): an effect type's `graphic` turns card
  * data into icons and numbers, an `effects` layer shows them, and a design's picture slot
  * bound to an effects field becomes such a layer. Neutral example content only.
  */

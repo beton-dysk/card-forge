@@ -1,5 +1,5 @@
 /**
- * The game bundle (docs/studio.md, „Pakiet gry”): one JSON file that carries a game's data
+ * The game bundle (docs/studio.md, "Game bundle"): one JSON file that carries a game's data
  * between card-forge and game engines, in both directions. Format `card-forge-game/1`:
  *
  *   {format, id, sets, game: {name, description?, variables, effects, styles, expansions},

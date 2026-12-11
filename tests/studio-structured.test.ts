@@ -1,5 +1,5 @@
 /**
- * Structured card values (docs/studio.md, „Słowniki, koszty i efekty”): dictionaries with icons
+ * Structured card values (docs/studio.md, "Vocabularies, costs and effects"): dictionaries with icons
  * and attributes, `amounts` fields (`cost: {coin: 1, wood: 2}`), game effect types and
  * `effects` fields (`[{type: produce, options: [{stone: 1}, {wood: 1}]}]`): the game.yaml schema
  * with Polish problems, card checks, the engine's flattening into row items and markup, the

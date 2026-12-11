@@ -104,8 +104,7 @@ function wizard(
     : { id: '', name: '', kind: 'cards', set: DRAFT_SET, fields: [], ...(preset && designs.some((d) => d.id === preset) ? { designs: { [style.id]: preset } } : {}) };
   if (!existing && presetSet && isGameSet(game, presetSet)) setTypeSet(t, presetSet);
   /**
-   * The style whose bindings the slots on the fields stand for (docs/studio.md, „Wiązania
-   * miejsc”): the shown style when it has a design, else the first style that has one.
+   * The style whose bindings the slots on the fields stand for (docs/studio.md, "Slot bindings"): the shown style when it has a design, else the first style that has one.
    */
   let slotStyle = designIdOf(t.designs?.[style.id]) !== undefined ? style.id : (Object.keys(game.styles).find((s) => designIdOf(t.designs?.[s]) !== undefined) ?? style.id);
   slotsFromBindings(t, slotStyle);
