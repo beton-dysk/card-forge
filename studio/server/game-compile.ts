@@ -20,26 +20,8 @@
  */
 import type { LoadedTemplate } from '../../src/loader.ts';
 import { NUMBERED_ICONS } from '../../src/structured.ts';
-import {
-  amountsValue,
-  bindingField,
-  bindingProblem,
-  effectsValue,
-  isGameSet,
-  srcPlaceholders,
-  SRC_PLACEHOLDER_RE,
-  type Binding,
-  type Box,
-  type GameDef,
-  type GameField,
-  type GameFieldKind,
-  type GameType,
-  type GameVariable,
-  type Layer,
-  type LayerType,
-  type StructuredEffect,
-  type StructuredField,
-} from '../../src/schema.ts';
+import { srcPlaceholders, SRC_PLACEHOLDER_RE, type Box, type Layer, type LayerType, type StructuredEffect, type StructuredField } from '../../src/schema.ts';
+import { amountsValue, bindingField, bindingProblem, effectsValue, isGameSet, type Binding, type GameDef, type GameField, type GameFieldKind, type GameType, type GameVariable } from '../../src/game-schema.ts';
 
 /** Bumped when compiled output changes, so every derived template is rebuilt once. */
 export const COMPILER_VERSION = 6;

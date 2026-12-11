@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { stringify } from 'yaml';
 import { Library } from '../src/library.ts';
 import { loadDeck, loadTemplate, validateDeck } from '../src/loader.ts';
-import { parseGame } from '../src/schema.ts';
+import { parseGame } from '../src/game-schema.ts';
 import { checkTypeAgainstDesign, compileType, designSlots, designZones } from '../studio/server/game-compile.ts';
 import { fakeCardRead, MAX_ZONES, neutralZonesRule, parseCardRead, roleAndKind } from '../studio/server/pipeline/stages/card-read.ts';
 import type { ZoneMask } from '../studio/server/pipeline/stages/image-common.ts';

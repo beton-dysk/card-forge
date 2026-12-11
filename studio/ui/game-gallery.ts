@@ -7,7 +7,8 @@
  * element's tab Dane.
  */
 import type { LoadedDeck, LoadedTemplate } from '../../src/loader.ts';
-import { selectedCards, type CardData } from '../../src/schema.ts';
+import { type CardData } from '../../src/schema.ts';
+import { selectedCards } from '../../src/game-schema.ts';
 import { api, type TypeStatus } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { button, cardsLabel, h } from './dom.ts';

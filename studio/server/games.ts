@@ -31,25 +31,8 @@ import { CardForgeError } from '../../src/errors.ts';
 import { checkCard } from '../../src/fields.ts';
 import type { Library } from '../../src/library.ts';
 import { loadDeck, loadStyleTemplates, loadTemplate, validateDeck, withStyle, type LoadedTemplate } from '../../src/loader.ts';
-import {
-  cardSet,
-  designRef,
-  DRAFT_SET,
-  GameIdSchema,
-  migrateGameRaw,
-  bindingField,
-  parseBinding,
-  parseGame,
-  TemplateSchema,
-  typeAssetId,
-  typeStyleAssetId,
-  type Binding,
-  type CardData,
-  type GameDef,
-  type GameSet,
-  type GameType,
-  type GameTypeKind,
-} from '../../src/schema.ts';
+import { TemplateSchema, type CardData } from '../../src/schema.ts';
+import { cardSet, designRef, DRAFT_SET, GameIdSchema, migrateGameRaw, bindingField, parseBinding, parseGame, typeAssetId, typeStyleAssetId, type Binding, type GameDef, type GameSet, type GameType, type GameTypeKind } from '../../src/game-schema.ts';
 import {
   addCard as appendCard,
   cardIds,

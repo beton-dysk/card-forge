@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { Library } from '../src/library.ts';
-import { parseGame } from '../src/schema.ts';
+import { parseGame } from '../src/game-schema.ts';
 import { designSlots } from '../studio/server/game-compile.ts';
 import { cardIds, moveCard, parseDeck } from '../studio/ui/deck-doc.ts';
 import { elementHash, elementKindLabel, gameHash, newElementHash, parseHash, routeHash, type Route } from '../studio/ui/routes.ts';

@@ -14,26 +14,7 @@
  * with a summary). Games (games.ts) reads and writes the files.
  */
 import { z } from 'zod';
-import {
-  BASE_SET,
-  bindingField,
-  cardSet,
-  designRef,
-  DRAFT_SET,
-  expansionSet,
-  GameIdSchema,
-  GameSetSchema,
-  GROWABLE_KINDS,
-  isGameSet,
-  migrateGameRaw,
-  parseBinding,
-  parseGame,
-  type GameDef,
-  type GameEffectParam,
-  type GameField,
-  type GameSet,
-  type GameType,
-} from '../../src/schema.ts';
+import { BASE_SET, bindingField, cardSet, designRef, DRAFT_SET, expansionSet, GameIdSchema, GameSetSchema, GROWABLE_KINDS, isGameSet, migrateGameRaw, parseBinding, parseGame, type GameDef, type GameEffectParam, type GameField, type GameSet, type GameType } from '../../src/game-schema.ts';
 import { checkTypeCard } from './game-compile.ts';
 
 export const BUNDLE_FORMAT = 'card-forge-game/1';
