@@ -22,7 +22,6 @@ import {
   fieldsWithoutSlot,
   gameSets,
   guessColor,
-  inSets,
   kindsForSlot,
   moveActions,
   newSlotField,
@@ -250,8 +249,6 @@ describe('game sets', () => {
       { set: 'expansion:zima', counts: {} },
     ]);
     expect(counts).toEqual({ base: { elements: 2, cards: 4 }, 'expansion:zima': { elements: 1, cards: 2 }, draft: { elements: 1, cards: 5 } });
-    expect(inSets(undefined, new Set(['base']))).toBe(true);
-    expect(inSets('draft', new Set(['base']))).toBe(false);
   });
 
   it('adds and deletes expansions and moves elements; base is not written, set follows kind', () => {

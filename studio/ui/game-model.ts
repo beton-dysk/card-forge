@@ -12,7 +12,6 @@ import {
   DEFAULT_STYLE,
   designRef,
   DRAFT_SET,
-  EFFECT_PARAM_KINDS,
   expansionSet,
   migrateGameRaw,
   setExpansion,
@@ -548,9 +547,6 @@ export function setCounts(types: readonly { set?: string; counts?: Record<string
   return out;
 }
 
-/** Whether a card or an element in `set` is shown when the sets `picked` are ticked (Galeria, Eksport). */
-export const inSets = (set: string | undefined, picked: ReadonlySet<string>): boolean => picked.has(set ?? BASE_SET);
-
 /** The sets Galeria and Eksport show at first: the base game only. */
 export const DEFAULT_SHOWN_SETS: readonly GameSet[] = [BASE_SET];
 
@@ -592,15 +588,6 @@ export function setTypeSet(type: RawType, set: string): void {
 
 /* ------------------------------------------------------------------ amounts and effects */
 
-/** Amounts as one line for the table: `{wood: 2, ore: 1}` -> „wood:2, ore:1”. */
-export function amountsToText(value: unknown): string {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return '';
-  return Object.entries(value as Record<string, unknown>)
-    .filter(([, n]) => typeof n === 'number' && n > 0)
-    .map(([key, n]) => `${key}:${String(n)}`)
-    .join(', ');
-}
-
 /**
  * Amounts from one line: „wood:2, ore:1” (also `wood 2`, `wood=2`; a key alone counts 1).
  * Repeated keys add up. Problems in Polish; the server checks the keys against the dictionary.
@@ -630,12 +617,9 @@ export const PARAM_KIND_OPTIONS: { kind: EffectParamKind; label: string }[] = [
   { kind: 'amounts', label: 'ilości (koszt)' },
   { kind: 'options', label: 'warianty ilości (jedno z …)' },
 ];
-export const paramKindLabel = (kind: EffectParamKind): string => PARAM_KIND_OPTIONS.find((k) => k.kind === kind)?.label ?? kind;
 
 /** Whether a parameter kind names a dictionary (`variable`). */
 export const paramNeedsVariable = (kind: EffectParamKind): boolean => VARIABLE_PARAM_KINDS.includes(kind);
-
-export const isParamKind = (kind: string): kind is EffectParamKind => (EFFECT_PARAM_KINDS as readonly string[]).includes(kind);
 
 /** Adds an effect type named `label` (with an empty text); returns its id. */
 export function addEffectType(raw: RawGame, label: string): string {

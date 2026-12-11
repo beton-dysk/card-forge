@@ -31,7 +31,6 @@ export const styleYamlPath = (deck: string) => `${styleDir(deck)}/style.yaml`;
 export const artValue = (card: string) => `art/${card}.png`;
 export const artPath = (deck: string, card: string) => `decks/${deck}/${artValue(card)}`;
 export const ICONS_YAML = 'icons/icons.yaml';
-export const iconPath = (name: string) => `icons/${name}.svg`;
 
 /** The validated deck id of a request, or undefined. */
 export function targetDeck(request: RoutedRequest): string | undefined {
