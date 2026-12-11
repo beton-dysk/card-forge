@@ -19,6 +19,7 @@ import { clientAddress, COOKIE_NAME, COOKIE_PATH, LoginRateLimiter, passwordMatc
 import type { StudioConfig } from './config.ts';
 import { scanLibrary } from '../../src/node/library.ts';
 import { gameRoutes } from './games-api.ts';
+import { BOMBA_ID, BOMBA_STARTER } from './bomba-starter.ts';
 import { Games } from './games.ts';
 import { checkDir, checkPath, extensionOf, resolvePath, StudioError } from './paths.ts';
 import { publishDeck } from './publish.ts';
@@ -159,7 +160,7 @@ export function uploadName(original: string): string {
 
 export function createStudioApp(options: StudioAppOptions): Hono {
   const now = options.now ?? Date.now;
-  const games = new Games({ workspace: options.workspace, repoRoot: options.config.repoRoot, publishedDir: options.config.publishedDir, now });
+  const games = new Games({ workspace: options.workspace, repoRoot: options.config.repoRoot, publishedDir: options.config.publishedDir, now, starters: { [BOMBA_ID]: BOMBA_STARTER } });
   const ctx: StudioContext = { config: options.config, workspace: options.workspace, games, render: options.render, now };
   const { config, workspace } = ctx;
   const limiter = options.limiter ?? new LoginRateLimiter();

@@ -1,5 +1,5 @@
 /**
- * The set filter of the game's Galeria and Eksport (docs/studio.md, „Zestawy”): a checkbox per
+ * The set filter of the game's Galeria and Eksport (docs/studio.md, "Sets"): a checkbox per
  * set — „Gra podstawowa” (ticked at first), each „Dodatek: <nazwa>” and „Pracownia”. The
  * choice is kept per game while the studio is open, shared by both tabs.
  */

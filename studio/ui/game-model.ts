@@ -66,7 +66,7 @@ export interface RawEffectParam {
 
 /** An effect type as written (game.yaml `effects.<type>`). */
 export interface RawEffect {
-  /** How the effect is drawn in a picture slot (docs/studio.md, „Grafika efektu”). */
+  /** How the effect is drawn in a picture slot (docs/studio.md, "Effect graphics"). */
   graphic?: string;
   label: string;
   params?: RawEffectParam[];
@@ -491,7 +491,7 @@ export function parsePastedRows(text: string, fields: readonly PasteField[], cho
 
 /* ------------------------------------------------------------------ sets */
 
-/** A set of a game as the studio shows it (docs/studio.md, „Zestawy”). */
+/** A set of a game as the studio shows it (docs/studio.md, "Sets"). */
 export interface SetInfo {
   id: GameSet;
   /** „Gra podstawowa”, „Dodatek: <nazwa>”, „Pracownia”. */

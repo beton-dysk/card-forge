@@ -297,7 +297,7 @@ const varName = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/, 'must be a CSS cust
  * `icons` maps a value key to its icon name (a key without one is its own icon name).
  *
  * Derived entries are not card fields but views of one (the studio binds design slots to
- * them, docs/studio.md „Wiązania miejsc”): `amounts` with `from` (and `only` or `without`)
+ * them, docs/studio.md "Slot bindings"): `amounts` with `from` (and `only` or `without`)
  * shows part of another field's amounts, `count` one count of it as a number. `data` marks a
  * card field that no layer shows (game data), so a card may carry it. `choice` maps the value
  * keys of a dictionary field to the labels that text and badge layers show.

@@ -279,7 +279,7 @@ a.game-item:hover, a.design-item:hover { border-color: var(--accent); text-decor
 .type-info { display: grid; gap: 0.4rem; align-content: start; }
 .type-name { font-size: 1.1rem; }
 .type-info ul { margin: 0; padding-left: 1.2rem; }
-/* Sets: base game, expansions, workshop (docs/studio.md, „Zestawy”) */
+/* Sets: base game, expansions, workshop (docs/studio.md, "Sets") */
 .set-section { margin: 1.25rem 0; }
 .set-section > h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem; }
 .set-section.workshop { padding: 0.75rem; border: 1px dashed var(--line); border-radius: 0.5rem; }

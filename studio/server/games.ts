@@ -1,5 +1,5 @@
 /**
- * Games and card types in the studio workspace (docs/studio.md, "Gry i typy kart"):
+ * Games and card types in the studio workspace (docs/studio.md, "Games and card types"):
  *
  *   games/<game>/game.yaml                 the game: styles, variables and card types (edited by the user)
  *   templates/<game>-<type>-<style>/       derived template of a type in a style (generated, never edited)
@@ -15,7 +15,7 @@
  * of a style the game no longer has (or the type has no design in), and the pre-style
  * `templates/<game>-<type>/`, are removed when the game compiles.
  *
- * Sets (docs/studio.md, „Zestawy”): a type is in the base game, an expansion or the workshop
+ * Sets (docs/studio.md, "Sets"): a type is in the base game, an expansion or the workshop
  * (`types[].set`); a card may have its own `set` in deck.yaml (written only when it differs
  * from its type's). Publishing leaves the workshop out.
  *
@@ -45,7 +45,6 @@ import {
   type DeckDocument,
 } from '../ui/deck-doc.ts';
 import { flattenCard } from '../../src/structured.ts';
-import { BOMBA_COMPONENTS, BOMBA_LEGACY_SEEDS, BOMBA_PRINT_AIDS } from './bomba-components.ts';
 import {
   autoBind,
   bindingLabel,
@@ -97,6 +96,27 @@ export interface GamesOptions {
   repoRoot: string;
   publishedDir: string | null;
   now?: () => number;
+  /** Starter sets by game id (see `StarterSet`); a game without one has no starter. */
+  starters?: Record<string, StarterSet>;
+}
+
+/** The few `Games` internals a starter set needs. */
+export interface StarterContext {
+  workspace: Workspace;
+  readValid(id: string): Promise<{ text: string; game: GameDef; raw: unknown }>;
+  library(): Promise<{ lib: Library; studio: Set<string> }>;
+  checkDesigns(lib: Library, game: GameDef): Promise<string[]>;
+  typeOf(game: GameDef, gameId: string, typeId: string): GameType;
+  deckDoc(gameId: string, type: GameType): Promise<DeckDocument | null>;
+  fileBytes(lib: Library, path: string): Promise<Buffer>;
+}
+
+/** An installable starter set of one game (e.g. bomba-starter.ts), registered in `GamesOptions.starters`. */
+export interface StarterSet {
+  /** Whether `install` would add or refresh anything in the game. Never throws. */
+  pending(game: GameDef, ctx: StarterContext): Promise<boolean>;
+  /** Adds the missing types and cards, keeping existing data. Runs inside the game lock and one undo group. */
+  install(gameId: string, ctx: StarterContext): Promise<void>;
 }
 
 /** A type in one style. */
@@ -167,7 +187,7 @@ export interface GameView {
   text: string;
   problems: string[];
   types: TypeStatus[];
-  /** Bomba only: the starter set can be completed or refreshed (installSampleMission would change something). */
+  /** Only for a game with a starter set: it can be completed or refreshed (the starter's `install` would change something). */
   starterUpdate?: boolean;
 }
 
@@ -359,7 +379,7 @@ export function gameYaml(value: unknown, previous?: string): string {
   const doc = previous ? parseDocument(previous) : new Document();
   if (!previous || doc.errors.length || !isMap(doc.contents)) {
     const fresh = new Document(value);
-    fresh.commentBefore = ' Gra w studiu card-forge (docs/studio.md, „Gry i typy kart”).';
+    fresh.commentBefore = ' Gra w studiu card-forge (docs/studio.md, "Games and card types").';
     return fresh.toString();
   }
   doc.contents = syncNode(doc, doc.contents, value) as typeof doc.contents;
@@ -428,10 +448,34 @@ export class Games {
   private readonly opts: GamesOptions;
   private readonly workspace: Workspace;
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly starters: Record<string, StarterSet>;
 
   constructor(opts: GamesOptions) {
     this.opts = opts;
     this.workspace = opts.workspace;
+    this.starters = opts.starters ?? {};
+  }
+
+  private starterContext(): StarterContext {
+    return {
+      workspace: this.workspace,
+      readValid: (id) => this.readValid(id),
+      library: () => this.library(),
+      checkDesigns: (lib, game) => this.checkDesigns(lib, game),
+      typeOf: (game, gameId, typeId) => this.typeOf(game, gameId, typeId),
+      deckDoc: (gameId, type) => this.deckDoc(gameId, type),
+      fileBytes: (lib, path) => this.fileBytes(lib, path),
+    };
+  }
+
+  /** Installs the starter set registered for the game; 404 when it has none. */
+  installStarter(id: string): Promise<GameView> {
+    const starter = this.starters[id];
+    if (!starter) return Promise.reject(new StudioError(404, `Gra „${id}” nie ma zestawu startowego.`));
+    return this.lock(() => this.workspace.group(async () => {
+      await starter.install(id, this.starterContext());
+      return this.view(id, true);
+    }));
   }
 
   /** Runs `fn` after every earlier game mutation finished. */
@@ -514,212 +558,13 @@ export class Games {
     return this.lock(() => this.view(id, true));
   }
 
-  /** Installs the editable Bomba starter set, keeping any existing types and card data. */
-  installSampleMission(): Promise<GameView> {
-    const id = 'bomba';
-    const typeId = 'missions';
-    return this.lock(() => this.workspace.group(async () => {
-      const { game, raw, text } = await this.readValid(id);
-      const { lib } = await this.library();
-      const sample = await loadDeck(lib, 'wire-coop-mission-sample');
-      const defaultStyle = Object.keys(game.styles)[0]!;
-      const diagramField = { id: 'diagram', label: 'Diagram przygotowania', kind: 'art' };
-      const fields = [
-        { id: 'number', label: 'Numer misji', kind: 'number', required: true, range: [1, 999] },
-        { id: 'title', label: 'Tytuł', kind: 'text' },
-        { id: 'story', label: 'Wprowadzenie fabularne', kind: 'text', required: true },
-        { id: 'components', label: 'Potrzebne elementy', kind: 'richtext', required: true },
-        { id: 'setup', label: 'Przygotowanie', kind: 'richtext', required: true },
-        diagramField,
-        { id: 'two_players', label: 'Zmiany dla dwóch osób', kind: 'richtext' },
-        { id: 'rules', label: 'Zasady (rewers)', kind: 'richtext', required: true },
-        { id: 'min_players', label: 'Silnik: minimum graczy', kind: 'number', required: true, range: [2, 5] },
-        { id: 'max_players', label: 'Silnik: maksimum graczy', kind: 'number', required: true, range: [2, 5] },
-        { id: 'wire_copies', label: 'Silnik: liczba kabli na wartość', kind: 'number', required: true, range: [1, 4] },
-        { id: 'hazard_copies', label: 'Silnik: czerwone kable zagrożenia', kind: 'number', range: [0, 1] },
-        { id: 'neutral_copies', label: 'Silnik: żółte kable neutralne', kind: 'number', range: [0, 2] },
-        { id: 'failure_limit', label: 'Silnik: limit błędów', kind: 'number', required: true, range: [1, 999] },
-      ];
-      const migrated = migrateGameRaw(raw).raw;
-      const base = isPlain(migrated) ? migrated : {};
-      const types = Array.isArray(base.types) ? [...base.types] : [];
-      const existing = types.find((type) => isPlain(type) && type.id === typeId);
-      if (!existing) {
-        types.push({
-          id: typeId, name: 'Karty misji', back: 'wire-coop-mission-back', fields,
-          designs: { [defaultStyle]: { design: 'wire-coop-mission-front', bind: {
-            number: 'number', title: 'title', story: 'story', components: 'components', setup: 'setup', diagram: 'diagram', 'two-players': 'two_players',
-          } } },
-        });
-      } else if (isPlain(existing) && Array.isArray(existing.fields) && isPlain(existing.designs)) {
-        const bound = Object.entries(existing.designs).filter(([, value]) => designRef(value).design === 'wire-coop-mission-front');
-        for (const id of ['hazard_copies', 'neutral_copies']) {
-          const field = fields.find((candidate) => candidate.id === id)!;
-          if (!existing.fields.some((candidate) => isPlain(candidate) && candidate.id === id)) existing.fields.push(field);
-        }
-        if (bound.length && !existing.fields.some((field) => isPlain(field) && field.id === diagramField.id)) {
-          existing.fields.push(diagramField);
-          for (const [style, value] of bound) {
-            const design = designRef(value);
-            existing.designs[style] = { design: design.design, bind: { ...design.bind, diagram: 'diagram' } };
-          }
-        }
-      }
-      if (!game.types.some((type) => type.id === 'wires')) types.push({
-        id: 'wires', name: 'Kable numerowane',
-        fields: [{ id: 'number', label: 'Numer kabla', kind: 'number', required: true, range: [1, 12] }],
-        designs: { [defaultStyle]: { design: 'wire-coop-numbered-wire', bind: { number: 'number' } } },
-      });
-      const markerValues = Array.from({ length: 12 }, (_, index) => index + 1);
-      if (!game.types.some((type) => type.id === 'markers')) types.push({
-        id: 'markers', name: 'Żetony oznaczenia kabli', kind: 'tokens',
-        fields: [{ id: 'number', label: 'Wartość', kind: 'number', required: true, range: [1, 12] }],
-        designs: { [defaultStyle]: { design: 'wire-coop-mark-token', bind: { number: 'number' } } },
-      });
-      for (const component of BOMBA_PRINT_AIDS) {
-        if (game.types.some((type) => type.id === component.id)) continue;
-        types.push({
-          id: component.id, name: component.name, kind: component.kind,
-          fields: component.fields,
-          designs: { [defaultStyle]: { design: component.design, bind: 'bind' in component ? component.bind : Object.fromEntries(component.fields.map(({ id: field }) => [field, field])) } },
-        });
-      }
-      for (const component of BOMBA_COMPONENTS) {
-        const present = types.find((type) => isPlain(type) && type.id === component.id);
-        if (isPlain(present) && Array.isArray(present.fields) && isPlain(present.designs)) {
-          const added = component.fields.filter((field) => !(present.fields as unknown[]).some((own) => isPlain(own) && own.id === field.id));
-          present.fields.push(...added);
-          for (const [style, value] of Object.entries(present.designs)) {
-            const design = designRef(value);
-            if (design.design !== component.design || !added.length) continue;
-            present.designs[style] = { design: design.design, bind: { ...design.bind, ...Object.fromEntries(added.map(({ id: field }) => [field, field])) } };
-          }
-        }
-        if (game.types.some((type) => type.id === component.id)) continue;
-        types.push({
-          id: component.id, name: component.name, fields: component.fields,
-          ...('back' in component ? { back: component.back } : {}),
-          designs: { [defaultStyle]: { design: component.design, bind: Object.fromEntries(component.fields.map(({ id: field }) => [field, field])) } },
-        });
-      }
-      const next = { ...base, types };
-      const parsed = parseGame(next);
-      if (!parsed.ok) throw new StudioError(422, 'Nie da się dodać przykładowej misji.', parsed.problems);
-      const problems = await this.checkDesigns(lib, parsed.game);
-      if (problems.length) throw new StudioError(422, 'Przykładowa misja nie pasuje do wyglądu.', problems);
-      const type = this.typeOf(parsed.game, id, typeId);
-      const file = typeDeckFile(id, typeId);
-      const saved = await this.deckDoc(id, type);
-      const compatible = fields.filter((field) => 'required' in field && field.required)
-        .every((field) => type.fields.some((own) => own.id === field.id && own.kind === field.kind));
-      if (compatible && typeStyles(parsed.game, type).length) {
-        const rows = sample.cards.map((card) => Object.fromEntries([
-          ['id', card.id],
-          ...type.fields.map(({ id: field }) => [field, card[field]]).filter(([, value]) => value !== undefined),
-        ]));
-        const doc = saved ?? parseDeck(typeDeckYaml(id, parsed.game, type, []));
-        for (const row of rows) {
-          const index = cardIds(doc).indexOf(String(row.id));
-          if (index >= 0) {
-            const previous = cardRaw(doc, index);
-            for (const key of ['diagram', 'hazard_copies', 'neutral_copies'] as const) {
-              if (row[key] !== undefined && previous[key] === undefined) setCardValue(doc, index, key, row[key]);
-            }
-            continue;
-          }
-          if (!cardIds(doc).some((_, i) => Number(cardRaw(doc, i).number) === row.number)) appendCard(doc, row);
-        }
-        for (const row of rows) {
-          if (typeof row.diagram !== 'string') continue;
-          const dest = `decks/${typeAssetId(id, typeId)}/${row.diagram}`;
-          if (!(await this.workspace.has(dest))) await this.workspace.write(dest, await this.fileBytes(lib, `${sample.dir}/${row.diagram}`));
-        }
-        const deck = doc.toString();
-        if (!saved || deck !== await this.workspace.readText(file)) await this.workspace.write(file, deck);
-      }
-      const wires = this.typeOf(parsed.game, id, 'wires');
-      const wireFile = typeDeckFile(id, wires.id);
-      const hasDesign = (type: GameType, design: string) =>
-        Object.values(type.designs).some((value) => designRef(value).design === design);
-      const wireDesign = hasDesign(wires, 'wire-coop-numbered-wire');
-      if (wireDesign && !(await this.workspace.has(wireFile))) {
-        const cards = Array.from({ length: 12 }, (_, i) => ({ id: `wire-${i + 1}`, number: i + 1, count: 4 }));
-        await this.workspace.write(wireFile, typeDeckYaml(id, parsed.game, wires, cards));
-      }
-      const markers = this.typeOf(parsed.game, id, 'markers');
-      const markerFile = typeDeckFile(id, markers.id);
-      if (hasDesign(markers, 'wire-coop-mark-token') && !(await this.workspace.has(markerFile))) {
-        await this.workspace.write(markerFile, typeDeckYaml(id, parsed.game, markers, markerValues.map((number) => ({
-          id: `mark-${number}`, number, count: 2,
-        }))));
-      }
-      for (const component of BOMBA_PRINT_AIDS) {
-        const type = this.typeOf(parsed.game, id, component.id);
-        if (!hasDesign(type, component.design)) continue;
-        const file = typeDeckFile(id, type.id);
-        if (await this.workspace.has(file)) continue;
-        await this.workspace.write(file, typeDeckYaml(id, parsed.game, type, [...component.cards]));
-      }
-      for (const component of BOMBA_COMPONENTS) {
-        const type = this.typeOf(parsed.game, id, component.id);
-        if (!hasDesign(type, component.design)) continue;
-        const file = typeDeckFile(id, type.id);
-        if (await this.workspace.has(file) && !this.isLegacySeed(component.id, parseDeck(await this.workspace.readText(file)))) continue;
-        for (const card of component.cards) {
-          const asset = `decks/${typeAssetId(id, type.id)}/${card.art}`;
-          if (!(await this.workspace.has(asset))) {
-            await this.workspace.write(asset, await this.fileBytes(lib, `decks/wire-coop-component-art/${card.art}`));
-          }
-        }
-        await this.workspace.write(file, typeDeckYaml(id, parsed.game, type, [...component.cards]));
-      }
-      await this.workspace.write(gameFile(id), gameYaml(next, text));
-      return this.view(id, true);
-    }));
-  }
-
   private async view(id: string, refresh: boolean): Promise<GameView> {
     const r = await this.read(id);
     if (!r.game) return { id, game: null, text: r.text, problems: r.problems, types: [] };
     const statuses = await this.compileAll(id, r.game, { createDecks: false, write: refresh });
-    const starterUpdate = id === 'bomba' ? await this.starterPending(r.game) : undefined;
+    const starter = this.starters[id];
+    const starterUpdate = starter ? await starter.pending(r.game, this.starterContext()) : undefined;
     return { id, game: r.game, text: r.text, problems: statuses.flatMap((s) => s.problems.map((p) => `${s.id}: ${p}`)), types: statuses, ...(starterUpdate === undefined ? {} : { starterUpdate }) };
-  }
-
-  /** True when every card of a component deck is an unedited card of an earlier seed version. */
-  private isLegacySeed(componentId: string, doc: DeckDocument): boolean {
-    const ids = cardIds(doc);
-    if (!ids.length) return false;
-    return (BOMBA_LEGACY_SEEDS[componentId] ?? []).some((seed) => ids.every((_, i) => {
-      const raw = cardRaw(doc, i);
-      const keys = Object.keys(raw).filter((key) => raw[key] !== undefined);
-      return seed.some((card) => keys.length === Object.keys(card).length && keys.every((key) => String(raw[key]) === String(card[key])));
-    }));
-  }
-
-  /** Whether installSampleMission would add or refresh anything in the Bomba game. */
-  private async starterPending(game: GameDef): Promise<boolean> {
-    const id = 'bomba';
-    try {
-      const wanted = ['wires', 'markers', ...BOMBA_PRINT_AIDS.map((c) => c.id), ...BOMBA_COMPONENTS.map((c) => c.id)];
-      if (wanted.some((type) => !game.types.some((own) => own.id === type))) return true;
-      const missions = game.types.find((type) => type.id === 'missions');
-      if (!missions) return true;
-      if (!['diagram', 'hazard_copies', 'neutral_copies'].every((field) => missions.fields.some((own) => own.id === field))) return true;
-      for (const component of BOMBA_COMPONENTS) {
-        const type = game.types.find((own) => own.id === component.id)!;
-        if (component.fields.some((field) => !type.fields.some((own) => own.id === field.id))) return true;
-        const doc = await this.deckDoc(id, type);
-        if (doc && this.isLegacySeed(component.id, doc)) return true;
-      }
-      const { lib } = await this.library();
-      const sample = await loadDeck(lib, 'wire-coop-mission-sample');
-      const doc = await this.deckDoc(id, missions);
-      const numbers = new Set(doc ? cardIds(doc).map((_, i) => Number(cardRaw(doc, i).number)) : []);
-      return sample.cards.some((card) => !numbers.has(Number(card.number)));
-    } catch {
-      return false;
-    }
   }
 
   /* ---------------------------------------------------------------- designs */
@@ -1455,7 +1300,7 @@ export class Games {
   }
 
   /**
-   * The game bundle (docs/studio.md, „Pakiet gry”) of the sets `sets` (`base,expansion:x`;
+   * The game bundle (docs/studio.md, "Game bundle") of the sets `sets` (`base,expansion:x`;
    * empty: every set), as an object and as the file text.
    */
   bundle(id: string, sets?: string | null): Promise<{ bundle: GameBundle; text: string }> {
@@ -1596,7 +1441,7 @@ export class Games {
       for (const s of released) if (!decks.includes(s.deck)) pub.replace.add(`decks/${s.deck}`);
       const gameText = await this.workspace.readText(gameFile(id));
       pub.copies.set(gameFile(id), async () => gameWithoutDrafts(gameText));
-      // The game bundle and its schema for game engines (docs/studio.md, „Pakiet gry”), without the workshop.
+      // The game bundle and its schema for game engines (docs/studio.md, "Game bundle"), without the workshop.
       const sets = releasedSets(game);
       const bundle = bundleJson(await this.bundleOf(id, game, sets));
       const schema = bundleJson(bundleSchema(id, game, sets));

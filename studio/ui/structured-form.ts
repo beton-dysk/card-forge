@@ -1,5 +1,5 @@
 /**
- * Editors of structured card values (docs/studio.md, „Słowniki, koszty i efekty”):
+ * Editors of structured card values (docs/studio.md, "Vocabularies, costs and effects"):
  *
  * - `amountsEditor`: a „koszt / ilości” field (`{coin: 1, wood: 2}`): one number input per
  *   dictionary value that has a count (zeros hidden), „+ dodaj” adds a value,

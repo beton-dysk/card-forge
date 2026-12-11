@@ -18,7 +18,7 @@ import {
 /* ------------------------------------------------------------------ games and card types */
 
 /*
- * games/<game>/game.yaml (studio, docs/studio.md "Gry i typy kart"): a game names its
+ * games/<game>/game.yaml (studio, docs/studio.md "Games and card types"): a game names its
  * variables (e.g. kolor: niebieski, zolty, czerwony), its styles (looks of the whole game,
  * the first is the default) and its card types. A card type is a fixed set of fields (the
  * data columns of its cards) plus one design (a template) per style, whose slots (layer ids)
@@ -151,7 +151,7 @@ const designId = z.string({ error: 'wygląd: podaj identyfikator szablonu (nazw�
 });
 
 /*
- * Bindings (docs/studio.md, „Wiązania miejsc”): a type's fields are the data columns of its
+ * Bindings (docs/studio.md, "Slot bindings"): a type's fields are the data columns of its
  * cards; a design in a style binds its slots to any of them. A binding is
  *
  *   nazwa                        a field id: the slot shows the field
@@ -233,7 +233,7 @@ export const GameStyleSchema = z.strictObject({
 });
 
 /*
- * Sets of a game (docs/studio.md, „Zestawy”): the base game (`base`), an expansion
+ * Sets of a game (docs/studio.md, "Sets"): the base game (`base`), an expansion
  * (`expansion:<id>`, the id is a key of the game's `expansions`) or the workshop (`draft`:
  * work in progress, never published). A type has a set (default `base`); a card may override
  * it with its own `set` in deck.yaml.
@@ -395,7 +395,7 @@ export const GameEffectSchema = z
     params: z.array(GameEffectParamSchema).default([]),
     /** Rich text with `{param}` placeholders (default: the label and every parameter). */
     text: z.string({ error: 'musi być tekstem' }).max(500, 'najwyżej 500 znaków').optional(),
-    /** The effect as icons and numbers (docs/studio.md, „Grafika efektu”). */
+    /** The effect as icons and numbers (docs/studio.md, "Effect graphics"). */
     graphic: z.string({ error: 'musi być tekstem' }).max(500, 'najwyżej 500 znaków').optional(),
   })
   .superRefine((e, ctx) => {

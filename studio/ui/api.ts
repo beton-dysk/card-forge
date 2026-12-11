@@ -111,7 +111,7 @@ export interface CardInput {
   set?: string | null;
 }
 
-/** Body of a game save (see docs/studio.md, „Changing fields”). */
+/** Body of a game save (see docs/studio.md, "Changing fields"). */
 export interface GameSaveInput {
   game: unknown;
   renames?: Record<string, Record<string, string>>;

@@ -1,5 +1,5 @@
 /**
- * Game bundles in the studio UI (docs/studio.md, „Pakiet gry”):
+ * Game bundles in the studio UI (docs/studio.md, "Game bundle"):
  *
  * - „Importuj grę” on the Gry page: pick a bundle file, see what it changes (a new game, or for
  *   an existing one the elements and cards added, changed and removed), then „Zastosuj”;
