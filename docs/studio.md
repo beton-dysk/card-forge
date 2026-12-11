@@ -91,17 +91,17 @@ Hashes of the earlier studio still work and are rewritten in place (`history.rep
 
 Game and element pages start with breadcrumbs (Gry › <gra> › <element>) and their tabs
 (`nav.ts`). Next to their title is the **style switcher** (`game-style.ts`, see
-[Style gry](#style-gry)): the game's styles, „Nowy styl”, „Zmień nazwę”, „Usuń styl”. The
+[Game styles](#game-styles-style-gry)): the game's styles, „Nowy styl”, „Zmień nazwę”, „Usuń styl”. The
 style shown is remembered per game in `localStorage` (`cf-studio:style:<game>`); the
 Elementy previews, Galeria, the card editor's preview, the element's tab Wygląd and Eksport
 use it.
 
-Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
+Game workspace (see [Games and card types](#games-and-card-types) for the model):
 
 - **Home** (`#/`, `home.ts`): choose a game from „Gry”. Each entry shows a card preview and
   counts of elements and cards. Existing standalone decks, designs and templates are linked
   in the collapsed „Narzędzia zaawansowane” section. „Nowa gra” creates an empty game and
-  „Importuj grę” previews and applies a [game bundle](#pakiet-gry).
+  „Importuj grę” previews and applies a [game bundle](#game-bundle-pakiet-gry).
 - **Bomba** offers „Uzupełnij zestaw startowy Bomby” when starter components are missing.
   It adds three editable missions, 48 numbered wires, 11 red hazard wires, 22 yellow neutral
   wires, 24 value markers, five helpers, four equipment cards and printable progress/failure
@@ -110,7 +110,7 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   helper and equipment art by engine keys; live tracks, stands, token counts, uses and rules
   remain driven by game state.
 - **Game, tab Elementy** (`#/game/<game>`, `game-view.ts`): the elements grouped by set
-  ([Zestawy](#zestawy)): „Gra podstawowa”, one section per „Dodatek: <nazwa>” and
+  ([Sets](#sets-zestawy)): „Gra podstawowa”, one section per „Dodatek: <nazwa>” and
   „Pracownia”, each headed by its counts (elements in it, cards in it). Each element has a
   preview card and its kind („Dane”, „Pola”, „Wygląd”, „Usuń element”) and the moves to the
   other sets („Przenieś do gry”, „Przenieś do dodatku „…””, „Do pracowni”); an element of
@@ -132,7 +132,7 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   colour names such as „Żółty” get a matching starting colour), „Efekty” (the effect types of
   „lista efektów” fields: parameters with their kind, dictionary and default, and the text
   template with `{param}` buttons and an icon picker, previewed live with sample values; see
-  [Słowniki, koszty i efekty](#słowniki-koszty-i-efekty)), live Polish problems of both
+  [Vocabularies, costs and effects](#vocabularies-costs-and-effects)), live Polish problems of both
   sections, the raw game.yaml and „Usuń grę”.
 - **New element** (`#/game/<game>/new-element`, `type-wizard.ts`), every step of the wizard
   below; a saved element shows the steps on its tabs **Pola** (name, kind, steps 2 and 4) and
@@ -183,7 +183,7 @@ Game workspace (see [Gry i typy kart](#gry-i-typy-kart) for the model):
   long-edge flipping. Template fronts and backs must have matching dimensions and bleed.
   „Drukuj / zapisz PDF” opens the print dialog. The render page reads the workspace once, so
   the snap route reloads it when the workspace index changed since (`RenderPool.useFresh`).
-  „Dane dla silnika” downloads the [game bundle](#pakiet-gry) and its JSON Schema of the
+  „Dane dla silnika” downloads the [game bundle](#game-bundle-pakiet-gry) and its JSON Schema of the
   ticked sets (also while no element has a look or cards yet).
 
 After an assistant job, „Zachowaj i otwórz …” keeps the result and opens what it created or
@@ -292,7 +292,7 @@ ${CF_STUDIO_DIR}/
   decks/<id>/deck.yaml, art/...
   decks/<id>/style/           style reference (reference.png, style.yaml); never published
   icons/<name>.svg            shared icons
-  games/<game>/game.yaml      a game: variables and card types (see „Gry i typy kart”)
+  games/<game>/game.yaml      a game: variables and card types (see “Games and card types”)
   templates/<game>-<type>-<style>/  derived template of a card type in a style (generated; never edit it)
   decks/<game>-<type>/        the cards of a card type (deck.yaml, _removed.yaml)
   uploads/                    reference pictures; always private, never published or indexed
@@ -504,7 +504,7 @@ API returns.
 ### Template pipeline
 
 The generic **design generator**: a photo of a card (or a description) becomes a **design**
-(wygląd, see [Gry i typy kart](#gry-i-typy-kart)): look only, no game. A neutral frame with
+(wygląd, see [Games and card types](#games-and-card-types)): look only, no game. A neutral frame with
 recolourable colour zones, named slots with generic roles, and the icons, stored as
 `templates/<id>/`. A card type of a game then maps its fields to the slots and its colour
 variable to the zones.
@@ -1062,12 +1062,12 @@ A game is published with `POST /studio/api/games/<game>/publish`: every type's d
 through the steps above together with its derived templates (one per style: the deck's
 `styles` block names them), the designs they draw from (`templates/<design>/`, without the
 reference picture) and `games/<game>/game.yaml`, in one publication, together with the
-[game bundle](#pakiet-gry) `games/<game>/bundle.json` and its schema
+[game bundle](#game-bundle-pakiet-gry) `games/<game>/bundle.json` and its schema
 `games/<game>/schema.json` (base game and expansions). Every style is
 published. A private game (`private: true`) and a traced design are refused (409).
 
 Only the base game and the expansions are published, never the workshop
-([Zestawy](#zestawy)): a type with `set: draft` is skipped (its previously published
+([Sets](#sets-zestawy)): a type with `set: draft` is skipped (its previously published
 `decks/<game>-<type>/` is removed, and its problems do not block publishing), workshop cards
 of the other types are taken out of the published `deck.yaml` (only the remaining cards are
 validated, so an unfinished draft card does not block it), and workshop types are taken out
@@ -1075,7 +1075,7 @@ of the published `game.yaml` (comments kept). A deck whose cards are all in the 
 skipped; a game with nothing outside the workshop is refused (422). The answer lists what
 was left out: `drafts: {types, cards}`.
 
-## Gry i typy kart
+## Games and card types
 
 The studio separates the look of a card from the game it belongs to:
 
@@ -1088,10 +1088,10 @@ The studio separates the look of a card from the game it belongs to:
   `kolor` with its values and colours, `zasob` with resource icons), effect types and card
   types.
 - **Styl** (style): a look of the whole game (e.g. „Podstawowy”, „Anime”). The data (fields,
-  cards) is shared; each type has one design per style. See [Style gry](#style-gry).
+  cards) is shared; each type has one design per style. See [Game styles](#game-styles-style-gry).
 - **Typ karty** (card type; **element** in the UI): a fixed set of fields (the data columns
   of its cards) plus one design per style. The design of each style **binds** its slots to
-  any subset of the fields ([Wiązania miejsc](#wiązania-miejsc)); a field no slot shows is
+  any subset of the fields ([Slot bindings](#slot-bindings-wiązania-miejsc)); a field no slot shows is
   plain card data, a slot no field fills is left out. Every card of a type has the same
   elements in the same places in one style; a field may be empty on a card (its element
   hides), but the layout never changes otherwise. `kind` (`cards` by default, `tokens`, `board`, `other`; „Karty”,
@@ -1101,7 +1101,7 @@ The studio separates the look of a card from the game it belongs to:
   `decks/<game>-<type>/deck.yaml`.
 - **Zestaw** (set): the base game, an expansion or the workshop („Pracownia”, work in
   progress, never published). Each type has one; a card may have its own. See
-  [Zestawy](#zestawy).
+  [Sets](#sets-zestawy).
 
 ### game.yaml
 
@@ -1152,12 +1152,12 @@ types:
 | `name`, `description` | the game |
 | `private` | a third-party game: it and its designs are never published (default `false`) |
 | `variables.<id>.values.<key>` | `{label, color, icon, ...}` (a „słownik” in the UI): `color` (`#rrggbb`) paints the zones of `colorBy`; `icon` is the icon amounts and effects show (default: the key); any other key is a free attribute: it sets the design var of that name when the design declares it, otherwise it is plain game data (e.g. `kind: raw`). Keys are lowercase ASCII (`zolty`), labels Polish |
-| `effects.<id>` | an effect type of `effects` fields: `label`, `params` (`[{id, label, kind, variable?, default?}]`) and `text` (Polish, `{param}` placeholders). See [Słowniki, koszty i efekty](#słowniki-koszty-i-efekty). Omitted: no effects |
+| `effects.<id>` | an effect type of `effects` fields: `label`, `params` (`[{id, label, kind, variable?, default?}]`) and `text` (Polish, `{param}` placeholders). See [Vocabularies, costs and effects](#vocabularies-costs-and-effects). Omitted: no effects |
 | `styles.<id>.label` | the game's styles in order; the first is the default. Ids are lowercase ASCII and permanent (they name the derived templates and `{style}` art folders); the label can change. Omitted: one style `podstawowy` („Podstawowy”) |
 | `expansions.<id>.label` | the game's expansions; ids are lowercase ASCII, the label is shown as „Dodatek: <label>” (default: the id). Omitted: no expansions |
 | `types[].set` | the type's set: `base` (default; the studio does not write it), `expansion:<id>` (an id of `expansions`) or `draft` (the workshop). Its cards follow it unless they have their own `set` |
 | `types[].id`, `name` | lowercase ASCII id (the deck is `<game>-<type>`, its templates `<game>-<type>-<style>`); a type id is permanent, its name can change |
-| `types[].designs` | `{<style>: <template id> \| {design, bind}}`: the type's design in each style and its slot bindings (`bind: {<slot>: <binding>}`, see [Wiązania miejsc](#wiązania-miejsc)); a bare template id is a design without bindings yet (the studio proposes them on save); a style may be missing (the element has no look there yet); a type without any design is a draft (fields only) |
+| `types[].designs` | `{<style>: <template id> \| {design, bind}}`: the type's design in each style and its slot bindings (`bind: {<slot>: <binding>}`, see [Slot bindings](#slot-bindings-wiązania-miejsc)); a bare template id is a design without bindings yet (the studio proposes them on save); a style may be missing (the element has no look there yet); a type without any design is a draft (fields only) |
 | `types[].design` | old format: one design. Still read, as the design of the first style; saving writes it as `designs` (and adds `styles` when missing), keeping comments |
 | `types[].fields[]` | `id` (the card key), `label`, `kind`, `variable` (choice, amounts), `required`, `grow`, `max`, `plate`, `range` (number), `help` (a hint in the form); `slot` is the old format: still read, and on save it moves into the `bind` of every style with a design (a type without a design keeps it until it gets one) |
 | `types[].colorBy` | `{<zone or var of the design>: <variable>}`: the zone takes the colour of the card's value |
@@ -1175,7 +1175,7 @@ Field kinds and the slots (layer types) they fit:
 | `art` | an illustration | art |
 | `choice` | one value of a variable (`variable`) | none needed (colour only), or text, badge, icon, `<badge>:icon`, image |
 | `amounts` | „koszt / ilości”: counts of a dictionary's values (`variable`), `{coin: 1, wood: 2}` | row (icons), richtext (`:icon|n:` markup) |
-| `effects` | „lista efektów”: a list of the game's effects, `[{type: produce, options: […]}]` | richtext (one paragraph per effect); image, art, effects (drawn, see [Grafika efektu](#grafika-efektu)) |
+| `effects` | „lista efektów”: a list of the game's effects, `[{type: produce, options: […]}]` | richtext (one paragraph per effect); image, art, effects (drawn, see [Effect graphics](#effect-graphics)) |
 
 A slot is a layer id of the design (`GET /studio/api/designs` lists them with what they
 accept); `<layer>:icon` is the icon of a badge whose icon comes from a field. `grow: x|y|both`
@@ -1183,7 +1183,7 @@ makes a text element grow with its content up to `max` mm (default: up to the sa
 `none` keeps it fixed, omitted keeps the design's behaviour. Messages of the schema are Polish
 (the studio shows them).
 
-### Wiązania miejsc
+### Slot bindings (“Wiązania miejsc”)
 
 The fields of a type are its data; the slots belong to a design. The two meet in the
 bindings of each (type, style) pair, `designs.<style>.bind`, so three designs with different
@@ -1231,7 +1231,7 @@ designs:
 - The type wizard edits the bindings of the style shown (or the first style with a design)
   as slot → field; picking a design in another style keeps the bindings of the first.
 
-### Słowniki, koszty i efekty
+### Vocabularies, costs and effects
 
 Card data can be structured the way rules engines keep it: costs as maps of resource counts,
 effects as typed records with parameters. The studio keeps that shape in `deck.yaml` and the
@@ -1329,7 +1329,7 @@ without `variable`) and on cards (an unknown value key, a count that is not a wh
 0–999, an unknown effect type or parameter, a parameter value of the wrong kind; a parameter
 without a value or default is reported as missing, the card is kept).
 
-### Grafika efektu
+### Effect graphics
 
 To connect the sheet with a card's effect picture, bind the effects field to a picture slot
 of the design (`image` or `art`, e.g. a small square `effect: effects`) and give the effect
@@ -1380,7 +1380,7 @@ smaller letters, in the same box. Words, numbers and arrows use the design's rul
 (its first richtext layer's, else its first style). Icons the design does not have are listed
 among the deck's problems as unknown icons.
 
-### Zestawy
+### Sets (“Zestawy”)
 
 The rules of a game fix which elements and cards it has; work in progress lives apart. Every
 element and every card is in one set:
@@ -1424,7 +1424,7 @@ element and every card is in one set:
   (by each card's set); `GET /studio/api/games/<game>` gives `set` and `counts` (cards per
   set) for every type.
 
-### Style gry
+### Game styles (“Style gry”)
 
 A game has one or more styles (`styles` in game.yaml). Fields, variables and cards belong to
 the game and are the same in every style; only the look changes. Each type has one design
@@ -1542,7 +1542,7 @@ field the first effect type), so it has a preview at once.
 | `PUT /studio/api/games/<game>/types/<type>/cards/<card>` | `{values, id?, count?, set?}`: `null` removes a value; `id` renames the card; `set` moves it (`null` or the type's set: it follows its type) |
 | `DELETE /studio/api/games/<game>/types/<type>/cards/<card>` | deletes a card; the last card takes the deck file with it |
 | `POST /studio/api/games/<game>/types/<type>/cards/<card>/duplicate` | copies a card after it |
-| `GET /studio/api/games/<game>/bundle?sets=base,expansion:<id>` | the [game bundle](#pakiet-gry) of those sets (no `sets`: every set, the workshop included); 400 for an unknown set |
+| `GET /studio/api/games/<game>/bundle?sets=base,expansion:<id>` | the [game bundle](#game-bundle-pakiet-gry) of those sets (no `sets`: every set, the workshop included); 400 for an unknown set |
 | `GET /studio/api/games/<game>/schema?sets=…` | the JSON Schema (draft 2020-12) of the game's bundle |
 | `POST /studio/api/games/import` | `{bundle, apply?, id?}`: checks a bundle (422 with Polish problems) and answers `{summary, applied}`; with `apply: true` it writes it too (one „Cofnij” undoes it); `id` imports under another game id |
 | `GET /studio/api/games/<game>/types/<type>/export` | the deck id, its `styles` (`[{id, label, template}]`) and where to see and export it (the element page, the game's Galeria and Eksport tabs, `render/snap` with `style`, whether it is published) |
@@ -1553,7 +1553,7 @@ unknown fields are refused with 422 and Polish messages). Missing required value
 (`missing`) but do not block saving, so a card can be filled in step by step. `games/` is part
 of `/studio/files/index.json`, so the browser loads games with the rest of the library.
 
-### Pakiet gry
+### Game bundle (“Pakiet gry”)
 
 A game bundle is one JSON file with the data of a game: the contract between card-forge and
 game engines, in both directions. An engine reads the cards from it; an engine (or a
@@ -1602,7 +1602,7 @@ backs or card `vars`. Those stay in the studio.
 | `game` | `name`, `description` (optional), `variables` (dictionaries, colour shorthands written out), `effects` (effect types with their `params`), `styles` and `expansions` (id → `{label}`); always the whole game, whatever the sets |
 | `elements[]` | the element types (game.yaml `types`) in the bundle's sets: `id`, `name`, `kind`, `set`, `description` (optional), `fields` and `cards` |
 | `fields[]` | `id`, `label`, `kind`, `variable` (choice and amounts), `required`, `range` (number), `help` |
-| `cards[]` | `id`, `count`, `set` (only when it differs from its element's), `values`: field id → value in the element's field order, empty values left out; numbers, amounts and effects in the form the studio stores (see [Słowniki, koszty i efekty](#słowniki-koszty-i-efekty)) |
+| `cards[]` | `id`, `count`, `set` (only when it differs from its element's), `values`: field id → value in the element's field order, empty values left out; numbers, amounts and effects in the form the studio stores (see [Vocabularies, costs and effects](#vocabularies-costs-and-effects)) |
 
 An element is in a bundle when its set or one of its cards' sets is one of `sets`, with only
 the cards of those sets; an element in the workshop is a draft as a whole, so only a bundle
@@ -1652,6 +1652,22 @@ nginx serves them like the other published files: `Access-Control-Allow-Origin: 
      and derived templates deleted) when nothing else is left of it.
    - Every write is snapshotted in one group: one „Cofnij ostatnią zmianę” undoes the whole
      import.
+
+### Bomba starter set
+
+The generic game store (`studio/server/games.ts`) knows nothing about Bomba. A game can have a
+*starter set* (`StarterSet`): `pending(game, ctx)` says whether installing would add or refresh
+anything, `install(gameId, ctx)` adds the missing types and cards and keeps existing data. Starters
+are registered by game id in the `starters` option of `Games` (`createStudioApp` registers Bomba's);
+`ctx` (`StarterContext`) hands over only the few internals a starter needs. For a game with a
+starter, the game view carries `starterUpdate` (the „Zaktualizuj zestaw Bomby” button) and
+`Games.installStarter(id)` runs `install` under the game lock in one undo group (404 for a game
+without a starter).
+
+The Bomba starter lives in `studio/server/bomba-starter.ts` (data in `bomba-components.ts` and
+`bomba-modules.ts`): `POST /studio/api/games/bomba/sample-mission` installs the missions, wires,
+markers, print aids, mission modules and dog helpers. Untouched cards of earlier seed versions are
+replaced; edited cards are never overwritten.
 
 ### Assistant in a game
 

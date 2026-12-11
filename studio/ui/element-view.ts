@@ -13,7 +13,7 @@
  * Cards are saved through the games API (studio/server/games.ts), which checks values against
  * the type; reordering edits deck.yaml through the file API (comments survive).
  */
-import { typeAssetId, typeStyleAssetId, type GameDef, type GameType } from '../../src/schema.ts';
+import { typeAssetId, typeStyleAssetId, type GameDef, type GameType } from '../../src/game-schema.ts';
 import { loadBackTemplates, type LoadedTemplate } from '../../src/loader.ts';
 import { checkTypeCard, sampleTypeCard } from '../server/game-compile.ts';
 import { api, ApiError, type CardsView, type CardView } from './api.ts';

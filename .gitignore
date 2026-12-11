@@ -15,3 +15,7 @@ private/
 .claude/settings.local.json
 .lab/
 graphify-out/
+
+# Private reference photos of third-party cards (about 55 MB) live here in the main
+# checkout. They must never be committed.
+.bb-scratch/

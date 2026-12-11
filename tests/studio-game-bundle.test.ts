@@ -1,5 +1,5 @@
 /**
- * The game bundle (docs/studio.md, „Pakiet gry”; studio/server/game-bundle.ts): export of a
+ * The game bundle (docs/studio.md, "Game bundle"; studio/server/game-bundle.ts): export of a
  * game's data without looks, its JSON Schema, import with a summary (added / changed /
  * removed) that keeps designs, the byte-identical round trip export -> import -> export,
  * one „Cofnij” for a whole import, and publishing bundle.json + schema.json without the

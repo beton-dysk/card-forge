@@ -1,11 +1,12 @@
 /**
- * Effect graphics (docs/studio.md, „Grafika efektu”): an effect type's `graphic` turns card
+ * Effect graphics (docs/studio.md, "Effect graphics"): an effect type's `graphic` turns card
  * data into icons and numbers, an `effects` layer shows them, and a design's picture slot
  * bound to an effects field becomes such a layer. Neutral example content only.
  */
 import { describe, expect, it } from 'vitest';
 import { checkCard } from '../src/fields.ts';
-import { parseGame, TemplateSchema, type GameDef, type Layer } from '../src/schema.ts';
+import { TemplateSchema, type Layer } from '../src/schema.ts';
+import { parseGame, type GameDef } from '../src/game-schema.ts';
 import { effectParts, flattenCard, graphicMarkup } from '../src/structured.ts';
 import { autoBind, compileType, designSlots, effectTypesSpec, structuredSpec } from '../studio/server/game-compile.ts';
 

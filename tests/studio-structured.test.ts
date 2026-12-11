@@ -1,5 +1,5 @@
 /**
- * Structured card values (docs/studio.md, „Słowniki, koszty i efekty”): dictionaries with icons
+ * Structured card values (docs/studio.md, "Vocabularies, costs and effects"): dictionaries with icons
  * and attributes, `amounts` fields (`cost: {coin: 1, wood: 2}`), game effect types and
  * `effects` fields (`[{type: produce, options: [{stone: 1}, {wood: 1}]}]`): the game.yaml schema
  * with Polish problems, card checks, the engine's flattening into row items and markup, the
@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { checkCard } from '../src/fields.ts';
 import { loadDeckWithTemplate } from '../src/loader.ts';
-import { amountsValue, effectsValue, parseGame, type GameDef } from '../src/schema.ts';
+import { amountsValue, effectsValue, parseGame, type GameDef } from '../src/game-schema.ts';
 import { amountItems, amountMarkup, effectsMarkup, flattenCard, rowAmountItems } from '../src/structured.ts';
 import { loadConfig } from '../studio/server/config.ts';
 import { checkTypeCard, structuredSpec, variableIcons } from '../studio/server/game-compile.ts';
@@ -22,7 +22,6 @@ import { studioLibrary } from '../studio/server/publish.ts';
 import { Workspace } from '../studio/server/workspace.ts';
 import {
   addEffectType,
-  amountsToText,
   attributesFromText,
   attributesToText,
   cleanEffects,
@@ -307,8 +306,7 @@ describe('studio UI helpers', () => {
     expect(normalizeField({ id: 'e', label: 'E', kind: 'effects', variable: 'zasob' }, vars).variable).toBeUndefined();
   });
 
-  it('writes amounts as one line for the table and reads them back', () => {
-    expect(amountsToText({ wood: 2, ore: 1, coin: 0 })).toBe('wood:2, ore:1');
+  it('reads amounts from one line', () => {
     expect(textToAmounts('wood:2, ore 1; coin, wood=1')).toEqual({ value: { wood: 3, ore: 1, coin: 1 }, problems: [] });
     expect(textToAmounts('drewno: dużo').problems[0]).toMatch(/wartość:liczba/);
     expect(textToAmounts('')).toEqual({ value: {}, problems: [] });

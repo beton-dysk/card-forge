@@ -16,7 +16,7 @@ import { parse } from 'yaml';
 import { z } from 'zod';
 import type { Library } from '../../../../src/library.ts';
 import { loadTemplate } from '../../../../src/loader.ts';
-import { GAME_FIELD_KINDS, migrateGameRaw, parseGame, type GameDef } from '../../../../src/schema.ts';
+import { GAME_FIELD_KINDS, migrateGameRaw, parseGame, type GameDef } from '../../../../src/game-schema.ts';
 import { checkTypeAgainstDesign, designSlots, designZones, GENERATED_MARK, slug, styleBindings } from '../../game-compile.ts';
 import { gameFile, gameYaml } from '../../games.ts';
 import { jsonBlocks, registerFakeAnswer } from '../providers/fake.ts';
@@ -25,7 +25,6 @@ import { StageError, type JsonSchema, type RoutedRequest, type Stage, type Stage
 export const GAME_SETUP_SCHEMA_NAME = 'game-setup';
 
 const nullable = (type: string, extra: Record<string, unknown> = {}) => ({ type: [type, 'null'], ...extra });
-const ID_PATTERN = '^[a-z][a-z0-9_-]*$';
 
 /** Strict JSON Schema (OpenAI strict mode: every key required, no extra keys; maps as lists). */
 export const GAME_SETUP_SCHEMA: JsonSchema = {

@@ -1,6 +1,6 @@
 /**
  * Games API under /studio/api (session and the X-CF-Studio header are required by app.ts).
- * See docs/studio.md, "Gry i typy kart".
+ * See docs/studio.md, "Games and card types".
  *
  * | Route | What it does |
  * |---|---|
@@ -69,7 +69,7 @@ export function gameRoutes(api: Hono, games: Games): void {
   });
 
   api.post('/games/:game/publish', async (c) => json(c, await games.publish(c.req.param('game'))));
-  api.post('/games/bomba/sample-mission', async (c) => json(c, await games.installSampleMission()));
+  api.post('/games/bomba/sample-mission', async (c) => json(c, await games.installStarter('bomba')));
 
   api.get('/games/:game/types/:type/cards', async (c) => json(c, await games.cards(c.req.param('game'), c.req.param('type'))));
 
@@ -93,7 +93,7 @@ export function gameRoutes(api: Hono, games: Games): void {
   const file = (c: Context, text: string, name: string) =>
     c.body(text, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, ...noStore });
 
-  // Game bundles (docs/studio.md, „Pakiet gry”).
+  // Game bundles (docs/studio.md, "Game bundle").
   api.post('/games/import', bundleBody, async (c) => {
     const b = await body(c);
     if (b.bundle === undefined) throw new StudioError(400, 'Podaj pakiet gry (bundle).');

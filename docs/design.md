@@ -178,7 +178,7 @@ is required when a layer uses it without `when` and without `optional`. Missing 
 `false`, an empty list or an empty map; `0` is present.
 
 **Structured values.** `structured` names card fields whose values are data, not display
-text (the studio compiles it from game.yaml; see docs/studio.md, „Słowniki, koszty i efekty”).
+text (the studio compiles it from game.yaml; see docs/studio.md, “Vocabularies, costs and effects”).
 Before a card is checked or rendered (`src/structured.ts`, `flattenCard`) they become what the
 field's layer shows:
 

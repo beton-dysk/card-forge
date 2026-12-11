@@ -233,10 +233,6 @@ export function providerConfig(config: PipelineConfig, provider: string): Provid
   return p;
 }
 
-export function billingOf(config: PipelineConfig, provider: string): Billing {
-  return providerConfig(config, provider).billing;
-}
-
 /** The router as a step (so it goes through the same runtime as stages). */
 export function routerStep(config: PipelineConfig): StepConfig {
   const r = config.router;

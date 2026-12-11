@@ -1,5 +1,5 @@
 /**
- * The game bundle (docs/studio.md, „Pakiet gry”): one JSON file that carries a game's data
+ * The game bundle (docs/studio.md, "Game bundle"): one JSON file that carries a game's data
  * between card-forge and game engines, in both directions. Format `card-forge-game/1`:
  *
  *   {format, id, sets, game: {name, description?, variables, effects, styles, expansions},
@@ -14,26 +14,7 @@
  * with a summary). Games (games.ts) reads and writes the files.
  */
 import { z } from 'zod';
-import {
-  BASE_SET,
-  bindingField,
-  cardSet,
-  designRef,
-  DRAFT_SET,
-  expansionSet,
-  GameIdSchema,
-  GameSetSchema,
-  GROWABLE_KINDS,
-  isGameSet,
-  migrateGameRaw,
-  parseBinding,
-  parseGame,
-  type GameDef,
-  type GameEffectParam,
-  type GameField,
-  type GameSet,
-  type GameType,
-} from '../../src/schema.ts';
+import { BASE_SET, bindingField, cardSet, designRef, DRAFT_SET, expansionSet, GameIdSchema, GameSetSchema, GROWABLE_KINDS, isGameSet, migrateGameRaw, parseBinding, parseGame, type GameDef, type GameEffectParam, type GameField, type GameSet, type GameType } from '../../src/game-schema.ts';
 import { checkTypeCard } from './game-compile.ts';
 
 export const BUNDLE_FORMAT = 'card-forge-game/1';

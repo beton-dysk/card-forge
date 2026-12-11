@@ -1,5 +1,5 @@
 /**
- * Editors of structured card values (docs/studio.md, „Słowniki, koszty i efekty”):
+ * Editors of structured card values (docs/studio.md, "Vocabularies, costs and effects"):
  *
  * - `amountsEditor`: a „koszt / ilości” field (`{coin: 1, wood: 2}`): one number input per
  *   dictionary value that has a count (zeros hidden), „+ dodaj” adds a value,
@@ -11,8 +11,7 @@
  * The editors keep their own copy of the value and call `onChange` with the whole value
  * (`undefined`: empty), so a card stores exactly the shape deck.yaml has.
  */
-import type { LoadedTemplate } from '../../src/loader.ts';
-import type { GameDef, GameEffectParam, GameVariable } from '../../src/schema.ts';
+import type { GameDef, GameEffectParam, GameVariable } from '../../src/game-schema.ts';
 import { effectMarkup, effectsMarkup } from '../../src/structured.ts';
 import { effectTypesSpec, variableIcons } from '../server/game-compile.ts';
 import { button, h } from './dom.ts';

@@ -2,7 +2,7 @@
  * Game page, two of its tabs (the others: Galeria, game-gallery.ts; Eksport, export-view.ts):
  *
  * - Elementy (`#/game/<game>`): the game's elements (card types of game.yaml) with a preview
- *   card and kind each, grouped by set (docs/studio.md, „Zestawy”): „Gra podstawowa”, one
+ *   card and kind each, grouped by set (docs/studio.md, "Sets"): „Gra podstawowa”, one
  *   section per „Dodatek: <nazwa>” and „Pracownia” (work in progress, never published), each
  *   with its counts; „Przenieś do gry” / „Przenieś do dodatku …” / „Do pracowni” move an
  *   element, „Nowy dodatek” adds an expansion; „Nowy element” (it starts in the workshop unless
@@ -15,7 +15,7 @@
  * Saves game.yaml through the games API (comments of unchanged parts stay).
  */
 import { parse } from 'yaml';
-import { parseGame } from '../../src/schema.ts';
+import { parseGame } from '../../src/game-schema.ts';
 import { effectMarkup, graphicMarkup } from '../../src/structured.ts';
 import { numberedSpec, variableIcons } from '../server/game-compile.ts';
 import { api, ApiError, type GameView } from './api.ts';

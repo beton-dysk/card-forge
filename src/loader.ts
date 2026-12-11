@@ -127,11 +127,6 @@ function globalIcons(lib: Library): Promise<Map<string, Icon>> {
   return p;
 }
 
-/** Forgets cached global icons (e.g. after a hot reload). */
-export function clearLoaderCache(): void {
-  globalIconsCache = new WeakMap();
-}
-
 export async function loadTemplate(lib: Library, id: string): Promise<LoadedTemplate> {
   const dir = `templates/${id}`;
   const file = `${dir}/template.yaml`;
