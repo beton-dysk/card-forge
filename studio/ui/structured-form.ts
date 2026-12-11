@@ -11,7 +11,6 @@
  * The editors keep their own copy of the value and call `onChange` with the whole value
  * (`undefined`: empty), so a card stores exactly the shape deck.yaml has.
  */
-import type { LoadedTemplate } from '../../src/loader.ts';
 import type { GameDef, GameEffectParam, GameVariable } from '../../src/schema.ts';
 import { effectMarkup, effectsMarkup } from '../../src/structured.ts';
 import { effectTypesSpec, variableIcons } from '../server/game-compile.ts';

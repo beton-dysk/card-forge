@@ -219,7 +219,7 @@ ${JSON.stringify(info, null, 2)}
 }
 
 /** The snap tool: renders a card of the sample deck; the browser starts on the first call. */
-function snapTool(ctx: StageContext, deps: TemplateAgentDeps, sandboxDir: string, deck: string, width: number, holder: { snapper?: Promise<DraftSnapper> }): AgentTool {
+function snapTool(deps: TemplateAgentDeps, sandboxDir: string, deck: string, width: number, holder: { snapper?: Promise<DraftSnapper> }): AgentTool {
   return {
     name: 'snap',
     description: `Render a card of the sample deck decks/${deck}/ as it is on disk now and look at it. mode debug (default): bleed, trim and safe outlines, labelled slot boxes (red: text does not fit) and the reference picture overlaid at the template's reference opacity; mode trim: the finished card. Returns the picture and the render problems.`,
@@ -356,7 +356,7 @@ export function createTemplateAgentStage(overrides: Partial<TemplateAgentDeps> =
               images: [pictureInput],
               workdir: sandboxDir,
               tools: [],
-              toolset: [...sandbox.tools(), snapTool(ctx, deps, sandboxDir, ids.deck, width, holder)],
+              toolset: [...sandbox.tools(), snapTool(deps, sandboxDir, ids.deck, width, holder)],
               maxTurns: budget.maxTurns,
               schema: TEMPLATE_AGENT_SCHEMA,
               progress: ctx.progress,

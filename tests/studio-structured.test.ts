@@ -22,7 +22,6 @@ import { studioLibrary } from '../studio/server/publish.ts';
 import { Workspace } from '../studio/server/workspace.ts';
 import {
   addEffectType,
-  amountsToText,
   attributesFromText,
   attributesToText,
   cleanEffects,
@@ -307,8 +306,7 @@ describe('studio UI helpers', () => {
     expect(normalizeField({ id: 'e', label: 'E', kind: 'effects', variable: 'zasob' }, vars).variable).toBeUndefined();
   });
 
-  it('writes amounts as one line for the table and reads them back', () => {
-    expect(amountsToText({ wood: 2, ore: 1, coin: 0 })).toBe('wood:2, ore:1');
+  it('reads amounts from one line', () => {
     expect(textToAmounts('wood:2, ore 1; coin, wood=1')).toEqual({ value: { wood: 3, ore: 1, coin: 1 }, problems: [] });
     expect(textToAmounts('drewno: dużo').problems[0]).toMatch(/wartość:liczba/);
     expect(textToAmounts('')).toEqual({ value: {}, problems: [] });

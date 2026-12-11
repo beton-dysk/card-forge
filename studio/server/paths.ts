@@ -55,10 +55,6 @@ export function extensionOf(path: string): string {
   return dot <= 0 ? '' : name.slice(dot).toLowerCase();
 }
 
-export function fileKind(path: string): FileKind | undefined {
-  return EXTENSIONS[extensionOf(path)];
-}
-
 export interface CheckedPath {
   /** Normalised relative path, e.g. decks/my-deck/deck.yaml. */
   path: string;

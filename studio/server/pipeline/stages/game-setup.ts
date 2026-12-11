@@ -25,7 +25,6 @@ import { StageError, type JsonSchema, type RoutedRequest, type Stage, type Stage
 export const GAME_SETUP_SCHEMA_NAME = 'game-setup';
 
 const nullable = (type: string, extra: Record<string, unknown> = {}) => ({ type: [type, 'null'], ...extra });
-const ID_PATTERN = '^[a-z][a-z0-9_-]*$';
 
 /** Strict JSON Schema (OpenAI strict mode: every key required, no extra keys; maps as lists). */
 export const GAME_SETUP_SCHEMA: JsonSchema = {
