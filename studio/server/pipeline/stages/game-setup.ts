@@ -16,7 +16,7 @@ import { parse } from 'yaml';
 import { z } from 'zod';
 import type { Library } from '../../../../src/library.ts';
 import { loadTemplate } from '../../../../src/loader.ts';
-import { GAME_FIELD_KINDS, migrateGameRaw, parseGame, type GameDef } from '../../../../src/schema.ts';
+import { GAME_FIELD_KINDS, migrateGameRaw, parseGame, type GameDef } from '../../../../src/game-schema.ts';
 import { checkTypeAgainstDesign, designSlots, designZones, GENERATED_MARK, slug, styleBindings } from '../../game-compile.ts';
 import { gameFile, gameYaml } from '../../games.ts';
 import { jsonBlocks, registerFakeAnswer } from '../providers/fake.ts';

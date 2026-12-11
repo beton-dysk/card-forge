@@ -21,7 +21,8 @@ import { Workspace } from '../studio/server/workspace.ts';
 import { checkCard } from '../src/fields.ts';
 import { loadDeck, loadTemplate, withStyle } from '../src/loader.ts';
 import { flattenCard } from '../src/structured.ts';
-import { migrateGameRaw, parseGame, type CardData, type GameDef } from '../src/schema.ts';
+import { type CardData } from '../src/schema.ts';
+import { migrateGameRaw, parseGame, type GameDef } from '../src/game-schema.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#999"/></svg>';

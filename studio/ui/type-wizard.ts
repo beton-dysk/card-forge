@@ -19,7 +19,7 @@
  * Every card of a type has the same elements: an optional field only hides its element.
  */
 import { parse } from 'yaml';
-import { DRAFT_SET, isGameSet, parseGame, typeAssetId, typeStyleAssetId, VARIABLE_FIELD_KINDS, type GameDef, type GameType } from '../../src/schema.ts';
+import { DRAFT_SET, isGameSet, parseGame, typeAssetId, typeStyleAssetId, VARIABLE_FIELD_KINDS, type GameDef, type GameType } from '../../src/game-schema.ts';
 import type { CfCardElement } from '../../src/element.ts';
 import { autoBind, checkTypeAgainstDesign, type DesignSlot } from '../server/game-compile.ts';
 import { api, ApiError, type DesignInfo, type GameView } from './api.ts';

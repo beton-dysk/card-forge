@@ -7,21 +7,8 @@
  * `rawGame`), not the validated GameDef, so a save does not write every default
  * (`required: false`, `colorBy: {}`) back into the file.
  */
-import {
-  BASE_SET,
-  DEFAULT_STYLE,
-  designRef,
-  DRAFT_SET,
-  expansionSet,
-  migrateGameRaw,
-  setExpansion,
-  VARIABLE_FIELD_KINDS,
-  VARIABLE_PARAM_KINDS,
-  writeDesignRef,
-  type EffectParamKind,
-  type GameFieldKind,
-  type GameSet,
-} from '../../src/schema.ts';
+import { type EffectParamKind } from '../../src/schema.ts';
+import { BASE_SET, DEFAULT_STYLE, designRef, DRAFT_SET, expansionSet, migrateGameRaw, setExpansion, VARIABLE_FIELD_KINDS, VARIABLE_PARAM_KINDS, writeDesignRef, type GameFieldKind, type GameSet } from '../../src/game-schema.ts';
 import type { DesignSlot } from '../server/game-compile.ts';
 
 /** A value of a game variable (a „słownik” value) as written: a colour shorthand or an object (label, color, icon, other attributes). */

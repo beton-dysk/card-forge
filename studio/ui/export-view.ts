@@ -16,7 +16,7 @@
  */
 import { duplexBackPages, expandCounts, PAPER, printPages, printSetup, ttsSheets, type Paper } from '../../src/export/layout.ts';
 import { loadTemplate, resolveBack, type LoadedDeck, type LoadedTemplate } from '../../src/loader.ts';
-import { selectedCards, type GameSet } from '../../src/schema.ts';
+import { selectedCards, type GameSet } from '../../src/game-schema.ts';
 import { api } from './api.ts';
 import { assistantPanel } from './assistant.ts';
 import { button, cardsLabel, errorText, h } from './dom.ts';

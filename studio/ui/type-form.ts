@@ -17,7 +17,7 @@
  * Every change calls `onChange(field, value)`; `undefined` means "no value".
  */
 import type { LoadedTemplate } from '../../src/loader.ts';
-import type { GameDef, GameType } from '../../src/schema.ts';
+import type { GameDef, GameType } from '../../src/game-schema.ts';
 import { listToText, textToList } from './deck-doc.ts';
 import { h } from './dom.ts';
 import { iconPicker } from './field-form.ts';

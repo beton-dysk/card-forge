@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { checkCard } from '../src/fields.ts';
 import { loadDeckWithTemplate } from '../src/loader.ts';
-import { amountsValue, effectsValue, parseGame, type GameDef } from '../src/schema.ts';
+import { amountsValue, effectsValue, parseGame, type GameDef } from '../src/game-schema.ts';
 import { amountItems, amountMarkup, effectsMarkup, flattenCard, rowAmountItems } from '../src/structured.ts';
 import { loadConfig } from '../studio/server/config.ts';
 import { checkTypeCard, structuredSpec, variableIcons } from '../studio/server/game-compile.ts';

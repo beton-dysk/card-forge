@@ -24,7 +24,7 @@ import { Workspace } from '../studio/server/workspace.ts';
 import { parseDeck } from '../studio/ui/deck-doc.ts';
 import { addStyle, deleteStyle, rawGame, renameStyle } from '../studio/ui/game-model.ts';
 import { loadDeck, loadDeckWithTemplate, loadTemplate } from '../src/loader.ts';
-import { cardSet, isGameSet, migrateGameRaw, parseGame, selectedCards, type GameDef } from '../src/schema.ts';
+import { cardSet, isGameSet, migrateGameRaw, parseGame, selectedCards, type GameDef } from '../src/game-schema.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 

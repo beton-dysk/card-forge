@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { checkCard } from '../src/fields.ts';
-import { parseGame, TemplateSchema, type GameDef, type Layer } from '../src/schema.ts';
+import { TemplateSchema, type Layer } from '../src/schema.ts';
+import { parseGame, type GameDef } from '../src/game-schema.ts';
 import { effectParts, flattenCard, graphicMarkup } from '../src/structured.ts';
 import { autoBind, compileType, designSlots, effectTypesSpec, structuredSpec } from '../studio/server/game-compile.ts';
 

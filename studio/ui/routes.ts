@@ -24,7 +24,7 @@
  * `#/games` -> `#/`, `#/game/<g>/new-type` -> `new-element`,
  * `#/game/<g>/type/<t>` -> `element/<t>/fields`, `#/game/<g>/type/<t>/cards` -> `element/<t>`.
  */
-import type { GameTypeKind } from '../../src/schema.ts';
+import type { GameTypeKind } from '../../src/game-schema.ts';
 
 export type GameTab = 'elements' | 'gallery' | 'export' | 'settings';
 export type ElementTab = 'data' | 'fields' | 'look';

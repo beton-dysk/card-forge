@@ -15,7 +15,7 @@
  * Saves game.yaml through the games API (comments of unchanged parts stay).
  */
 import { parse } from 'yaml';
-import { parseGame } from '../../src/schema.ts';
+import { parseGame } from '../../src/game-schema.ts';
 import { effectMarkup, graphicMarkup } from '../../src/structured.ts';
 import { numberedSpec, variableIcons } from '../server/game-compile.ts';
 import { api, ApiError, type GameView } from './api.ts';

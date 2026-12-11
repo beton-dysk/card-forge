@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse } from 'yaml';
 import type { Library } from '../../../src/library.ts';
-import { parseGame } from '../../../src/schema.ts';
+import { parseGame } from '../../../src/game-schema.ts';
 import type { RenderPool } from '../render.ts';
 import { checkPath, extensionOf, StudioError } from '../paths.ts';
 import { studioLibrary } from '../publish.ts';
