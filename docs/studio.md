@@ -102,6 +102,8 @@ Game workspace (see [Games and card types](#games-and-card-types) for the model)
   counts of elements and cards. Existing standalone decks, designs and templates are linked
   in the collapsed „Narzędzia zaawansowane” section. „Nowa gra” creates an empty game and
   „Importuj grę” previews and applies a [game bundle](#game-bundle-pakiet-gry).
+- **Tor lotu**: until the game exists, Home offers „Zainstaluj grę „Tor lotu””
+  (see [Flight tracks](#flight-tracks-tor-lotu)).
 - **Bomba** offers „Uzupełnij zestaw startowy Bomby” when starter components are missing.
   It adds three editable missions, 48 numbered wires, 11 red hazard wires, 22 yellow neutral
   wires, 24 value markers, five helpers, four equipment cards and printable progress/failure
@@ -1661,14 +1663,41 @@ The generic game store (`studio/server/games.ts`) knows nothing about Bomba. A g
 anything, `install(gameId, ctx)` adds the missing types and cards and keeps existing data. Starters
 are registered by game id in the `starters` option of `Games` (`createStudioApp` registers Bomba's);
 `ctx` (`StarterContext`) hands over only the few internals a starter needs. For a game with a
-starter, the game view carries `starterUpdate` (the „Zaktualizuj zestaw Bomby” button) and
-`Games.installStarter(id)` runs `install` under the game lock in one undo group (404 for a game
-without a starter).
+starter, the game view carries `starterUpdate` (e.g. the „Zaktualizuj zestaw Bomby” button) and
+`Games.installStarter(id)` (`POST /studio/api/games/<id>/starter`) runs `install` under the game
+lock in one undo group (404 for a game without a starter). An optional
+`derive(gameId, typeId, card, changed, ctx)` computes values which follow from a card's other
+values when the card is added or changed, or refuses the card.
 
 The Bomba starter lives in `studio/server/bomba-starter.ts` (data in `bomba-components.ts` and
 `bomba-modules.ts`): `POST /studio/api/games/bomba/sample-mission` installs the missions, wires,
 markers, print aids, mission modules and dog helpers. Untouched cards of earlier seed versions are
 replaced; edited cards are never overwritten.
+
+### Flight tracks („Tor lotu”)
+
+The game `tor-lotu` (`studio/server/tracks-starter.ts`) has two elements, `podejscie` (approach
+tracks) and `wysokosc` (altitude tracks), one card per track, on the design
+`templates/flight-track`: 51 mm wide, the height from the number of spaces (7 spaces:
+210.4 mm; [`heightField`](design.md)). The starter creates the game with a sample landing
+(`POZ`, Poznań-Ławica, and its altitude track); it is private.
+
+A card's **Link do generatora torów** is its source of truth: a link of the generator
+(`TRACK_GENERATOR_URL`) with exactly one track of the element's kind. When it is saved, the
+studio captures the drawing into the deck (`art/tor-<hash>.svg`) and fills `code`, `name` and
+`height`; an unreadable link or an unreachable generator refuses the change. To change a track,
+edit it in the generator and paste the new link. Cards written without the card editor (YAML,
+bundle import) get their pictures with „Pobierz brakujące grafiki torów” on the game page.
+
+The pictures are third-party art. They exist only in the studio workspace: the game cannot be
+published, and publishing a deck which contains one is refused.
+
+**Printing** (tab Eksport → „PDF do druku” → A4): the tracks of both elements are packed side by
+side at 1:1 (up to 3 across) with crop marks and a 50 mm bar. On 350 g coated paper: print at
+100% scale (no „fit to page”), highest quality, the thick paper media setting; measure the bar,
+then cut with a craft knife along the marks. A4 takes tracks of up to 9 spaces, Letter up to 8.
+`CF_PRIVATE_DIR=<workspace> npm run export -- --deck tor-lotu-podejscie --format pdf` makes the
+same pages for one element.
 
 ### Assistant in a game
 

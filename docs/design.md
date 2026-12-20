@@ -23,6 +23,8 @@ millimetres, font sizes in points.
 | `vars` | CSS custom properties with defaults (`accent: "#c4572a"` → `--accent`), overridable per card | `{}` |
 | `varsBy` | var presets chosen by a card field value: `{<field>: {<value>: {<var>: <value>}}}` (see below) | `{}` |
 | `structured` | card fields with structured values (amount maps, effect lists) and how they render (see below) | `{}` |
+| `heightField` | card field with this card's own trim height in mm (see “Own card size”) | the card is `size` |
+| `print` | `{ruler, hint}`: actual-size printing with a calibration bar (see “Own card size”) | grid pages, no bar |
 | `layers` | drawn back to front | required |
 | `reference` | picture of the source card for the debug overlay: `src` or `{src, box, opacity}` | none |
 
@@ -203,6 +205,20 @@ effect, from the type's `text` (`Produkuje :stone: / :wood:.`). An amount map wi
 
 An `effects` layer takes the list itself and draws each effect from its type's `graphic`
 (syntax in [studio.md](studio.md#grafika-efektu)), or writes its `text` when there is none.
+
+**Own card size.** With `heightField: height`, a card whose `height` value is a positive number
+has that trim height in mm; `size.height` is the default. The width does not change. Every
+layer keeps its share of the card: its `y` and `height` stretch in proportion (`src/card-size.ts`,
+used by the renderer and the exporters; declare the field in `structured` as `{ kind: data }`
+when no layer shows it). PNG export and `snap` size each such card on its own.
+
+`print: { ruler: true }` marks cards which are only right at actual size. The print pages (the
+studio's Eksport view and `export --format pdf`) then pack them by their own size instead of
+the deck's grid (`packPages` in `src/export/layout.ts`): tallest first, row by row, the studio
+also across elements, with crop marks outside each page's block, a line along the end of a card
+shorter than its row, and a 50 mm bar „Zmierz: 50 mm — drukuj w skali 100%” at the foot of every
+page. A card larger than the page is an error: on A4 at most 271.5 mm tall. `hint` is shown next
+to the studio's print button. A deck with backs keeps the duplex grid without the bar.
 
 ## 2. Icons
 

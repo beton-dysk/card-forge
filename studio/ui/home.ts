@@ -54,6 +54,21 @@ export async function homeView(ctx: ViewContext, design?: string): Promise<HTMLE
     if (e.key === 'Enter') create.click();
   });
 
+  // The flight track game is made by its starter: pictures of the sample tracks come from the generator.
+  const tracksNote = h('p', { class: 'muted small', role: 'status' }, 'Tory podejścia i wysokości do druku 1:1, z przykładowym lądowaniem. Grafiki rysuje generator torów (ok. pół minuty).');
+  const tracks = button('Zainstaluj grę „Tor lotu”', async () => {
+    tracks.disabled = true;
+    tracksNote.textContent = 'Pobieranie grafik torów z generatora…';
+    try {
+      await api.installStarter('tor-lotu');
+      location.hash = gameHash('tor-lotu');
+    } catch (err) {
+      tracksNote.textContent = `${errorText(err)}${err instanceof ApiError && err.details.length ? ` ${err.details.join(' ')}` : ''}`;
+      tracksNote.className = 'error';
+      tracks.disabled = false;
+    }
+  });
+
   const banner = design
     ? h(
         'section',
@@ -76,6 +91,7 @@ export async function homeView(ctx: ViewContext, design?: string): Promise<HTMLE
       h('p', { class: 'lead' }, 'Gra ma elementy: karty, żetony, planszę. Element to wygląd ze stałymi polami; jego karty tworzysz w formularzu z podglądem.'),
       h('section', { class: 'home-section' }, games.length ? gameList : h('p', { class: 'muted' }, 'Brak gier. Utwórz pierwszą poniżej.'),
         h('form', { class: 'new-item', onsubmit: (e: Event) => e.preventDefault() }, h('h2', {}, 'Nowa gra'), h('label', {}, 'Nazwa ', name), h('label', { class: 'check' }, priv, ' Cudza gra (prywatna)'), create, message),
+        games.some((g) => g.id === 'tor-lotu') ? null : h('div', { class: 'controls starter-offer' }, tracks, tracksNote),
         importGameSection(),
       ),
       h(

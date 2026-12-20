@@ -116,6 +116,7 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
   let rows = initial.cards.map(toRow);
   let queue = Promise.resolve(true);
   let writing = 0;
+  let redraw = false;
 
   const sets = gameSets(game.expansions);
   const href = elementHash(gameId, type.id);
@@ -144,6 +145,13 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
       const { card: saved, view } = await api.updateCard(gameId, type.id, row.saved, patch);
       row.saved = saved.id;
       row.problems = saved.problems;
+      // The server may set a picture itself (a track drawn from its link): show the new values,
+      // keeping what was typed since this save began.
+      if (type.fields.some((f) => f.kind === 'art' && !Object.hasOwn(row.patch.values ?? {}, f.id) && saved.values[f.id] !== row.values[f.id])) {
+        const typed = Object.fromEntries(Object.keys(row.patch.values ?? {}).map((key) => [key, row.values[key]]));
+        row.values = { ...saved.values, ...typed };
+        redraw = true;
+      }
       showDeckProblems(view.deckProblems);
       if (selected.get(key) === patch.id) selected.set(key, saved.id);
       return true;
@@ -163,6 +171,10 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
       for (const row of rows) if (pending(row)) ok = (await saveRow(row)) && ok;
       showTotal();
       writing--;
+      if (redraw && !writing) {
+        redraw = false;
+        ctx.rerender();
+      }
       return ok;
     }));
   };

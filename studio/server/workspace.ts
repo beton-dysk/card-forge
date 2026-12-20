@@ -59,6 +59,8 @@ export interface UndoneEntry extends HistoryEntry {
 export interface WriteOptions {
   /** Snapshot the previous state into .history/ (default true). */
   history?: boolean;
+  /** Size limit for a generated file, instead of the limit of its kind, bytes. */
+  maxBytes?: number;
 }
 
 export interface WorkspaceLimits {
@@ -176,7 +178,7 @@ export class Workspace {
   async write(path: string, data: Buffer | string, opts: WriteOptions = {}): Promise<{ path: string; action: ChangeAction }> {
     const checked = checkPath(path);
     const bytes = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
-    const limit = sizeLimit(checked.kind, this.limits);
+    const limit = opts.maxBytes ?? sizeLimit(checked.kind, this.limits);
     if (bytes.length > limit) throw new StudioError(413, `Plik jest za duży (limit ${formatSize(limit)}).`);
     return this.serial(async () => {
       const { abs, exists } = await resolvePath(this.root, checked, { allowMissing: true });

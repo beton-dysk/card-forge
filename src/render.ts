@@ -1,4 +1,5 @@
 /** Renders a card from a loaded template and card data into a scalable DOM element. */
+import { cardTemplate } from './card-size.ts';
 import { BASE_CSS, cssValue, injectStyle, templateCss } from './css.ts';
 import { checkCard, isPresent, presetVars, resolveSrc, rowEntries, rowItemSize, rowPlateBox } from './fields.ts';
 import { fitSlot, measureSlot, type FitContext } from './fit.ts';
@@ -477,8 +478,10 @@ function debugLayoutBox(root: HTMLElement, layer: ResolvedLayer, box: Box, grown
  * Renders a card. The element can be inserted anywhere and scales with its width;
  * `ready` resolves after fonts, images and text fitting with a render report.
  */
-export function renderCard(template: LoadedTemplate, given: CardData, opts: RenderOptions = {}): RenderedCard {
+export function renderCard(loaded: LoadedTemplate, given: CardData, opts: RenderOptions = {}): RenderedCard {
   const doc = document;
+  // A template with `heightField` gives every card its own size.
+  const template = cardTemplate(loaded, given);
   // Amount maps and effect lists become row items or markup first (template `structured`).
   const flat = flattenCard(template.layers, template.def.structured, given);
   const card = flat.card;

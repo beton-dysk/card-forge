@@ -8,6 +8,7 @@
  * see loadPublished), e.g. a workspace a server exposes over HTTP.
  */
 import { library } from '../browser-library.ts';
+import { cardTemplate } from '../card-size.ts';
 import { loadPublished, type LibraryFile } from '../library.ts';
 import { textLines } from '../debug.ts';
 import { defineCfCard, type CfCardElement } from '../element.ts';
@@ -23,7 +24,7 @@ import {
   type LoadedTemplate,
 } from '../loader.ts';
 import type { RenderMode } from '../units.ts';
-import { backFileStem, backKeys } from './layout.ts';
+import { backFileStem, backKeys, rulerShapes } from './layout.ts';
 import {
   BACK_PREFIX,
   isBackCell,
@@ -170,7 +171,11 @@ async function open(deckId: string, style?: string): Promise<DeckInfo> {
     lang: deck.lang,
     size: { ...template.def.size },
     bleed: template.def.bleed,
-    cards: deck.cards.map((c, i) => ({ id: c.id, count: c.count, back: keys[i]! })),
+    ...(template.def.print?.ruler ? { ruler: true } : {}),
+    cards: deck.cards.map((c, i) => {
+      const size = cardTemplate(template, c).def.size;
+      return { id: c.id, count: c.count, back: keys[i]!, ...(size.height === template.def.size.height ? {} : { size: { ...size } }) };
+    }),
     backs: infoBacks,
     problems,
   };
@@ -284,7 +289,7 @@ async function print(spec: PrintSpec): Promise<CellReport[]> {
       }
       el.style.left = `${placed.x}mm`;
       el.style.top = `${placed.y}mm`;
-      el.style.width = `${spec.cell.width}mm`;
+      el.style.width = `${placed.width ?? spec.cell.width}mm`;
       sheet.append(el);
       pending.push(ready);
     }
@@ -293,7 +298,18 @@ async function print(spec: PrintSpec): Promise<CellReport[]> {
     svg.setAttribute('width', `${width}mm`);
     svg.setAttribute('height', `${height}mm`);
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    for (const m of page.marks) {
+    const ruler = page.ruler ? rulerShapes(page.ruler) : null;
+    if (ruler) {
+      const text = document.createElementNS(svgNs, 'text');
+      text.setAttribute('x', String(ruler.label.x));
+      text.setAttribute('y', String(ruler.label.y));
+      text.setAttribute('font-size', String(ruler.label.size));
+      text.setAttribute('font-family', 'sans-serif');
+      text.setAttribute('text-anchor', 'middle');
+      text.textContent = ruler.label.text;
+      svg.append(text);
+    }
+    for (const m of [...page.marks, ...(ruler?.lines ?? [])]) {
       const line = document.createElementNS(svgNs, 'line');
       line.setAttribute('x1', String(m.x1));
       line.setAttribute('y1', String(m.y1));

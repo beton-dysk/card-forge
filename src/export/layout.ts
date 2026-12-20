@@ -204,6 +204,117 @@ export function printPages(cards: readonly string[], layout: PrintLayout): Print
   return pages;
 }
 
+/* ------------------------------------------------------------ actual-size pages */
+
+/** The calibration bar of an actual-size page (`print.ruler` of a template), mm. */
+export const RULER = { length: 50, tick: 1.5, fontSize: 3, label: 'Zmierz: 50 mm — drukuj w skali 100%' } as const;
+
+/** Bottom strip of an actual-size page: crop marks, the ruler and the printer's margin, mm. */
+export const RULER_SPACE = 18.5;
+
+export interface PackItem {
+  id: string;
+  /** Cell size (trim + 2 x inset), mm. */
+  width: number;
+  height: number;
+  /** Offset of the trim inside the cell, mm (the bleed, or 0). */
+  inset?: number;
+}
+
+export interface PackedPage extends PrintPage {
+  cards: (PlacedCard & { width: number; height: number })[];
+  /** Left end of the calibration bar, mm. */
+  ruler: { x: number; y: number };
+}
+
+/** The largest cell an actual-size page holds, mm. */
+export function packArea(paper: Paper): { width: number; height: number } {
+  const page = PAPER[paper];
+  return { width: round(page.width - 2 * MIN_MARGIN, 3), height: round(page.height - MIN_MARGIN - RULER_SPACE, 3) };
+}
+
+/** Lines and label of the calibration bar, in page mm. */
+export function rulerShapes(at: { x: number; y: number }): { lines: Line[]; label: { x: number; y: number; text: string; size: number } } {
+  const { length, tick, fontSize, label } = RULER;
+  const end = (x: number): Line => ({ x1: x, y1: round(at.y - tick, 3), x2: x, y2: round(at.y + tick, 3) });
+  return {
+    lines: [{ x1: at.x, y1: at.y, x2: round(at.x + length, 3), y2: at.y }, end(at.x), end(round(at.x + length, 3))],
+    label: { x: round(at.x + length / 2, 3), y: round(at.y - tick - 0.8, 3), text: label, size: fontSize },
+  };
+}
+
+/**
+ * Packs cells of different sizes into rows (tallest first, equal heights keep their order, so
+ * equal copies sit together) and rows into pages, each block centred above the ruler. Crop marks
+ * run outside the block at every trim line; a cell shorter than its row also gets a line along
+ * its bottom trim edge, as the outer marks would not say where to cut it. Throws a RangeError
+ * naming a cell that does not fit on the paper at all.
+ */
+export function packPages(items: readonly PackItem[], paper: Paper): PackedPage[] {
+  const page = PAPER[paper];
+  const area = packArea(paper);
+  const fits = (a: number, b: number) => a <= b + 1e-6;
+  interface Row {
+    items: PackItem[];
+    width: number;
+    height: number;
+  }
+  const pages: Row[][] = [];
+  const heightOf = (rows: Row[]) => rows.reduce((n, r) => n + r.height, 0);
+  for (const item of [...items].sort((a, b) => b.height - a.height)) {
+    if (!fits(item.width, area.width) || !fits(item.height, area.height)) {
+      throw new RangeError(`a ${item.width} x ${item.height} mm card (${item.id}) does not fit on ${paper}`);
+    }
+    let row = pages.flat().find((r) => fits(r.width + item.width, area.width));
+    if (!row) {
+      let rows = pages.find((r) => fits(heightOf(r) + item.height, area.height));
+      if (!rows) pages.push((rows = []));
+      rows.push((row = { items: [], width: 0, height: item.height }));
+    }
+    row.items.push(item);
+    row.width = round(row.width + item.width, 3);
+  }
+
+  const { offset, length } = CROP_MARK;
+  return pages.map((rows) => {
+    const width = Math.max(...rows.map((r) => r.width));
+    const height = round(heightOf(rows), 3);
+    const left = round((page.width - width) / 2, 3);
+    const top = round(MIN_MARGIN + (area.height - height) / 2, 3);
+    const xs = new Set<number>();
+    const ys = new Set<number>();
+    const cards: PackedPage['cards'] = [];
+    const marks: Line[] = [];
+    let y = top;
+    for (const row of rows) {
+      let x = left;
+      for (const item of row.items) {
+        const inset = item.inset ?? 0;
+        cards.push({ id: item.id, x, y, width: item.width, height: item.height });
+        const trim = [round(x + inset, 3), round(x + item.width - inset, 3)] as const;
+        const bottom = round(y + item.height - inset, 3);
+        trim.forEach((at) => xs.add(at));
+        ys.add(round(y + inset, 3));
+        ys.add(bottom);
+        if (item.height < row.height - 1e-6) marks.push({ x1: trim[0], y1: bottom, x2: trim[1], y2: bottom });
+        x = round(x + item.width, 3);
+      }
+      y = round(y + row.height, 3);
+    }
+    const right = round(left + width, 3);
+    const bottom = round(top + height, 3);
+    for (const x of [...xs].sort((a, b) => a - b)) {
+      marks.push({ x1: x, y1: round(top - offset - length, 3), x2: x, y2: round(top - offset, 3) });
+      marks.push({ x1: x, y1: round(bottom + offset, 3), x2: x, y2: round(bottom + offset + length, 3) });
+    }
+    for (const at of [...ys].sort((a, b) => a - b)) {
+      marks.push({ x1: round(left - offset - length, 3), y1: at, x2: round(left - offset, 3), y2: at });
+      marks.push({ x1: round(right + offset, 3), y1: at, x2: round(right + offset + length, 3), y2: at });
+    }
+    return { cards, marks, ruler: { x: round((page.width - RULER.length) / 2, 3), y: round(page.height - 7, 3) } };
+  });
+}
+
 /* ------------------------------------------------------------ card backs */
 
 /** One card's back as the exporter sees it. */

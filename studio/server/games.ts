@@ -117,6 +117,12 @@ export interface StarterSet {
   pending(game: GameDef, ctx: StarterContext): Promise<boolean>;
   /** Adds the missing types and cards, keeping existing data. Runs inside the game lock and one undo group. */
   install(gameId: string, ctx: StarterContext): Promise<void>;
+  /**
+   * Values that follow from a card's other values when it is saved (e.g. a captured picture):
+   * `changed` names the values just set; a null value removes one. Throws StudioError to refuse
+   * the card.
+   */
+  derive?(gameId: string, typeId: string, card: Record<string, unknown>, changed: readonly string[], ctx: StarterContext): Promise<Record<string, unknown>>;
 }
 
 /** A type in one style. */
@@ -456,6 +462,15 @@ export class Games {
     this.starters = opts.starters ?? {};
   }
 
+  private starterOf(id: string): StarterSet | undefined {
+    return Object.hasOwn(this.starters, id) ? this.starters[id] : undefined;
+  }
+
+  /** The values the game's starter derives for a card being saved (empty without one). */
+  private async derived(gameId: string, typeId: string, card: Record<string, unknown>, changed: readonly string[]): Promise<Record<string, unknown>> {
+    return (await this.starterOf(gameId)?.derive?.(gameId, typeId, card, changed, this.starterContext())) ?? {};
+  }
+
   private starterContext(): StarterContext {
     return {
       workspace: this.workspace,
@@ -470,7 +485,7 @@ export class Games {
 
   /** Installs the starter set registered for the game; 404 when it has none. */
   installStarter(id: string): Promise<GameView> {
-    const starter = this.starters[id];
+    const starter = this.starterOf(id);
     if (!starter) return Promise.reject(new StudioError(404, `Gra „${id}” nie ma zestawu startowego.`));
     return this.lock(() => this.workspace.group(async () => {
       await starter.install(id, this.starterContext());
@@ -562,7 +577,7 @@ export class Games {
     const r = await this.read(id);
     if (!r.game) return { id, game: null, text: r.text, problems: r.problems, types: [] };
     const statuses = await this.compileAll(id, r.game, { createDecks: false, write: refresh });
-    const starter = this.starters[id];
+    const starter = this.starterOf(id);
     const starterUpdate = starter ? await starter.pending(r.game, this.starterContext()) : undefined;
     return { id, game: r.game, text: r.text, problems: statuses.flatMap((s) => s.problems.map((p) => `${s.id}: ${p}`)), types: statuses, ...(starterUpdate === undefined ? {} : { starterUpdate }) };
   }
@@ -1105,7 +1120,11 @@ export class Games {
     return this.lock(async () => {
       const { game } = await this.readValid(gameId);
       const type = this.typeOf(game, gameId, typeId);
-      const values = { ...Games.values(input.values ?? {}), ...(input.set !== undefined ? { set: input.set } : {}) };
+      const values: Record<string, unknown> = { ...Games.values(input.values ?? {}), ...(input.set !== undefined ? { set: input.set } : {}) };
+      for (const [k, v] of Object.entries(await this.derived(gameId, type.id, values, Object.keys(values)))) {
+        if (v === null) delete values[k];
+        else values[k] = v;
+      }
       const check = checkTypeCard(game, type, Object.fromEntries(Object.entries(values).filter(([k]) => k !== 'id')));
       if (check.problems.length) throw new StudioError(422, 'Karta ma niepoprawne wartości.', check.problems);
       let doc = await this.deckDoc(gameId, type);
@@ -1148,13 +1167,19 @@ export class Games {
       const doc = await this.deckDoc(gameId, type);
       const index = doc ? cardIds(doc).indexOf(cardId) : -1;
       if (!doc || index < 0) throw new StudioError(404, `Nie ma karty „${cardId}”.`);
-      const patch = { ...(input.values === undefined ? {} : Games.values(input.values)), ...(input.set !== undefined ? { set: input.set } : {}) };
+      const patch: Record<string, unknown> = { ...(input.values === undefined ? {} : Games.values(input.values)), ...(input.set !== undefined ? { set: input.set } : {}) };
       const merged: Record<string, unknown> = { ...cardRaw(doc, index) };
-      for (const [k, v] of Object.entries(patch)) {
-        if (k === 'id') continue;
-        if (v === null) delete merged[k];
-        else merged[k] = v;
-      }
+      const merge = (changes: Record<string, unknown>) => {
+        for (const [k, v] of Object.entries(changes)) {
+          if (k === 'id') continue;
+          if (v === null) delete merged[k];
+          else merged[k] = v;
+        }
+      };
+      merge(patch);
+      const derived = await this.derived(gameId, type.id, merged, Object.keys(patch));
+      Object.assign(patch, derived);
+      merge(derived);
       const check = checkTypeCard(game, type, merged);
       if (check.problems.length) throw new StudioError(422, 'Karta ma niepoprawne wartości.', check.problems);
       for (const k of Object.keys(patch)) {

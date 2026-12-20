@@ -150,6 +150,8 @@ export const api = {
   createGame: async (game: unknown, id?: string): Promise<SaveResult> => (await request('POST', '/api/games', ...jsonBody({ game, ...(id ? { id } : {}) }))).json(),
   saveGame: async (id: string, body: GameSaveInput): Promise<SaveResult> => (await request('PUT', `/api/games/${encodeURIComponent(id)}`, ...jsonBody(body))).json(),
   installSampleMission: async (): Promise<void> => { await request('POST', '/api/games/bomba/sample-mission'); },
+  /** Installs or completes a game's starter set (`tor-lotu` also creates the game). */
+  installStarter: async (id: string): Promise<void> => { await request('POST', `/api/games/${encodeURIComponent(id)}/starter`); },
   deleteGame: async (id: string): Promise<{ removed: string[] }> => (await request('DELETE', `/api/games/${encodeURIComponent(id)}`)).json(),
   publishGame: async (id: string): Promise<{ game: string; decks: string[]; templates: string[]; files: string[]; drafts: { types: string[]; cards: number } }> =>
     (await request('POST', `/api/games/${encodeURIComponent(id)}/publish`)).json(),
