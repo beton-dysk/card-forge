@@ -26,6 +26,7 @@ import { cardData, loadTypeAssets } from './game-render.ts';
 import { gameSets, parsePastedRows, setLabel } from './game-model.ts';
 import { missingDesign, shownStyle, styleSwitcher } from './game-style.ts';
 import { loadStudioLibrary, type StudioLibrary } from './library.ts';
+import { isTrackElement, trackPanel } from './track-link.ts';
 import { breadcrumbs, elementHead } from './nav.ts';
 import { elementHash, gameHash } from './routes.ts';
 import { PICTURE, selectCell, sheetPage, textCell, type CellEdit, type SheetColumn, type SheetModel } from './sheet-view.ts';
@@ -441,6 +442,10 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
       },
     };
 
+    const tracks = isTrackElement(gameId, type.id) ? trackPanel({ save, reload: ctx.rerender, status: ctx.status }) : null;
+    const showTrack = (i: number) =>
+      tracks?.show(rows[i] ? () => ({ type: type.id, id: rows[i]!.saved, values: rows[i]!.values }) : undefined);
+
     const page = sheetPage({
       model,
       ctx,
@@ -451,12 +456,15 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
       addLabel: 'Nowa karta',
       index: rows.findIndex((r) => r.id === selected.get(key)),
       onSelect: (i) => {
+        showTrack(i);
         const id = rows[i]?.id ?? '';
         if (selected.get(key) === id) return;
         selected.set(key, id);
         refreshAssistantContext();
       },
     });
+
+    showTrack(page.selected());
 
     /* many cards at once */
     const paste = h('textarea', {
@@ -506,6 +514,7 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
       tabNav,
       deckProblems,
       page.errors,
+      tracks?.board ?? null,
       h(
         'div',
         { class: 'sheet-editor' },
@@ -520,6 +529,7 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
         h(
           'div',
           { class: 'sheet-side' },
+          tracks?.card ?? null,
           page.preview,
           assistantPanel({
             view: 'cards',

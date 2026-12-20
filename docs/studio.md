@@ -1685,9 +1685,21 @@ tracks) and `wysokosc` (altitude tracks), one card per track, on the design
 A card's **Link do generatora torów** is its source of truth: a link of the generator
 (`TRACK_GENERATOR_URL`) with exactly one track of the element's kind. When it is saved, the
 studio captures the drawing into the deck (`art/tor-<hash>.svg`) and fills `code`, `name` and
-`height`; an unreadable link or an unreachable generator refuses the change. To change a track,
-edit it in the generator and paste the new link. Cards written without the card editor (YAML,
+`height`; an unreadable link or an unreachable generator refuses the change. Cards written without the card editor (YAML,
 bundle import) get their pictures with „Pobierz brakujące grafiki torów” on the game page.
+
+Tracks are edited only in the generator's own interface; the studio has no per-space editor.
+The element's sheet (either element) carries the loop (`studio/ui/track-link.ts`):
+
+1. **Wklej link z generatora**: a link (or JSON) with one or many tracks of both kinds.
+   „Podgląd zmian” lists what happens: a track with the code of a card of the same element
+   changes that card (one card per track), any other becomes a new card, an identical one is left
+   alone. „Zastosuj i pobierz grafiki” saves them one by one (each is one „Cofnij” step) and
+   captures the pictures. Cards not named in the link are kept.
+2. **Edytuj w generatorze** (selected card) opens its link in a new tab. Change the track there,
+   copy the generator's link and paste it into **Wklej nowy link** → „Zmień tor”; this changes the
+   selected card even if the code differs.
+3. **Kopiuj link całej gry** builds one generator link with the tracks of all cards.
 
 The pictures are third-party art. They exist only in the studio workspace: the game cannot be
 published, and publishing a deck which contains one is refused.
