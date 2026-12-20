@@ -26,6 +26,7 @@ import {
   expandCounts,
   exportStyles,
   formatDir,
+  packPages,
   pixelSize,
   printLayout,
   printPages,
@@ -439,7 +440,8 @@ async function exportPng({ page, log }: Ctx, info: DeckInfo, out: string, dpi: n
   const size = pixelSize({ ...info.size, bleed: info.bleed }, mode, dpi);
   const base = { columns: 1, cellWidth: size.width, cellHeight: size.height, mode } as const;
   for (const card of info.cards) {
-    await shootTo(page, { ...base, cells: [card.id] }, join(dir, `${card.id}.png`));
+    const own = card.size ? pixelSize({ ...card.size, bleed: info.bleed }, mode, dpi) : size;
+    await shootTo(page, { ...base, cellWidth: own.width, cellHeight: own.height, cells: [card.id] }, join(dir, `${card.id}.png`));
   }
   for (const b of backs) await shootTo(page, { ...base, cells: [backCell(b.key)] }, join(dir, `${b.name}.png`));
   const fileOf = new Map(backs.map((b) => [b.key, `${b.name}.png`]));
@@ -522,8 +524,16 @@ async function exportTts({ page, log }: Ctx, info: DeckInfo, out: string, dpi: n
 async function exportPdf({ page, log }: Ctx, info: DeckInfo, out: string, paper: Paper, bleed: boolean, backs: boolean): Promise<string> {
   const dir = formatDir(out, info.style, 'pdf');
   mkdirSync(dir, { recursive: true });
-  const layout = printLayout(info.size, paper, bleed ? info.bleed : 0);
-  const fronts = printPages(expandCounts(info.cards), layout);
+  const inset = bleed ? info.bleed : 0;
+  // Actual-size cards are packed by their own size and get the ruler; duplex keeps the grid.
+  const packed = info.ruler && !backs;
+  const odd = backs ? info.cards.find((c) => c.size) : undefined;
+  if (odd) throw new UsageError(`card "${odd.id}" has its own size and cannot be printed duplex; export without --backs`);
+  const layout = printLayout(info.size, paper, inset);
+  const sizes = new Map(info.cards.map((c) => [c.id, c.size ?? info.size]));
+  const fronts = packed
+    ? packPages(expandCounts(info.cards).map((id) => ({ id, width: sizes.get(id)!.width + 2 * inset, height: sizes.get(id)!.height + 2 * inset, inset })), paper)
+    : printPages(expandCounts(info.cards), layout);
   let pages = fronts;
   if (backs) {
     // Duplex: every front page is followed by its back page, mirrored for a long-edge flip.
@@ -537,7 +547,8 @@ async function exportPdf({ page, log }: Ctx, info: DeckInfo, out: string, paper:
   const file = join(dir, `${name}.pdf`);
   await page.pdf({ path: file, preferCSSPageSize: true, printBackground: true });
   const note = backs ? ', every front page followed by its back page (duplex, flip on the long edge)' : '';
-  log.log(`${rel(file)}: ${pages.length} page(s), ${layout.columns} x ${layout.rows} cards per page${bleed ? ' with bleed' : ''}${note}`);
+  const perPage = packed ? 'cards packed at actual size, with a 50 mm ruler' : `${layout.columns} x ${layout.rows} cards per page`;
+  log.log(`${rel(file)}: ${pages.length} page(s), ${perPage}${bleed ? ' with bleed' : ''}${note}`);
   return file;
 }
 
@@ -546,7 +557,10 @@ async function exportPdf({ page, log }: Ctx, info: DeckInfo, out: string, paper:
  * stem) or, without `card`, a contact sheet of every card and defined back.
  */
 export function snapPlan(info: DeckInfo, card: string | undefined, mode: RenderMode, width: number | undefined): { spec: GridSpec; fileName: string } {
-  const geo = modeGeometry({ ...info.size, bleed: info.bleed }, mode);
+  // A card with its own size gets its own cell; a contact sheet fits the tallest.
+  const sizes = info.cards.filter((c) => !card || c.id === card).map((c) => c.size ?? info.size);
+  const largest = sizes.reduce((a, b) => (b.height > a.height ? b : a), sizes[0] ?? info.size);
+  const geo = modeGeometry({ ...largest, bleed: info.bleed }, mode);
   const cellWidth = Math.round(width ?? (card ? 600 : 300));
   const cellHeight = Math.round((cellWidth * geo.totalHeight) / geo.totalWidth);
   if (card) {

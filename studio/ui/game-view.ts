@@ -754,6 +754,20 @@ function page(
             'div',
             { class: 'controls game-actions' },
              h('a', { class: 'button primary', href: newElementHash(gameId) }, 'Nowy element'),
+             gameId === 'tor-lotu' && view.starterUpdate
+               ? button('Pobierz brakujące grafiki torów', async () => {
+                   if (dirty()) return ctx.status('Najpierw zapisz zmiany gry.', 'error');
+                   ctx.status('Pobieranie grafik torów z generatora…', 'ok');
+                   try {
+                     await api.installStarter(gameId);
+                     ctx.status('Grafiki torów są aktualne.', 'ok');
+                     ctx.rerender();
+                   } catch (err) {
+                     const details = err instanceof ApiError && err.details.length ? `\n${err.details.join('\n')}` : '';
+                     ctx.status(`${errorText(err)}${details}`, 'error');
+                   }
+                 })
+               : null,
              gameId === 'bomba' && view.starterUpdate
                ? button('Zaktualizuj zestaw Bomby', async () => {
                    if (dirty()) return ctx.status('Najpierw zapisz zmiany gry.', 'error');

@@ -211,7 +211,12 @@ export async function collectDeck(
       const values = [...Object.values(card), v.backOf(card)].filter((x): x is string => typeof x === 'string' && x !== '');
       for (const value of values) {
         const path = joinPath(v.dir, v.assetPath(value));
-        if (path.startsWith(`decks/${id}/`) && studio.has(path)) pub.copies.set(path, fromStudio(path));
+        if (!path.startsWith(`decks/${id}/`) || !studio.has(path)) continue;
+        // Captured track generator graphics are third-party art: they never leave the studio.
+        if (/\.svg$/i.test(path) && (await readFile(join(workspace.root, path), 'utf8')).includes('class="track-img"')) {
+          throw new StudioError(409, `Talia „${id}” ma grafiki z generatora torów (cudze materiały), więc zostaje w studiu.`);
+        }
+        pub.copies.set(path, fromStudio(path));
       }
     }
   }

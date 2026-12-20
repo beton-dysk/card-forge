@@ -1,0 +1,21 @@
+# One flight track per card at its real size. The picture is not part of the repository: the
+# studio captures it from the track generator into the game's private deck (docs/studio.md,
+# "Flight tracks"). 51 mm wide; the height follows the number of spaces (field `height`).
+name: Tor lotu (grafika z generatora)
+description: Jeden tor na karcie w skali 1:1. Grafikę z generatora torów przechowuje tylko studio.
+size: { width: 51, height: 210.366 }
+bleed: 0
+safe: 0
+radius: 0
+heightField: height
+print:
+  ruler: true
+  hint: "Papier powlekany 350 g: drukuj w skali 100% (rzeczywisty rozmiar), w najwyższej jakości, z ustawieniem nośnika na gruby papier. Zmierz linijkę, potem tnij nożykiem po znacznikach."
+structured:
+  height: { kind: data }
+layers:
+  - id: track
+    type: art
+    field: graphic
+    box: [0, 0, 51, 210.366]
+    fit: contain

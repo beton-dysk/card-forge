@@ -665,7 +665,7 @@ export function compileType(gameId: string, game: GameDef, type: GameType, desig
     name: `${game.name}: ${type.name}${style ? ` (${style.label})` : ''}`,
     description: `Typ karty „${type.name}” gry „${game.name}” (games/${gameId}/game.yaml)${style ? ` w stylu „${style.label}”` : ''} na wyglądzie „${design.id}”.`,
   };
-  for (const key of ['size', 'bleed', 'safe', 'radius', 'fonts', 'styles']) if (raw[key] !== undefined) template[key] = raw[key];
+  for (const key of ['size', 'bleed', 'safe', 'radius', 'heightField', 'print', 'fonts', 'styles']) if (raw[key] !== undefined) template[key] = raw[key];
   if (Object.keys(vars).length) template.vars = vars;
   if (Object.keys(varsBy).length) template.varsBy = varsBy;
   // Amounts and effects fields, views of a part of a field, choice labels, and the fields no slot shows (data).

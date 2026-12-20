@@ -369,6 +369,17 @@ export const TemplateSchema = z
     bleed: z.number().min(0).default(3),
     safe: z.number().min(0).default(3),
     radius: z.number().min(0).default(3),
+    /**
+     * Card field with this card's own trim height in mm (default: `size.height`). Layers keep
+     * their share of the card: their y and height stretch with it (src/card-size.ts).
+     */
+    heightField: fieldName.optional(),
+    /**
+     * Actual-size printing: with `ruler`, the print pages pack these cards by their own size
+     * (mixed heights share a page) and carry a 50 mm calibration bar; `hint` is shown to the
+     * user next to the print button.
+     */
+    print: z.strictObject({ ruler: z.boolean().default(false), hint: z.string().min(1).optional() }).optional(),
     fonts: z.array(FontSpecSchema).default([]),
     styles: z.record(z.string().regex(ID_RE, 'must be a style name'), TextStyleSchema).default({}),
     vars: z.record(varName, varValue).default({}),
