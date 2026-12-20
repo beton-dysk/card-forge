@@ -142,12 +142,12 @@ async function openElement(gameId: string, game: GameDef, type: GameType, initia
     const patch = row.patch;
     row.patch = {};
     try {
-      const { card: saved, view } = await api.updateCard(gameId, type.id, row.saved, patch);
+      const { card: saved, view, derived } = await api.updateCard(gameId, type.id, row.saved, patch);
       row.saved = saved.id;
       row.problems = saved.problems;
-      // The server may set a picture itself (a track drawn from its link): show the new values,
-      // keeping what was typed since this save began.
-      if (type.fields.some((f) => f.kind === 'art' && !Object.hasOwn(row.patch.values ?? {}, f.id) && saved.values[f.id] !== row.values[f.id])) {
+      // The server may set values itself (a track's picture, code and height from its link):
+      // show them, keeping what was typed since this save began.
+      if (derived?.some((key) => !Object.hasOwn(row.patch.values ?? {}, key) && saved.values[key] !== row.values[key])) {
         const typed = Object.fromEntries(Object.keys(row.patch.values ?? {}).map((key) => [key, row.values[key]]));
         row.values = { ...saved.values, ...typed };
         redraw = true;

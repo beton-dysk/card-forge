@@ -527,6 +527,8 @@ async function exportPdf({ page, log }: Ctx, info: DeckInfo, out: string, paper:
   const inset = bleed ? info.bleed : 0;
   // Actual-size cards are packed by their own size and get the ruler; duplex keeps the grid.
   const packed = info.ruler && !backs;
+  const odd = backs ? info.cards.find((c) => c.size) : undefined;
+  if (odd) throw new UsageError(`card "${odd.id}" has its own size and cannot be printed duplex; export without --backs`);
   const layout = printLayout(info.size, paper, inset);
   const sizes = new Map(info.cards.map((c) => [c.id, c.size ?? info.size]));
   const fronts = packed

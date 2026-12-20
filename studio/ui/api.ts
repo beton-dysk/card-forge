@@ -166,7 +166,8 @@ export const api = {
   cards: async (game: string, type: string): Promise<CardsView> => (await request('GET', typePath(game, type, '/cards'))).json(),
   addCard: async (game: string, type: string, body: CardInput): Promise<{ card: CardView; view: CardsView }> =>
     (await request('POST', typePath(game, type, '/cards'), ...jsonBody(body))).json(),
-  updateCard: async (game: string, type: string, card: string, body: CardInput): Promise<{ card: CardView; view: CardsView }> =>
+  /** `derived`: values the server set itself (e.g. from a track's link). */
+  updateCard: async (game: string, type: string, card: string, body: CardInput): Promise<{ card: CardView; view: CardsView; derived?: string[] }> =>
     (await request('PUT', typePath(game, type, `/cards/${encodeURIComponent(card)}`), ...jsonBody(body))).json(),
   deleteCard: async (game: string, type: string, card: string): Promise<CardsView> =>
     (await request('DELETE', typePath(game, type, `/cards/${encodeURIComponent(card)}`))).json(),

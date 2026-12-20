@@ -134,11 +134,16 @@ describe('„Tor lotu” starter', () => {
 
     const track = SAMPLE_TRACKS.approach[0]!;
     const longer = toGeneratorLink({ approach: [{ ...track, code: 'WAW', name: 'Chopin', spaces: [...track.spaces, track.spaces[0]!] }], altitude: [] });
-    const { card: saved, view } = await games.updateCard(TRACKS_ID, 'podejscie', 'poz', { values: { link: longer } });
+    const { card: saved, view, derived } = await games.updateCard(TRACKS_ID, 'podejscie', 'poz', { values: { link: longer } });
+    expect(derived).toEqual(['code', 'name', 'height', 'graphic']);
     expect(captured).toHaveLength(3);
     expect(saved.values).toMatchObject({ code: 'WAW', name: 'Chopin', height: 238.498 });
     expect(saved.values.graphic).not.toBe(card!.values.graphic);
     expect(view.deckProblems).toEqual([]);
+
+    const edited = await games.updateCard(TRACKS_ID, 'podejscie', 'poz', { values: { code: 'XXX' } });
+    expect(edited.card.values.code).toBe('WAW');
+    expect(edited.derived).toContain('code');
 
     const added = await games.addCard(TRACKS_ID, 'podejscie', { values: { link: card!.values.link } });
     expect(added.card.id).toBe('poz-2');

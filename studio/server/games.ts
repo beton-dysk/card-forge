@@ -1159,7 +1159,7 @@ export class Games {
    * Changes a card: values (`null` removes one), `id` (rename), `count`, `set` (the card's set;
    * `null` or the type's set: the card follows its type).
    */
-  updateCard(gameId: string, typeId: string, cardId: string, input: { id?: unknown; values?: unknown; count?: unknown; set?: unknown }): Promise<{ card: CardView; view: CardsView }> {
+  updateCard(gameId: string, typeId: string, cardId: string, input: { id?: unknown; values?: unknown; count?: unknown; set?: unknown }): Promise<{ card: CardView; view: CardsView; derived?: string[] }> {
     return this.lock(async () => {
       checkCardId(cardId);
       const { game } = await this.readValid(gameId);
@@ -1196,7 +1196,8 @@ export class Games {
       }
       await this.workspace.write(typeDeckFile(gameId, type.id), doc.toString());
       const view = await this.cardsView(gameId, game, type);
-      return { card: view.cards.find((c) => c.id === id)!, view };
+      const set = Object.keys(derived);
+      return { card: view.cards.find((c) => c.id === id)!, view, ...(set.length ? { derived: set } : {}) };
     });
   }
 

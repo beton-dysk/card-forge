@@ -273,7 +273,8 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
       for (const t of chosen()) {
         const cards = cardsOf(t);
         const hasBacks = cards.some((card) => t.deck.backOf(card) !== undefined);
-        if (t.template.def.print?.ruler && !hasBacks) {
+        // Duplex keeps the fixed grid (no ruler); without it actual-size cards are packed.
+        if (t.template.def.print?.ruler && !(duplex.checked && hasBacks)) {
           const inset = bleed.checked ? t.template.def.bleed : 0;
           const area = packArea(paper.value as Paper);
           const byId = new Map(cards.map((c) => [c.id, c]));
@@ -293,6 +294,8 @@ export async function exportView(gameId: string, ctx: ViewContext): Promise<HTML
         }
         const { mode, layout } = printSetup(t.template.def, paper.value as Paper, bleed.checked);
         const byId = new Map(cards.map((c) => [c.id, c]));
+        const odd = cards.find((c) => cardTemplate(t.template, c) !== t.template);
+        if (odd) throw new Error(`Karta „${odd.id}” (${t.name}) ma własny rozmiar; odznacz „Dwustronnie”.`);
         const fronts = printPages(expandCounts(cards), layout);
         const backPages = duplex.checked && hasBacks ? duplexBackPages(fronts, layout, (id) => id) : [];
         const pages = fronts.flatMap((page, i) => [{ page, back: false }, ...(backPages[i] ? [{ page: backPages[i]!, back: true }] : [])]);

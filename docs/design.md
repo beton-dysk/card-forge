@@ -218,7 +218,8 @@ the deck's grid (`packPages` in `src/export/layout.ts`): tallest first, row by r
 also across elements, with crop marks outside each page's block, a line along the end of a card
 shorter than its row, and a 50 mm bar „Zmierz: 50 mm — drukuj w skali 100%” at the foot of every
 page. A card larger than the page is an error: on A4 at most 271.5 mm tall. `hint` is shown next
-to the studio's print button. A deck with backs keeps the duplex grid without the bar.
+to the studio's print button. Duplex printing keeps the fixed grid without the bar and refuses
+cards with their own height.
 
 ## 2. Icons
 
