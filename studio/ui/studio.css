@@ -478,3 +478,14 @@ code.glyph.missing { width: auto; height: auto; font-size: 0.8em; color: var(--m
   .art-panel { order: -1; }
   .art-list { grid-auto-flow: column; grid-auto-columns: 6rem; grid-template-columns: none; overflow-x: auto; }
 }
+
+/* Flight tracks: the link to the track generator (track-link.ts). */
+.track-board, .track-card { display: grid; gap: 0.5rem; justify-items: start; padding: 0.75rem; background: var(--panel); border: 1px solid var(--line); border-radius: 0.5rem; }
+.track-board { margin-bottom: 1rem; }
+.track-card[hidden] { display: none; }
+.track-board h2, .track-card h2 { margin: 0; font-size: 1rem; }
+.track-board p, .track-card p { margin: 0; }
+.track-board textarea, .track-board input, .track-card input { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+.track-board > div.small { display: grid; gap: 0.4rem; justify-items: start; width: 100%; }
+.track-board > div:empty { display: none; }
+.track-changes { margin: 0; padding-left: 1.2rem; }
