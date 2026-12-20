@@ -40,8 +40,10 @@ export interface DeckInfo {
   lang: string;
   size: { width: number; height: number };
   bleed: number;
-  /** Cards with the key of their back (DeckBack.key). */
-  cards: { id: string; count: number; back: string }[];
+  /** The template prints at actual size with a calibration ruler (`print.ruler`). */
+  ruler?: boolean;
+  /** Cards with the key of their back (DeckBack.key); `size` for a card with its own (`heightField`). */
+  cards: { id: string; count: number; back: string; size?: { width: number; height: number } }[];
   /** Distinct backs in order of first use; a back template showing card fields gives one per distinct value. */
   backs: DeckBack[];
   /** validateDeck problems, formatted. */
@@ -83,7 +85,8 @@ export interface PrintSpec {
   /** Cell size on the page, mm. */
   cell: { width: number; height: number };
   mode: 'trim' | 'bleed';
-  pages: { cards: PlacedCard[]; marks: Line[] }[];
+  /** A card with `width` has its own size (actual-size pages); `ruler`: the calibration bar. */
+  pages: { cards: (PlacedCard & { width?: number })[]; marks: Line[]; ruler?: { x: number; y: number } }[];
   markStroke: number;
 }
 

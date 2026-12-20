@@ -150,6 +150,8 @@ export const api = {
   createGame: async (game: unknown, id?: string): Promise<SaveResult> => (await request('POST', '/api/games', ...jsonBody({ game, ...(id ? { id } : {}) }))).json(),
   saveGame: async (id: string, body: GameSaveInput): Promise<SaveResult> => (await request('PUT', `/api/games/${encodeURIComponent(id)}`, ...jsonBody(body))).json(),
   installSampleMission: async (): Promise<void> => { await request('POST', '/api/games/bomba/sample-mission'); },
+  /** Installs or completes a game's starter set (`tor-lotu` also creates the game). */
+  installStarter: async (id: string): Promise<void> => { await request('POST', `/api/games/${encodeURIComponent(id)}/starter`); },
   deleteGame: async (id: string): Promise<{ removed: string[] }> => (await request('DELETE', `/api/games/${encodeURIComponent(id)}`)).json(),
   publishGame: async (id: string): Promise<{ game: string; decks: string[]; templates: string[]; files: string[]; drafts: { types: string[]; cards: number } }> =>
     (await request('POST', `/api/games/${encodeURIComponent(id)}/publish`)).json(),
@@ -164,7 +166,8 @@ export const api = {
   cards: async (game: string, type: string): Promise<CardsView> => (await request('GET', typePath(game, type, '/cards'))).json(),
   addCard: async (game: string, type: string, body: CardInput): Promise<{ card: CardView; view: CardsView }> =>
     (await request('POST', typePath(game, type, '/cards'), ...jsonBody(body))).json(),
-  updateCard: async (game: string, type: string, card: string, body: CardInput): Promise<{ card: CardView; view: CardsView }> =>
+  /** `derived`: values the server set itself (e.g. from a track's link). */
+  updateCard: async (game: string, type: string, card: string, body: CardInput): Promise<{ card: CardView; view: CardsView; derived?: string[] }> =>
     (await request('PUT', typePath(game, type, `/cards/${encodeURIComponent(card)}`), ...jsonBody(body))).json(),
   deleteCard: async (game: string, type: string, card: string): Promise<CardsView> =>
     (await request('DELETE', typePath(game, type, `/cards/${encodeURIComponent(card)}`))).json(),

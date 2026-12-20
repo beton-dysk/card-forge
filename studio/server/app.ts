@@ -23,6 +23,8 @@ import { BOMBA_ID, BOMBA_STARTER } from './bomba-starter.ts';
 import { Games } from './games.ts';
 import { checkDir, checkPath, extensionOf, resolvePath, StudioError } from './paths.ts';
 import { publishDeck } from './publish.ts';
+import { captureTrack, launchBrowser, poolBrowser } from './track-capture.ts';
+import { TRACKS_ID, tracksStarter, type TracksOptions } from './tracks-starter.ts';
 import type { RenderPool } from './render.ts';
 import type { Workspace, WorkspaceFile } from './workspace.ts';
 
@@ -48,6 +50,8 @@ export interface StudioAppOptions extends Omit<StudioContext, 'now' | 'games'> {
   remoteAddress?: (c: Context) => string | undefined;
   /** Set when the workspace cannot be used (e.g. not writable): workspace routes answer 503. */
   workspaceError?: string;
+  /** How flight track pictures are drawn (default: the track generator in headless Chromium). */
+  captureTrack?: TracksOptions['capture'];
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -160,7 +164,10 @@ export function uploadName(original: string): string {
 
 export function createStudioApp(options: StudioAppOptions): Hono {
   const now = options.now ?? Date.now;
-  const games = new Games({ workspace: options.workspace, repoRoot: options.config.repoRoot, publishedDir: options.config.publishedDir, now, starters: { [BOMBA_ID]: BOMBA_STARTER } });
+  const browser = options.render ? poolBrowser(options.render) : launchBrowser;
+  const capture: TracksOptions['capture'] = options.captureTrack ?? ((set) => captureTrack(set, { browser, cacheDir: join(options.config.studioDir, '.track-cache') }));
+  const starters = { [BOMBA_ID]: BOMBA_STARTER, [TRACKS_ID]: tracksStarter({ capture }) };
+  const games = new Games({ workspace: options.workspace, repoRoot: options.config.repoRoot, publishedDir: options.config.publishedDir, now, starters });
   const ctx: StudioContext = { config: options.config, workspace: options.workspace, games, render: options.render, now };
   const { config, workspace } = ctx;
   const limiter = options.limiter ?? new LoginRateLimiter();

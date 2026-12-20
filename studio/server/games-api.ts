@@ -10,6 +10,7 @@
  * | PUT    /games/:game | {game \| text, renames?, confirmRemove?} -> validates, migrates cards, compiles |
  * | DELETE /games/:game | deletes the game, its derived templates and decks (undo brings them back) |
  * | POST   /games/:game/compile | {types?} -> rebuilds derived templates, creates missing decks |
+ * | POST   /games/:game/starter | installs or completes the game's starter set (bomba, tor-lotu; the latter creates the game) |
  * | POST   /games/:game/publish | publishes every type's deck without the workshop (drafts); refused for private games, traced designs |
  * | GET    /games/:game/types/:type/cards | the type's cards with problems per card |
  * | POST   /games/:game/types/:type/cards | {id?, values, count?, after?, set?} -> adds a card (set: base, expansion:<id>, draft; default the type's) |
@@ -70,6 +71,7 @@ export function gameRoutes(api: Hono, games: Games): void {
 
   api.post('/games/:game/publish', async (c) => json(c, await games.publish(c.req.param('game'))));
   api.post('/games/bomba/sample-mission', async (c) => json(c, await games.installStarter('bomba')));
+  api.post('/games/:game/starter', async (c) => json(c, await games.installStarter(c.req.param('game'))));
 
   api.get('/games/:game/types/:type/cards', async (c) => json(c, await games.cards(c.req.param('game'), c.req.param('type'))));
 
