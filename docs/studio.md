@@ -258,6 +258,7 @@ Raw views („Zaawansowane”):
 | `STUDIO_PORT`, `STUDIO_HOST` | optional | Listen address (default `0.0.0.0:8080`). |
 | `STUDIO_SESSION_DAYS` | optional | Session lifetime (default 7). |
 | `STUDIO_MAX_UPLOAD_MB` | optional | Upload and binary file limit (default 25). Text files are limited to 2 MB. |
+| `TRACK_GENERATOR_URL` | optional | Flight track generator whose drawing is captured (default `https://skyteam.fly.dev/`). The captured graphics are third-party art: they stay in the workspace or `CF_PRIVATE_DIR` and are never published. `npm run tracks-capture -- LINK --out DIR` writes them for review. |
 | `OPENAI_API_KEY` | GitHub secret → `.env` | Key of the `openai-text`, `openai-image` and `openai-agent` providers, the default for everything (paid; counts against the budget). Never passed to a model or a tool. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | optional | Only for the optional `claude-code` provider, which the default config does not use. Read its subscription policy under [Providers](#providers) first. |
 
